@@ -264,6 +264,10 @@
                 }
               }
             },
+            "series_tones": {
+              "$ref": "gts://gts.frontx.dashboard.widget.tones.v1~",
+              "description": "Optional tone of each data series by its name, drawn in place of its palette colour: its bars, line, area or points, and its marks in the legend and the tooltip. A series with no tone keeps its palette colour."
+            },
             "x_axis": {
               "type": "object",
               "additionalProperties": false,
