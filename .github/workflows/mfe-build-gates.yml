@@ -2,19 +2,28 @@ name: MFE Build Gates
 
 # Build-level gates for the MFE shared-dependency contract:
 # a build-time list-completeness gate over every emitted fetch list
-# (every chunk reachable from an entry must be on its list), an
-# evaluation-scope gate over each fixture's emitted per-entry lists,
-# and a size metric over the page's unique download bytes (shell + all
-# fixture MFEs, deduped by content identity) vs the committed stored
-# baseline, plus a report-only per-extension evaluation number and a
-# version-drift report. They compose
-# template-mfe onto template-shell exactly the way `frontx add` does — the
-# overlay cannot be built in place — then build the shell and each MFE
-# fixture with the real plugins. The composed workspace carries this
-# change's own vite-plugin-mfe-gts source (a workspace member, built there),
-# so the gates measure the plugin bytes under review, not a registry copy. A second job runs the browser suite and
-# the timing gate on built previews; a third runs the build plugins' own
-# unit suites.
+# (every chunk reachable from an entry must be on its list) and an
+# evaluation-scope gate over each fixture's emitted per-entry lists, both on
+# the composed workspace; and, in the browser job, the browser suite plus the
+# merge-base gates: the load gates and the download-size gate compare the tree
+# under test with its merge base with main, both built by the same steps
+# (scripts/build-tree.mjs, scripts/prepare-base-tree.mjs) and measured in the
+# same job on the same machine, each failing when the tree under test exceeds
+# the base by more than the noise margin
+# (cpt-frontx-workspace-templates-constraint-merge-base-gates). The composed
+# workspace carries this change's own vite-plugin-mfe-gts source (a workspace
+# member, built there), so the gates measure the plugin bytes under review,
+# not a registry copy. The composed job composes template-mfe onto
+# template-shell exactly the way `frontx add` does - the overlay cannot be
+# built in place. A third job runs the build plugins' own unit suites.
+#
+# The merge-base gates run on pull_request only. A push (to main or a
+# feature branch) and a manual run have no merge base to compare with, so
+# the comparison is skipped there with a log line. The pull-request label
+# `loading-model-change` is the one-time owner override for a change that
+# deliberately alters the loading model: the gates still measure and print
+# both trees and upload the results (for the PR description) but report
+# without failing.
 
 on:
   push:
@@ -30,6 +39,9 @@ on:
       - '.github/workflows/mfe-build-gates.yml'
   pull_request:
     branches: [ main ]
+    # labeled/unlabeled: the loading-model-change override is read from the
+    # pull request's labels, so a label change re-runs the gates.
+    types: [ opened, synchronize, reopened, labeled, unlabeled ]
     paths:
       - 'template-shell/**'
       - 'template-mfe/**'
@@ -102,14 +114,9 @@ jobs:
         rm -rf "$composed" && mkdir -p "$composed"
         tar -C "$shell" --exclude=node_modules -cf - . | tar -C "$composed" -xf -
 
-        # The overlay's gate inputs the composed copy does not own:
-        # size-baseline.json and size-gate-exceptions.json live at the
-        # template-mfe root (outside exclusiveSubtrees), and the gate scripts
-        # live at the repo root.
-        mkdir -p "$composed/template-mfe"
-        cp "$overlay/size-baseline.json" "$overlay/size-gate-exceptions.json" "$composed/template-mfe/"
+        # The gate scripts live at the repo root, outside the composed copy.
         mkdir -p "$composed/scripts"
-        cp scripts/evaluation-scope-check.mjs scripts/size-metric-check.mjs scripts/list-completeness-check.mjs scripts/shared-unit-reach.mjs "$composed/scripts/"
+        cp scripts/evaluation-scope-check.mjs scripts/list-completeness-check.mjs scripts/shared-unit-reach.mjs "$composed/scripts/"
 
         # Point the gate scripts' template-mfe/ expectations at the composed
         # layout: mfe_packages land under src-app/, so carry them under
@@ -154,8 +161,7 @@ jobs:
             (cd "$dir" && npx vite build)
           fi
         done
-        # The shell dist is a size-metric input: the page's unique download
-        # bytes include the shell bundle (boot chunk + its units).
+        # The shell dist is a list-completeness input (boot chunk + its units).
         # The shell fetches public/generated-menu-icons.json at run time and
         # only this generator writes it; a bare `vite build` does not run it.
         npx tsx scripts/generate-menu-icons.ts
@@ -172,19 +178,22 @@ jobs:
         cd "$COMPOSED_DIR"
         node scripts/list-completeness-check.mjs --shell-dist dist
 
-    - name: Size metric
-      run: |
-        cd "$COMPOSED_DIR"
-        node scripts/size-metric-check.mjs --shell-dist dist
-
   mfe-browser-gates:
-    name: MFE Browser Gates (Playwright suite + load-time gate)
+    name: MFE Browser Gates (browser suite + merge-base gates)
     runs-on: ubuntu-latest
+    env:
+      # The one-time owner override: the label turns the merge-base gates into
+      # report-only for this pull request (empty on every other event).
+      REPORT_ONLY: ${{ contains(github.event.pull_request.labels.*.name, 'loading-model-change') && '--report-only' || '' }}
+      # Runs per measured cell in CI.
+      LOAD_GATE_RUNS: '5'
 
     steps:
     - name: Checkout code
       uses: actions/checkout@v5
       with:
+        # The merge base with main needs the full history.
+        fetch-depth: 0
         persist-credentials: false
 
     - name: Setup Node.js
@@ -202,38 +211,42 @@ jobs:
     - name: Install Playwright browser
       run: npx playwright install --with-deps chromium
 
-    - name: Build template-shell (packages + app)
-      env:
-        FRONTX_INCLUDE_TEMPLATE_EXAMPLES: '1'
-      run: |
-        set -euo pipefail
-        cd template-shell
-        npm ci
-        npm run build:packages
-        # The shell fetches public/generated-menu-icons.json at run time and
-        # only this generator writes it; a bare `vite build` does not run it.
-        npx tsx scripts/generate-menu-icons.ts
-        npx vite build
+    # The tree under test: template-shell (packages + app) and every
+    # template-mfe fixture, built by the steps the merge base is built with.
+    - name: Build the tree under test
+      run: node scripts/build-tree.mjs
 
-    # The fixtures' Vite configs load vite-plugin-mfe-gts from its built
-    # `dist/`, which is not committed, so the plugin is built first.
-    - name: Build MFE fixtures
-      env:
-        FRONTX_INCLUDE_TEMPLATE_EXAMPLES: '1'
-      run: |
-        set -euo pipefail
-        cd template-mfe
-        npm ci
-        npm run build --workspace=@gears-frontx/vite-plugin-mfe-gts
-        for dir in src-app/mfe_packages/*/; do
-          if [ -f "$dir/mfe.json" ]; then
-            echo "==> vite build $dir"
-            (cd "$dir" && npx vite build)
-          fi
-        done
+    # The load specs (load-time, load-matrix) are measurement steps driven
+    # by the merge-base gates below, not suites of their own.
+    - name: Browser suite (round-count and the unit-model specs)
+      run: npx playwright test $(ls e2e/*.spec.ts | grep -v '/load-')
 
-    - name: Browser suite + gates (round-count, timing)
-      run: npx playwright test
+    # Built once per job and shared by the size gate and the load gates.
+    - name: Build the merge base tree
+      if: github.event_name == 'pull_request'
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: node scripts/prepare-base-tree.mjs --dir "$RUNNER_TEMP/merge-base-tree" --base-ref "$BASE_SHA" $REPORT_ONLY
+
+    - name: Size gate (head vs merge base)
+      if: github.event_name == 'pull_request'
+      run: node scripts/size-metric-check.mjs --base-root "$RUNNER_TEMP/merge-base-tree" $REPORT_ONLY
+
+    # The merge base is measured first, the tree under test second, each
+    # cell on the same machine in this one step.
+    - name: Load gates (head vs merge base)
+      if: github.event_name == 'pull_request'
+      run: |
+        set -uo pipefail
+        status=0
+        node scripts/load-gate-cells.mjs --base-root "$RUNNER_TEMP/merge-base-tree" --skip-build $REPORT_ONLY | tee load-gates.log || status=$?
+        # The summary (both trees' verdicts) goes on the run page for the PR description.
+        if [ -f e2e/results/gate-cells-summary.md ]; then cat e2e/results/gate-cells-summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+        exit "$status"
+
+    - name: Merge-base gates skipped
+      if: github.event_name != 'pull_request'
+      run: echo "Merge-base gates (load and size) skipped on a ${{ github.event_name }} event - a push or a manual run has no merge base to compare with; they run on pull requests."
 
     - name: Upload the browser-gate results and failure traces
       if: always()
@@ -241,7 +254,9 @@ jobs:
       with:
         name: browser-gates-${{ github.run_id }}
         path: |
-          e2e/results/*.json
+          e2e/results/**/*.json
+          e2e/results/*.md
+          load-gates.log
           test-results/
         if-no-files-found: warn
 
