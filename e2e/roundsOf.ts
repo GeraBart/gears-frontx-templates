@@ -40,7 +40,9 @@ export function urlBase(url: string): string {
  * fetches some units, waits for them, then fetches more names itself
  * as the initiator of both batches. Such a request's round is
  * `1 + the deepest round among the slice's requests to the same origin
- * that had finished before it was sent`, so a batch the runtime issues for
+ * that had finished before it was sent` — unless an earlier-sent request to
+ * that origin was still in flight when it was sent, in which case it joins
+ * that request's round (one batch, however slowly its task issued it) — so a batch the runtime issues for
  * an entry only after an earlier batch of that entry arrived opens a new
  * round. Each MFE serves its units from its own origin, so a nested MFE
  * the parent mounts once it has rendered starts its own load at round 1:
@@ -74,10 +76,25 @@ export function roundsOf(requests: Req[]) {
       } else {
         round = 1;
         const origin = new URL(r.url).origin;
-        for (const earlier of requests) {
-          if (earlier === r || earlier.end === undefined || earlier.end > r.start) continue;
-          if (new URL(earlier.url).origin !== origin) continue;
-          round = Math.max(round, 1 + roundOf(earlier, seen));
+        // A request issued while another same-origin request, sent before
+        // it, is still in flight belongs to that request's batch: a batch is
+        // issued in one task, so a slow task can send its later members after
+        // its earlier ones have arrived, and only a request sent once every
+        // earlier one has arrived can be waiting on them.
+        let inFlight: Req | undefined;
+        for (const other of requests) {
+          if (other === r || new URL(other.url).origin !== origin) continue;
+          if (other.start > r.start || (other.end !== undefined && other.end <= r.start)) continue;
+          if (inFlight === undefined || other.start < inFlight.start) inFlight = other;
+        }
+        if (inFlight !== undefined) {
+          round = roundOf(inFlight, seen);
+        } else {
+          for (const earlier of requests) {
+            if (earlier === r || earlier.end === undefined || earlier.end > r.start) continue;
+            if (new URL(earlier.url).origin !== origin) continue;
+            round = Math.max(round, 1 + roundOf(earlier, seen));
+          }
         }
       }
     }

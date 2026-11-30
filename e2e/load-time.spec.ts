@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { menuItemTestId, BLANK_HOME_EXTENSION_ID, HELLO_WORLD_EXTENSION_ID } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
 import { waitForMountedScreen } from './mountedScreen';
+import { applyEnvCpuThrottle } from './cpuThrottle';
 
 /**
  * Timing measurement: boot and MFE load-to-mount on the pinned throttled CDP
@@ -80,6 +81,7 @@ async function applyThrottle(cdp: CDPSession) {
       uploadThroughput: PROFILE.uploadThroughput,
     });
   }
+  await applyEnvCpuThrottle(cdp);
 }
 
 const BOOT_TIMEOUT = 300_000;
