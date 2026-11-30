@@ -1960,21 +1960,25 @@ const WIDE_ENDING = new RegExp(`[${WIDE_END}][${WIDE_CLOSE}]*$`);
 const OTHER_TERMINAL = `(?![.!?${WIDE_BREAK}\u104A])\\p{Sentence_Terminal}`;
 const OTHER_ENDING = new RegExp(`${OTHER_TERMINAL}[${WIDE_CLOSE}]*$`, 'u');
 const OTHER_BREAK = new RegExp(`${OTHER_TERMINAL}[${WIDE_CLOSE}]*\\s+\\S`, 'u');
+/** One character that is "!", "?" or another script's end (OTHER_TERMINAL): a wide break on a page written without spaces. */
+const UNSPACED_BREAK = new RegExp(`^(?:[!?]|${OTHER_TERMINAL})$`, 'u');
 /**
  * Whether a wide end mark breaks the text in two, in one pass: an end mark outside every open bracket or quote, then
  * the run of end marks and of the closing brackets and quotes after it, then more text, with or without a space
  * between, as such text puts none. The open marks are a stack: a closer ends the part only when it is the closer of
  * the mark on top; a mark never closed hides nothing, so a break inside it counts at the end of the text. An ellipsis
- * is no wide break: sentenceFindings reads it.
+ * is no wide break: sentenceFindings reads it. On a page in a language written without spaces (spaceless), "!", "?"
+ * and the other scripts' ends (UNSPACED_BREAK) are wide end marks too; "." is not, so 3.5 and e.g.x stay whole.
  */
-const wideBreak = (t) => {
+const wideBreak = (t, spaceless = false) => {
+  const isBreak = (c) => WIDE_BREAK.includes(c) || (spaceless && UNSPACED_BREAK.test(c));
   const open = [];
   // Every end mark of one run ends where the first does: the run is walked once, inside a bracket too.
   let run = { j: -1 };
   const breakAfter = (i) => {
     if (i < run.j) return run;
     let j = i + 1;
-    while (j < t.length && (WIDE_END.includes(t[j]) || WIDE_CLOSE.includes(t[j]))) j += 1;
+    while (j < t.length && (WIDE_END.includes(t[j]) || WIDE_CLOSE.includes(t[j]) || isBreak(t[j]))) j += 1;
     while (j < t.length && /\s/.test(t[j])) j += 1;
     run = { j, breaks: j < t.length };
     return run;
@@ -1984,7 +1988,7 @@ const wideBreak = (t) => {
     const top = open[open.length - 1];
     if (WIDE_PAIRS.has(c)) open.push({ closer: WIDE_PAIRS.get(c), broken: false });
     else if (top && c === top.closer) open.pop();
-    else if (WIDE_BREAK.includes(c)) {
+    else if (isBreak(c)) {
       const { j, breaks } = breakAfter(i);
       if (!top) {
         if (breaks) return true;
@@ -2002,13 +2006,14 @@ const wideBreak = (t) => {
  * break only before a capital: "counts... then" is one sentence, "counts... Then" two; "…" breaks as "..." does on a
  * page in a language written with spaces, and never by itself on a page in one written without (spaceless). A wide
  * end breaks as wideBreak reads it: an end mark inside 「...」 or (...) is no break, and a closing bracket or quote right
- * after an end mark belongs to its sentence.
+ * after an end mark belongs to its sentence; on a spaceless page "!", "?" and the other scripts' ends break as a wide
+ * end does, with no space after them.
  */
 const sentenceFindings = (t, spaceless, lang = '') => {
   const plain = t.replace(ABBREVIATIONS, (m) => m.slice(0, -1));
   const ends = /[.!?]$/.test(t) || WIDE_ENDING.test(t) || OTHER_ENDING.test(t) || (NO_END_LANGS.has(lang) && /\p{L}/u.test(t));
   const ellipsis = spaceless ? /\.\.\s+\p{Lu}/u : /(?:\.\.|\u2026)\s+\p{Lu}/u;
-  return !ends || /(?:(?<!\.)\.|[!?])\s+\S/u.test(plain) || ellipsis.test(plain) || OTHER_BREAK.test(plain) || wideBreak(plain) ? 'is not one sentence' : null;
+  return !ends || /(?:(?<!\.)\.|[!?])\s+\S/u.test(plain) || ellipsis.test(plain) || OTHER_BREAK.test(plain) || wideBreak(plain, spaceless) ? 'is not one sentence' : null;
 };
 /** The options' own labels ("A. Table", each option's h3 in #how), whose period ends no sentence in a takeaway. */
 const optionLabels = (how) => (how ? find(how, (n) => hasClass(n, 'option')) : [])

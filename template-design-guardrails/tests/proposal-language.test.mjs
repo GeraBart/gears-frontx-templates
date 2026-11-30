@@ -279,6 +279,36 @@ describe('a page in a language written without spaces', () => {
     expect(builtIn(lang, takeaway).filter((f) => f === NOT_ONE)).toEqual([]);
   });
 
+  // In a language written without spaces a sentence end needs no space after it: "!", "?" and the other scripts' ends
+  // break the text there as 。 does, outside brackets and quotes; "." does not (3.5, e.g.x).
+  it.each([
+    ['ja', 'an ASCII ! before more text', '新しい部品はありません!保存も同じです。'],
+    ['ja', 'an ASCII ? before more text', '新しい部品はありますか?保存も同じです。'],
+    ['km', 'a Khmer ។ before more text', 'ក។ខ។'],
+    ['km', 'a Khmer ។ between two sentences', 'ទំព័រនេះមិនបន្ថែមផ្នែកថ្មីទេ។ការរក្សាទុកដូចគ្នា។'],
+    ['my', 'a Burmese ။ before more text', 'ကတ်နှစ်ခုသာ ပြသည်။သိမ်းဆည်းခြင်းသည် အတူတူပင်ဖြစ်သည်။'],
+  ])('finds two sentences on a page in %s across %s with no space', (lang, _, takeaway) => {
+    expect(builtIn(lang, takeaway).filter((f) => f === NOT_ONE)).toEqual([NOT_ONE]);
+  });
+
+  it.each([
+    ['ja', 'an ASCII ! inside a quote', '「本当に!」と言いました。'],
+    ['ja', 'an ASCII ! inside brackets', '設定は保存できます（すぐに!）と表示されます。'],
+    ['ja', 'a run of ! at the end', '新しい部品はありません!!'],
+    ['ja', 'a decimal', 'バージョン3.5で保存できます。'],
+    ['ja', 'an abbreviation glued to a word', 'e.g.xのように保存できます。'],
+    ['km', 'one sentence ended in ។', 'ទំព័រនេះមិនបន្ថែមផ្នែកថ្មីទេ។'],
+    ['en', 'an ASCII ! with no space on a page written with spaces', 'It saves at once!Then it stops.'],
+    ['hi', 'a Hindi । with no space on a page written with spaces', 'हम केवल दो कार्ड दिखाते हैं।सहेजना वही है।'],
+  ])('reads, on a page in %s, %s as one sentence', (lang, _, takeaway) => {
+    expect(builtIn(lang, takeaway).filter((f) => f === NOT_ONE)).toEqual([]);
+  });
+
+  it('reads a long run of ! and of ។ in time linear in its length', { timeout: 600_000 }, () => {
+    expectLinear((n) => builtIn('ja', `（${'!'.repeat(n)}`), 5000, 'ASCII ! inside a bracket never closed on a page in ja');
+    expectLinear((n) => builtIn('km', `ក${'។'.repeat(n)}`), 5000, 'a run of Khmer ។ on a page in km');
+  });
+
   it('reads the Burmese comma ၊ as no sentence end, and still finds two sentences ended in ။', () => {
     expect(builtIn('my', 'ဤစာမျက်နှာတွင်၊ ကတ်နှစ်ခုသာ ပြသည်။').filter((f) => f === NOT_ONE)).toEqual([]);
     expect(builtIn('my', 'ဤစာမျက်နှာတွင် ကတ်နှစ်ခုသာ ပြသည်၊').filter((f) => f === NOT_ONE)).toEqual([NOT_ONE]);
