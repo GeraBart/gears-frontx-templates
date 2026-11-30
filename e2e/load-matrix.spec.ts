@@ -8,18 +8,12 @@ import { summarizeEvaluatedBytes } from '../scripts/load-matrix/EvaluatedBytes.m
 import { CacheStateDriver } from '../scripts/load-matrix/CacheStateDriver.mjs';
 import { ParallelCaseChecks } from '../scripts/load-matrix/ParallelCaseChecks.mjs';
 import { FillRequestWatcher } from '../scripts/load-matrix/FillRequestWatcher.mjs';
-import { SessionFixtures } from '../scripts/load-matrix/SessionFixtures.mjs';
-import {
-  BLANK_HOME_EXTENSION_ID,
-  CURRENT_THEME_EXTENSION_ID,
-  HELLO_WORLD_EXTENSION_ID,
-  PROFILE_EXTENSION_ID,
-  UIKIT_ELEMENTS_EXTENSION_ID,
-  WIDGETS_HOST_EXTENSION_ID,
-  menuItemTestId,
-} from './extensionIds.mjs';
+import { HELLO_WORLD_EXTENSION_ID, menuItemTestId } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
 import { waitForMountedScreen } from './mountedScreen';
+import { applyEnvCpuThrottle } from './cpuThrottle';
+import { SESSION_FIXTURES, PARALLEL_STARTUP_ROUTES } from './sessionScreens';
+import { resolveStartupEntries, dispatchStartupLoads } from './startupDispatch';
 
 const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
 
@@ -172,30 +166,8 @@ async function applyThrottle(cdp: CDPSession) {
       uploadThroughput: PROFILE.uploadThroughput,
     });
   }
+  await applyEnvCpuThrottle(cdp);
 }
-
-/**
- * The session screens, in order, with the route each is served on. The
- * default screen (Hello World) is the one the new shell mounts at boot, so
- * no five-extension session includes it. The sequential ids and the
- * parallel-startup routes both derive from this one list.
- */
-const SESSION_SCREENS = [
-  { id: HELLO_WORLD_EXTENSION_ID, label: 'Hello World', route: '/hello-world' },
-  { id: PROFILE_EXTENSION_ID, label: 'Profile', route: '/profile' },
-  { id: CURRENT_THEME_EXTENSION_ID, label: 'Current Theme', route: '/current-theme' },
-  { id: UIKIT_ELEMENTS_EXTENSION_ID, label: 'UIKit Elements', route: '/uikit-elements' },
-  { id: BLANK_HOME_EXTENSION_ID, label: 'Blank Home', route: '/blank-home' },
-  { id: WIDGETS_HOST_EXTENSION_ID, label: 'Widgets Host', route: '/widgets-host' },
-];
-const SESSION_FIXTURES = new SessionFixtures({
-  extensions: SESSION_SCREENS.map(({ id, label }) => ({ id, label, kind: 'visual' as const, domain: 'screen' })),
-  singleExtensionId: BLANK_HOME_EXTENSION_ID,
-  defaultExtensionId: HELLO_WORLD_EXTENSION_ID,
-});
-const PARALLEL_STARTUP_ROUTES = SESSION_FIXTURES.select('shell+5-parallel-startup').map(
-  ({ id }) => SESSION_SCREENS.find((screen) => screen.id === id)!.route,
-);
 
 /**
  * The requests for the given entry module URLs, one per distinct URL.
@@ -213,13 +185,13 @@ function entryModules(net: NetRequest[], sessionStart: number, entryUrls: readon
 
 /**
  * The parallel startup's checks over one run: exactly the five entry
- * modules the dispatched extensions declare were requested, their requests
- * overlapped (every one was issued before the first one finished), and no
- * shared file crossed the network twice.
+ * modules the dispatched extensions declare were requested and no shared
+ * file crossed the network twice. The issue spread is recorded alongside.
  */
 function checkParallelStartup(net: NetRequest[], sessionStart: number, entryUrls: readonly string[]) {
   const entries = entryModules(net, sessionStart, entryUrls);
   const lastIssued = Math.max(...entries.map((r) => r.start));
+  const firstIssued = Math.min(...entries.map((r) => r.start));
   const firstFinished = Math.min(...entries.map((r) => r.end ?? Infinity));
   // The shell's own cache fill re-reads every unit the shell loaded, by
   // design, to put its text in the realm cache; it finished before the
@@ -234,7 +206,11 @@ function checkParallelStartup(net: NetRequest[], sessionStart: number, entryUrls
   return {
     entryModules: entries.length,
     declaredEntryModules: entryUrls.length,
-    overlapped: entries.length === entryUrls.length && lastIssued < firstFinished,
+    // Measurements, never asserted: how long the dispatch took to issue the
+    // five requests, and how soon the first one finished after it was sent.
+    // The parallel-startup spec holds the responses to assert the overlap.
+    issueSpreadMs: Math.round((lastIssued - firstIssued) * 1000 * 1000) / 1000,
+    firstFinishedAfterFirstIssuedMs: Math.round((firstFinished - firstIssued) * 1000 * 1000) / 1000,
     duplicateCount: duplicates.duplicateCount,
     duplicatePaths: duplicates.paths,
   };
@@ -292,49 +268,9 @@ async function measureSession(
     // session completes when the five entry modules have finished loading.
     const t0 = Date.now();
     sessionStart = net.length;
-    entryUrls = await page.evaluate(async (routes) => {
-      const LOAD_EXT = 'gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.load_ext.v1~';
-      // The shell's registry, read from the React tree the way a component reads it.
-      type Fiber = { memoizedProps?: any; child?: Fiber; sibling?: Fiber };
-      const root = document.getElementById('root') as any;
-      const key = Object.keys(root).find((k) => k.startsWith('__reactContainer$'));
-      if (!key) throw new Error('no React container on #root');
-      let registry: any;
-      const stack: Fiber[] = [root[key]];
-      while (stack.length > 0 && registry === undefined) {
-        const fiber = stack.pop()!;
-        const props = fiber.memoizedProps;
-        registry = props?.app?.mfeRegistry ?? props?.value?.mfeRegistry ?? props?.value?.app?.mfeRegistry;
-        if (fiber.sibling) stack.push(fiber.sibling);
-        if (fiber.child) stack.push(fiber.child);
-      }
-      if (!registry) throw new Error('the shell registry was not found in the React tree');
-      const base = new URL('.', document.baseURI);
-      const aggregate = (await (await fetch(new URL('generated-mfe-manifests.json', base))).json()) as Array<{
-        manifest: { metaData: { publicPath: string } };
-        entries?: Array<{ id: string; exposeAssets?: { js?: { sync?: string[] } } }>;
-        extensions?: Array<{ id: string; domain: string; route?: string; entry?: string }>;
-      }>;
-      const startup = routes.map((route) => {
-        for (const config of aggregate) {
-          const found = (config.extensions ?? []).find((e) => e.route === route);
-          if (found === undefined) continue;
-          // The entry module is the first synchronous JavaScript asset the
-          // entry's manifest declares, resolved against its publicPath.
-          const entry = (config.entries ?? []).find((e) => e.id === found.entry);
-          const file = entry?.exposeAssets?.js?.sync?.[0];
-          if (file === undefined) throw new Error(`extension ${found.id} declares no entry module`);
-          return { extension: found, url: new URL(file, config.manifest.metaData.publicPath).href };
-        }
-        throw new Error(`no startup extension on route ${route}`);
-      });
-      for (const { extension } of startup) {
-        void registry.executeActionsChain({
-          action: { type: LOAD_EXT, target: extension.domain, payload: { subject: extension.id } },
-        });
-      }
-      return startup.map((s) => s.url);
-    }, PARALLEL_STARTUP_ROUTES);
+    const startup = await resolveStartupEntries(page, PARALLEL_STARTUP_ROUTES);
+    entryUrls = startup.map((entry) => entry.url);
+    await dispatchStartupLoads(page, startup);
     await expect
       .poll(
         () => entryModules(net, sessionStart, entryUrls).filter((r) => r.end !== undefined).length,
@@ -476,12 +412,12 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
 
   fs.mkdirSync(path.dirname(RESULTS_FILE), { recursive: true });
   fs.writeFileSync(RESULTS_FILE, JSON.stringify(result, null, 2));
-  // The parallel startup fails when its loads did not overlap, one of the five
-  // declared entry modules was not requested, or any shared file was downloaded twice.
+  // The parallel startup fails when one of the five declared entry modules was
+  // not requested or any shared file was downloaded twice. That the loads are
+  // in flight together is asserted by the parallel-startup spec.
   for (const checks of parallelChecks) {
     expect(checks.declaredEntryModules).toBe(PARALLEL_STARTUP_ROUTES.length);
     expect(checks.entryModules).toBe(checks.declaredEntryModules);
-    expect(checks.overlapped).toBe(true);
     expect(checks.duplicateCount, `duplicate shared downloads: ${checks.duplicatePaths.join(', ')}`).toBe(0);
   }
   console.log(

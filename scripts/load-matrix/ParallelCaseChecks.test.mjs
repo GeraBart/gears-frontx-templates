@@ -48,4 +48,15 @@ describe('ParallelCaseChecks — parallel startup case', () => {
     expect(r.succeedingOrigins).toEqual(['shell', 'fixture-3099']);
     expect(r.protocol).toMatch(/one origin fails; the others succeed/);
   });
+  it('arrivalBarrier releases every held request once all expected arrivals are in', async () => {
+    const barrier = ParallelCaseChecks.arrivalBarrier({ expected: ['a', 'b', 'c'], timeoutMs: 1000 });
+    const held = ['a', 'b', 'c'].map((key) => barrier.arrive(key));
+    await expect(Promise.all(held)).resolves.toBeDefined();
+  });
+
+  it('arrivalBarrier rejects at the timeout naming the missing arrival', async () => {
+    const barrier = ParallelCaseChecks.arrivalBarrier({ expected: ['a', 'b'], timeoutMs: 30 });
+    const held = barrier.arrive('a');
+    await expect(held).rejects.toThrow(/no arrival of b within 30ms/);
+  });
 });

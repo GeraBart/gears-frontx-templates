@@ -9,6 +9,8 @@ import {
 import { SHELL_PORT } from './ports.mjs';
 import { waitForMountedScreen } from './mountedScreen';
 import { roundsOf, type Req } from './roundsOf';
+import { applyEnvCpuThrottle } from './cpuThrottle';
+import { settle } from './settle';
 
 const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
 
@@ -135,6 +137,7 @@ test('round-count gate: every load at most one round; one cold load exactly one'
 }) => {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Network.enable');
+  await applyEnvCpuThrottle(cdp);
   const requests = watch(cdp);
   const fill = new FillRequestWatcher(page, `${SHELL}/shared/`);
 
@@ -145,6 +148,7 @@ test('round-count gate: every load at most one round; one cold load exactly one'
   // The fill is the only `fetch()` of shared units during boot; wait
   // for its requests to finish so they are all logged, then split.
   await fill.settled(60_000);
+  await settle(requests, page);
   const bootRequests = requests.filter((r) => r.resourceType !== 'Fetch');
   const fillRefetches = requests.length - bootRequests.length;
   const boot = roundsOf(bootRequests);
@@ -161,7 +165,11 @@ test('round-count gate: every load at most one round; one cold load exactly one'
   const beforeExpose = requests.length;
   await page.getByTestId(menuItemTestId(BLANK_HOME_EXTENSION_ID)).click();
   await waitForMountedScreen(page, BLANK_HOME_EXTENSION_ID);
-  const expose = roundsOf(requests.slice(beforeExpose));
+  const afterExpose = requests.length;
+  // Chunks still on their way belong to no later case: the next slice starts
+  // once the network is quiet.
+  await settle(requests, page);
+  const expose = roundsOf(requests.slice(beforeExpose, afterExpose));
   console.log(`expose load: ${expose.rounds} unit-fetch round(s)`);
   assertAtMostRounds('expose ./lifecycle (blank home)', 1, expose.rounds, expose.perRound);
 
@@ -170,8 +178,17 @@ test('round-count gate: every load at most one round; one cold load exactly one'
   const beforeLazy = requests.length;
   await page.getByTestId(menuItemTestId(UIKIT_ELEMENTS_EXTENSION_ID)).click();
   await waitForMountedScreen(page, UIKIT_ELEMENTS_EXTENSION_ID);
-  const lazy = roundsOf(requests.slice(beforeLazy));
-  console.log(`lazy target: ${lazy.rounds} unit-fetch round(s), ${requests.length - beforeLazy} unit(s)`);
+  // The screen's mount can be satisfied by a Suspense fallback before the
+  // first lazy request is issued; the first-use batch is the requests the
+  // click issued up to the point the first of them has been logged.
+  await expect.poll(() => requests.length, { timeout: 30_000, intervals: [50] }).toBeGreaterThan(beforeLazy);
+  const afterLazy = requests.length;
+  // The screen's later lazy targets and the overlay chunks arrive after
+  // this batch and are not part of it: the next slice starts once the
+  // network is quiet.
+  await settle(requests, page);
+  const lazy = roundsOf(requests.slice(beforeLazy, afterLazy));
+  console.log(`lazy target: ${lazy.rounds} unit-fetch round(s), ${afterLazy - beforeLazy} unit(s)`);
   // The lazy element chunks are fetched on first use, so the click must
   // request at least one unit; a click that requests nothing measured nothing.
   expect(lazy.rounds, 'lazy target (UI-kit elements): the click requested no unit').toBeGreaterThan(0);
@@ -185,6 +202,9 @@ test('round-count gate: every load at most one round; one cold load exactly one'
   const beforeCold = requests.length;
   await page.getByTestId(menuItemTestId(WIDGETS_HOST_EXTENSION_ID)).click();
   await waitForMountedScreen(page, WIDGETS_HOST_EXTENSION_ID);
+  // The cold load's own nested loads may still be in flight after the host
+  // mounts: count them once the network is quiet.
+  await settle(requests, page);
   const cold = roundsOf(requests.slice(beforeCold));
   console.log(`cold load (widgets host): ${cold.rounds} unit-fetch round(s), ${requests.length - beforeCold} unit(s)`);
   assertExactRounds('cold load (widgets host)', 1, cold.rounds, cold.perRound);

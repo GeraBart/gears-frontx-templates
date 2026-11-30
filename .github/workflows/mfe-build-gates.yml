@@ -218,7 +218,7 @@ jobs:
 
     # The load specs (load-time, load-matrix) are measurement steps driven
     # by the merge-base gates below, not suites of their own.
-    - name: Browser suite (round-count and the unit-model specs)
+    - name: Browser suite (every spec but the load measurements)
       run: npx playwright test $(ls e2e/*.spec.ts | grep -v '/load-')
 
     # Built once per job and shared by the size gate and the load gates.

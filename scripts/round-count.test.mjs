@@ -75,6 +75,27 @@ describe('roundsOf — causal import depth', () => {
     expect(rounds).toBe(1);
   });
 
+  it('a lazy chunk issued by loaded code after the slice finished is placed by timing as round 2', () => {
+    const entry = `${A}/assets/entry.js`;
+    const { rounds, perRound } = roundsOf([
+      req(`${A}/shared/x.js`, 0, 50, 'script', entry),
+      req(`${A}/shared/late-lazy.js`, 400, 450, 'script', entry),
+    ]);
+    expect(rounds).toBe(2);
+    expect(perRound.get(2)?.[0]?.url).toBe(`${A}/shared/late-lazy.js`);
+  });
+
+  it('a batch issued over a long task is one round although its early members arrived before its late ones were sent', () => {
+    const entry = `${A}/assets/entry.js`;
+    const { rounds } = roundsOf([
+      req(`${A}/shared/b0.js`, 0, 9, 'script', entry),
+      req(`${A}/shared/b1.js`, 5, 60, 'script', entry),
+      req(`${A}/shared/b2.js`, 15, 40, 'script', entry),
+      req(`${A}/shared/b3.js`, 25, 70, 'script', entry),
+    ]);
+    expect(rounds).toBe(1);
+  });
+
   it('batches on different origins are independent', () => {
     const entry = `${A}/assets/entry.js`;
     const { rounds } = roundsOf([
