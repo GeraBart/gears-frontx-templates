@@ -10,6 +10,7 @@ import {
   lstatSync,
   chmodSync,
   readdirSync,
+  realpathSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -471,6 +472,25 @@ describe('DeterminismGate — checkout helpers', () => {
     expect(diffHashes(cold, changed).map((d) => d.file)).toEqual(['template-shell/dist/shell-build-report.json']);
   });
 
+  it('snapshotOutputs compares build reports without how each shared package was reached, which names the install layout', () => {
+    const root = makeRoot();
+    const dist = path.join(root, 'template-shell', 'dist');
+    mkdirSync(dist, { recursive: true });
+    const report = (reachedAs, version) =>
+      JSON.stringify({ host: 'shell', sharedSet: { mode: 'default', packages: [{ name: 'p', version, reachedAs }] } });
+    const targets = buildTargets([]);
+
+    writeFileSync(path.join(dist, 'shell-build-report.json'), report('workspace', '1.0.0'));
+    const linked = snapshotOutputs(root, targets);
+    writeFileSync(path.join(dist, 'shell-build-report.json'), report('declared', '1.0.0'));
+    const installed = snapshotOutputs(root, targets);
+    writeFileSync(path.join(dist, 'shell-build-report.json'), report('declared', '1.0.1'));
+    const changed = snapshotOutputs(root, targets);
+
+    expect(diffHashes(linked, installed)).toEqual([]);
+    expect(diffHashes(linked, changed).map((d) => d.file)).toEqual(['template-shell/dist/shell-build-report.json']);
+  });
+
   it('buildTargets keys every output relative to the checkout root', () => {
     expect(buildTargets(['a'])).toEqual([
       { name: 'shell', dir: 'template-shell', outDir: 'template-shell/dist' },
@@ -523,6 +543,47 @@ describe('DeterminismGate — checkout helpers', () => {
     expect(readFileSync(path.join(nm, 'p', 'dist', 'index.js'), 'utf-8')).toBe('p');
     expect(existsSync(path.join(nm, 'p', 'src'))).toBe(false);
     expect(lstatSync(path.join(nm, 'self')).isSymbolicLink()).toBe(true);
+  });
+
+  it('installLinkedPackages gives the installed copy the dependencies the linked package resolved to', () => {
+    const root = makeRoot();
+    const shell = path.join(root, 'template-shell');
+    const mfe = path.join(root, 'template-mfe');
+    const pkg = path.join(shell, 'packages', 'p');
+    mkdirSync(path.join(pkg, 'dist'), { recursive: true });
+    writeFileSync(
+      path.join(pkg, 'package.json'),
+      JSON.stringify({ name: '@s/p', files: ['dist'], dependencies: { hoisted: '1.0.0', '@d/scoped': '1.0.0', own: '1.0.0' }, optionalDependencies: { absent: '1.0.0' } })
+    );
+    writeFileSync(path.join(pkg, 'dist', 'index.js'), 'p');
+    // A dependency hoisted to the shell's node_modules, a scoped one, one in the package's own node_modules, and
+    // the hoisted one's own dependency that sits beside it.
+    for (const [dir, name] of [
+      [path.join(shell, 'node_modules'), 'hoisted'],
+      [path.join(shell, 'node_modules'), '@d/scoped'],
+      [path.join(shell, 'node_modules'), 'beside'],
+      [path.join(pkg, 'node_modules'), 'own'],
+    ]) {
+      mkdirSync(path.join(dir, name), { recursive: true });
+      writeFileSync(path.join(dir, name, 'package.json'), JSON.stringify({ name }));
+      writeFileSync(path.join(dir, name, 'index.js'), name);
+    }
+    writeFileSync(path.join(shell, 'package.json'), '{}');
+    writeFileSync(path.join(shell, 'frontx-template.json'), '{}');
+    const nm = path.join(mfe, 'node_modules', '@s');
+    mkdirSync(nm, { recursive: true });
+    symlinkSync('../../../template-shell/packages/p', path.join(nm, 'p'));
+
+    installLinkedPackages(root);
+
+    const installed = path.join(nm, 'p', 'node_modules');
+    expect(readFileSync(path.join(installed, 'hoisted', 'index.js'), 'utf-8')).toBe('hoisted');
+    expect(readFileSync(path.join(installed, '@d', 'scoped', 'index.js'), 'utf-8')).toBe('@d/scoped');
+    expect(readFileSync(path.join(installed, 'own', 'index.js'), 'utf-8')).toBe('own');
+    // The dependency a package declares optionally and the install lacks is not invented, and the folders a
+    // dependency resolves to keep their own neighbours.
+    expect(existsSync(path.join(installed, 'absent'))).toBe(false);
+    expect(existsSync(path.join(realpathSync(path.join(installed, 'hoisted')), '..', 'beside', 'index.js'))).toBe(true);
   });
 
   it('setupSteps builds the shell packages and each template-mfe package with a build script', () => {

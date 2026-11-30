@@ -2,9 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { defineConfig, normalizePath, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-// The FrontX MFE build plugin, from the MFE template of this repository: the same plugin template-mfe builds its MFEs
-// with (it owns Module Federation and the FrontX manifest pipeline), not yet published to npm.
-import { vitePluginMfeGts } from '../../../../template-mfe/packages/vite-plugin-mfe-gts/src/index';
+import { vitePluginMfeGts } from '@gears-frontx/vite-plugin-mfe-gts';
 
 /*
  * One widget bundle: a Module Federation remote built the way template-mfe

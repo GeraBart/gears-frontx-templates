@@ -698,7 +698,7 @@ The system **MUST** ship one manifest per widget type, `gts.frontx.mfes.mfe.mf_m
 | `id` | authored in the bundle's `mfe.json` | `gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.<widget_type>.v1` |
 | `remoteEntry` | authored in the bundle's `mfe.json` | location of the entry file of the bundle's build; an authoring input of `mfe.json` only, not a field of the served manifest |
 | `metaData.publicPath` | set by the build (`WIDGET_BUNDLE_BASE`, `/widgets/` by default, then `<widget_type>/`) | the address the FrontX MF handler loads the bundle's chunks from |
-| `metaData.sharedBase` | produced by the FrontX manifest pipeline (the `vitePluginMfeGts` build plugin of `template-mfe`), when the bundle has shared units | the base the shared units' chunk paths resolve against |
+| `metaData.sharedBase` | produced by the FrontX manifest pipeline (the `vitePluginMfeGts` build plugin of `@gears-frontx/vite-plugin-mfe-gts`), when the bundle has shared units | the base the shared units' chunk paths resolve against |
 | `units` | produced by the manifest pipeline, when the build lists shared-unit modules | each shared unit once: `location`, `contentHash`, `answers` and `imports` |
 | `lists` | produced by the manifest pipeline, when the build lists shared-unit modules | each exposed module's fetch list, naming units by `contentHash`, with its `ownChunks` and its nested `lazy` and `patterns` lists |
 
