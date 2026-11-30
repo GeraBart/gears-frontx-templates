@@ -1,50 +1,37 @@
-import { test, expect, type CDPSession, type Page } from '@playwright/test';
+import { test, type CDPSession, type Page } from '@playwright/test';
 
 const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { menuItemTestId, BLANK_HOME_EXTENSION_ID, HELLO_WORLD_EXTENSION_ID } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
-import { HTTP1_BOOT_BASELINE, NOISE_MARGIN } from '../scripts/load-matrix/MatrixProfiles.mjs';
-import { LoadGuards } from '../scripts/load-matrix/LoadGuards.mjs';
-import { StoredBaselines } from '../scripts/load-matrix/StoredBaselines.mjs';
 import { waitForMountedScreen } from './mountedScreen';
 
 /**
- * Timing gate: boot and MFE load-to-mount are measured on the pinned
- * throttled CDP profile and judged against stored baselines of the
- * current loading model, each at the noise margin. There is no absolute
- * millisecond budget. The contract is
- * `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`
- * (architecture/workspace-templates/DESIGN.md).
+ * Timing measurement: boot and MFE load-to-mount on the pinned throttled CDP
+ * profile. The spec only measures and writes the medians; the load matrix
+ * runner (`scripts/load-matrix/LoadMatrixRunner.mjs`) measures the merge base
+ * and the tree under test through it and judges head against base at the
+ * noise margin, the contract being
+ * `cpt-frontx-workspace-templates-constraint-merge-base-gates`
+ * (architecture/workspace-templates/DESIGN.md). There is no absolute
+ * millisecond budget and no stored value.
  *
- * - HTTP/1.1 shell boot (Fast 4G and office-LAN) is judged against
- *   `HTTP1_BOOT_BASELINE` (`scripts/load-matrix/http1-boot-baseline.json`).
- * - MFE load-to-mount on the default cell (Fast 4G + 4x CPU over
- *   HTTP/1.1) is judged against `mfeLoadToMountMs` of
- *   `scripts/load-matrix/load-baseline.json`.
- * - HTTP/2 cells are judged by the load matrix (`load-matrix.spec.ts`).
+ * The server serves `E2E_SERVE_ROOT` (default: this repository). The spec
+ * writes `load-time-results[-<profile>][-h2].json` (medians of `RUNS`
+ * measured runs) into `E2E_RESULTS_DIR` (default `e2e/results`).
  *
- * A baseline file that is missing, or holds a placeholder, fails the gate
- * closed: the comparison is mandatory, never skipped. The spec writes
- * `e2e/results/load-time-results[-<profile>][-h2].json` (medians of `RUNS`
- * measured runs).
- *
- * Noise margin: a measured median may exceed its stored baseline by
- * NOISE_MARGIN (15%) without failing — run-to-run variance of the throttled
- * profile stays inside it, while a real regression does not.
- *
- * Pinned throttle profile (do not retune without re-taking the baselines):
- * Chrome DevTools "Fast 4G" network preset — ≈9 Mbps down, ≈1.5 Mbps up,
- * 150 ms RTT — plus 4x CPU slowdown. MFE load is timed from the mount
- * action (menu click, issued after the default screen has mounted) to the
- * MFE mounted/rendered in the screen container, not to the first
+ * Pinned throttle profile (the base and head are always measured under the
+ * same one): Chrome DevTools "Fast 4G" network preset — ≈9 Mbps down, ≈1.5
+ * Mbps up, 150 ms RTT — plus 4x CPU slowdown. MFE load is timed from the
+ * mount action (menu click, issued after the default screen has mounted) to
+ * the MFE mounted/rendered in the screen container, not to the first
  * remote-entry response.
  */
 
 const SHELL = `${scheme}://localhost:${SHELL_PORT}`;
 const RUNS = Number(process.env.LOAD_GATE_RUNS ?? 30);
-const RESULTS_DIR = path.resolve('e2e', 'results');
+const RESULTS_DIR = path.resolve(process.env.E2E_RESULTS_DIR ?? path.join('e2e', 'results'));
 const RESULTS_FILE = path.join(
   RESULTS_DIR,
   `load-time-results` +
@@ -225,7 +212,7 @@ function median(values: number[]): number {
   return sorted[Math.floor((sorted.length - 1) / 2)];
 }
 
-test('timing gate: HTTP/1.1 boot and MFE load-to-mount vs the stored baselines', async ({
+test('timing measurement: boot and MFE load-to-mount', async ({
   browser,
 }) => {
   test.setTimeout(Math.max(1_800_000, RUNS * 40_000));
@@ -251,7 +238,6 @@ test('timing gate: HTTP/1.1 boot and MFE load-to-mount vs the stored baselines',
   const result = {
     profile: PROFILE,
     runs: RUNS,
-    noiseMargin: NOISE_MARGIN,
     medianBoot: median(bootSamples),
     medianMfe: median(mfeSamples),
     minBoot: Math.min(...bootSamples),
@@ -262,30 +248,4 @@ test('timing gate: HTTP/1.1 boot and MFE load-to-mount vs the stored baselines',
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
   fs.writeFileSync(RESULTS_FILE, JSON.stringify(result, null, 2));
   console.log(`median boot=${result.medianBoot}ms median mfe=${result.medianMfe}ms`);
-
-  if (scheme === 'https') return; // HTTP/2 cells are judged by the load matrix.
-
-  const guards = new LoadGuards({ noiseMargin: NOISE_MARGIN });
-
-  // HTTP/1.1 boot: no regression from the stored baseline.
-  const boot = guards.judgeHttp1Boot({
-    profile: PROFILE_NAME,
-    newMs: result.medianBoot,
-    baselineMs: HTTP1_BOOT_BASELINE[PROFILE_NAME],
-  });
-  expect(boot.pass, boot.finding).toBe(true);
-
-  // MFE load-to-mount on the default cell, judged against its stored
-  // baseline. The baseline is mandatory: a missing file or a placeholder
-  // value throws (fail closed).
-  if (PROFILE_NAME !== 'fast-4g') return;
-  const stored = StoredBaselines.read();
-  const mfe = guards.judgeMfeLoadToMount({
-    newMs: result.medianMfe,
-    baselineMs: stored.mfeLoadToMountMs,
-    profile: PROFILE_NAME,
-    protocol: 'http1',
-    compression: 'none',
-  });
-  expect(mfe.pass, mfe.finding).toBe(true);
 });

@@ -1,27 +1,32 @@
 /**
  * MFE size metric. Two numbers:
  *
- * The gate judges the build against the stored baseline
- * `template-mfe/size-baseline.json`, taken from a build of the current
- * loading model with the same method (contract:
- * `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`,
- * architecture/workspace-templates/DESIGN.md).
+ * The gate compares the build under test (head) with the build of its merge
+ * base with `main` (base), both built by the same steps and measured by the
+ * same method in the same job (contract:
+ * `cpt-frontx-workspace-templates-constraint-merge-base-gates`,
+ * architecture/workspace-templates/DESIGN.md). No size baseline is stored.
  *
  * 1. **Download per page (GATING)** — the unique bytes a page fetch costs (each fixture's manifest, which holds the unit table and the lists, included):
  *    the shell build's loaded files plus every fixture MFE's fetched bytes,
  *    deduplicated by content identity (SHA-256): a unit the shell and three
  *    MFEs all ship identical bytes for counts once. Each fixture fetches its
- *    own chunks plus every item on its manifest's entry lists. Growth over
- *    the stored baseline fails unless
- *    `template-mfe/size-gate-exceptions.json` names EVERY grown item —
+ *    own chunks plus every item on its manifest's entry lists. An item (and
+ *    the total) that exceeds the base by more than the noise margin
+ *    (`NOISE_MARGIN`, 15%, the one margin of every load and size gate) fails
+ *    unless `template-mfe/size-gate-exceptions.json` names EVERY such item —
  *    `{ "<item>": "<reason>" }`, where an item is a package name,
  *    `template-shell`, or `<fixture> (own chunks)` — with a non-empty
  *    reason.
  *
  * 2. **Evaluation per extension (REPORT ONLY)** — the bytes each MFE load
  *    evaluates: its own chunks plus its reached shared units, per fixture,
- *    reported against the evaluation recorded in the baseline.
- *    No pass/fail.
+ *    reported for head against base. No pass/fail.
+ *
+ * A base that is missing or cannot be measured (it predates the build
+ * steps) fails the gate with a message naming the owner override; under
+ * `--report-only` head alone is reported. A head that cannot be measured
+ * always fails.
  *
  * Byte attribution: files under a `shared/`
  * directory belong to the package the first path segments name
@@ -30,18 +35,15 @@
  * fixture's own chunks belong to `<fixture> (own chunks)`. Identical
  * content claimed by several owners is attributed to the first package
  * owner (packages before shell/own-chunks, then by name) — deterministic
- * across baseline and current.
+ * across base and head.
  *
  * CLI:
- *   node scripts/size-metric-check.mjs [--shell-dist <dir>]
- *   node scripts/size-metric-check.mjs --capture-baseline <root> [--shell-dist <dir>]
+ *   node scripts/size-metric-check.mjs --base-root <dir> [--shell-dist <dir>] [--report-only]
  *
- * `--capture-baseline` prints the baseline JSON measured over the build at
- * `<root>`; it is the content of `template-mfe/size-baseline.json`.
- *
- * `--shell-dist` is relative to the measured root (default
- * `template-shell/dist`); pass `--shell-dist dist` in the composed CI copy
- * where the shell IS the root.
+ * `--base-root` is a built merge-base tree (`scripts/prepare-base-tree.mjs`).
+ * `--report-only` is the owner override: the comparison is reported and never
+ * fails. `--shell-dist` is relative to each measured root (default
+ * `template-shell/dist`).
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -49,8 +51,9 @@ import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { locationOnDisk, packageOfLocation, readEntryLists, sharedDir, unitsDirOf } from './shared-unit-reach.mjs';
+import { OVERRIDE_HINT } from './load-matrix/GateTrees.mjs';
+import { NOISE_MARGIN } from './load-matrix/MatrixProfiles.mjs';
 
-const BASELINE_REL = path.join('template-mfe', 'size-baseline.json');
 const EXCEPTIONS_REL = path.join('template-mfe', 'size-gate-exceptions.json');
 const MFE_PACKAGES_REL = path.join('template-mfe', 'src-app', 'mfe_packages');
 const MANIFEST_REL = path.join('dist', 'mfe-manifest.json');
@@ -299,15 +302,15 @@ export function findFixtures(root) {
 }
 
 /**
- * Baseline JSON measured over a build of the current loading model: the
- * deduplicated download-per-page bytes including the shell build, plus each
- * fixture's evaluation breakdown for the report-only number. This is the
- * content of `template-mfe/size-baseline.json`.
+ * The measurement of one built tree: the deduplicated download-per-page bytes
+ * including the shell build, plus each fixture's evaluation breakdown for the
+ * report-only number. Head and base are measured by this one function.
  *
  * @param {string} root build root
  * @param {{ shellDistRel?: string }} [options]
+ * @returns {{ page: { totalUniqueBytes: number, items: Record<string, number> }, fixtures: Map<string, { evalBytes: number, ownChunkBytes: number, sharedBytes: number, packages: Record<string, number> }> }}
  */
-export function captureBaseline(root, { shellDistRel = DEFAULT_SHELL_DIST } = {}) {
+export function measureTree(root, { shellDistRel = DEFAULT_SHELL_DIST } = {}) {
   const fixtures = findFixtures(root).map((name) => ({
     name,
     distDir: path.join(root, MFE_PACKAGES_REL, name, 'dist'),
@@ -318,131 +321,85 @@ export function captureBaseline(root, { shellDistRel = DEFAULT_SHELL_DIST } = {}
       totalUniqueBytes: page.totalUniqueBytes,
       items: Object.fromEntries([...page.items].sort(([a], [b]) => a.localeCompare(b))),
     },
-    fixtures: {},
+    fixtures: new Map(),
   };
   for (const fixture of fixtures) {
     const m = fixtureEvaluationNew(fixture.distDir);
-    out.fixtures[fixture.name] = {
+    out.fixtures.set(fixture.name, {
       evalBytes: m.totalBytes,
       ownChunkBytes: m.ownChunkBytes,
       sharedBytes: m.sharedBytes,
       packages: Object.fromEntries([...m.packages].sort(([a], [b]) => a.localeCompare(b))),
-    };
+    });
   }
   return out;
 }
 
-/**
- * @param {Record<string, unknown>} raw
- * @returns {{ page: { totalUniqueBytes: number, items: Record<string, number> }, fixtures: Map<string, { evalBytes: number, ownChunkBytes: number, sharedBytes: number, packages: Record<string, number> }> }}
- */
-export function normalizeBaseline(raw) {
-  if (typeof raw !== 'object' || raw === null || typeof raw.page !== 'object' || raw.page === null) {
-    throw new Error('size baseline must be { page: { totalUniqueBytes, items }, fixtures: { <fixture>: {...} } }');
-  }
-  const { totalUniqueBytes, items } = raw.page;
-  if (typeof totalUniqueBytes !== 'number' || typeof items !== 'object' || items === null) {
-    throw new Error('size baseline "page" must be { totalUniqueBytes, items }');
-  }
-  const itemSum = Object.values(items).reduce((n, b) => {
-    if (typeof b !== 'number') throw new Error('size baseline page items must be byte counts');
-    return n + b;
-  }, 0);
-  if (itemSum !== totalUniqueBytes) {
-    throw new Error(`size baseline page: items ${itemSum} do not add up to totalUniqueBytes ${totalUniqueBytes}`);
-  }
-  if (typeof raw.fixtures !== 'object' || raw.fixtures === null) {
-    throw new Error('size baseline needs a "fixtures" object of per-fixture evaluation numbers');
-  }
-  const fixtures = new Map();
-  for (const [dir, value] of Object.entries(raw.fixtures)) {
-    if (
-      value === null ||
-      typeof value !== 'object' ||
-      typeof value.evalBytes !== 'number' ||
-      typeof value.ownChunkBytes !== 'number' ||
-      typeof value.sharedBytes !== 'number' ||
-      typeof value.packages !== 'object' ||
-      value.packages === null
-    ) {
-      throw new Error(
-        `size baseline fixture "${dir}" must be { evalBytes, ownChunkBytes, sharedBytes, packages } ` +
-          `(the evaluation breakdown)`,
-      );
-    }
-    fixtures.set(dir, {
-      evalBytes: value.evalBytes,
-      ownChunkBytes: value.ownChunkBytes,
-      sharedBytes: value.sharedBytes,
-      packages: value.packages,
-    });
-  }
-  return { page: { totalUniqueBytes, items }, fixtures };
-}
+/** The most bytes `baseBytes` may grow to at the noise margin. */
+const allowedBytes = (baseBytes, noiseMargin) => Math.ceil(baseBytes * (1 + noiseMargin));
 
 /**
+ * Judges head against base: every item, and the total, that exceeds the base
+ * by more than the noise margin fails unless an exception names it with a
+ * reason.
+ *
  * @param {{
- *   baseline: { page: { totalUniqueBytes: number, items: Record<string, number> }, fixtures: Map<string, { evalBytes: number }> };
+ *   base: { page: { totalUniqueBytes: number, items: Record<string, number> }, fixtures: Map<string, { evalBytes: number }> };
  *   exceptions: Record<string, unknown>;
- *   page: { totalUniqueBytes: number, items: Map<string, number> } | undefined;
- *   fixtures: Map<string, { evalBytes: number }>;
- *   errors?: Map<string, string>;
+ *   head: { page: { totalUniqueBytes: number, items: Record<string, number> }, fixtures: Map<string, { evalBytes: number }> };
+ *   noiseMargin?: number;
  * }} input
  */
-export function evaluate({ baseline, exceptions, page, fixtures, errors = new Map() }) {
+export function evaluate({ base, exceptions, head, noiseMargin = NOISE_MARGIN }) {
   const failures = [];
+  const baseItems = base.page.items;
+  const headItems = head.page.items;
+  const excepted = (name) => typeof exceptions[name] === 'string' && exceptions[name].trim().length > 0;
+
+  const items = [...new Set([...Object.keys(headItems), ...Object.keys(baseItems)])].sort().map((name) => {
+    const baseBytes = baseItems[name] ?? 0;
+    const current = headItems[name] ?? 0;
+    return {
+      name,
+      base: baseBytes,
+      head: current,
+      grown: current > baseBytes,
+      over: current > allowedBytes(baseBytes, noiseMargin),
+    };
+  });
+  const over = items.filter((item) => item.over);
+  const uncovered = over.filter((item) => !excepted(item.name));
+  const totalAllowed = allowedBytes(base.page.totalUniqueBytes, noiseMargin);
+  const totalOver = head.page.totalUniqueBytes > totalAllowed;
+  const delta = head.page.totalUniqueBytes - base.page.totalUniqueBytes;
+  const margin = `${Math.round(noiseMargin * 100)}% noise margin`;
+
+  let status = 'ok';
+  if (uncovered.length > 0 || (totalOver && over.length === 0)) {
+    status = `FAIL (${delta >= 0 ? '+' : ''}${delta}B over the merge base)`;
+    failures.push(
+      `page: download ${base.page.totalUniqueBytes} -> ${head.page.totalUniqueBytes} (${delta >= 0 ? '+' : ''}${delta}B; ` +
+        `allowed ${totalAllowed}B at the ${margin}); ` +
+        (uncovered.length > 0
+          ? `no exception in ${EXCEPTIONS_REL} names the item(s) over the margin with a reason: ` +
+            uncovered.map((item) => `${item.name} (${item.base} -> ${item.head}, allowed ${allowedBytes(item.base, noiseMargin)})`).join(', ')
+          : 'no single item accounts for it'),
+    );
+  } else if (over.length > 0) {
+    status = `exempted (${delta >= 0 ? '+' : ''}${delta}B): every item over the margin is named with a reason`;
+  } else if (delta > 0) {
+    status = `within the ${margin} (+${delta}B)`;
+  }
+
   const fixtureRows = [];
-  const baseItems = baseline.page.items;
-  const curItems = page?.items ?? new Map();
-
-  const items = [...new Set([...curItems.keys(), ...Object.keys(baseItems)])].sort().map((name) => ({
-    name,
-    baseline: baseItems[name] ?? 0,
-    current: curItems.get(name) ?? 0,
-    grown: (curItems.get(name) ?? 0) > (baseItems[name] ?? 0),
-  }));
-
-  let pageStatus = 'ok';
-  if (page === undefined) {
-    pageStatus = 'FAIL (not measured)';
-    failures.push(`page: not measured - ${errors.get('(page)') ?? 'no build output'}`);
-  } else {
-    const delta = page.totalUniqueBytes - baseline.page.totalUniqueBytes;
-    const grown = items.filter((item) => item.grown);
-    if (delta > 0) {
-      const uncovered = grown.filter((item) => {
-        const reason = exceptions[item.name];
-        return typeof reason !== 'string' || reason.trim().length === 0;
-      });
-      if (uncovered.length > 0) {
-        pageStatus = `FAIL (+${delta}B over baseline)`;
-        failures.push(
-          `page: download grew ${baseline.page.totalUniqueBytes} -> ${page.totalUniqueBytes} (+${delta}B); ` +
-            `no exception in ${EXCEPTIONS_REL} names grown item(s) with a reason: ` +
-            uncovered.map((item) => `${item.name} (${item.baseline} -> ${item.current})`).join(', '),
-        );
-      } else {
-        pageStatus = `exempted (+${delta}B): every grown item is named with a reason`;
-      }
-    }
+  for (const dir of [...new Set([...base.fixtures.keys(), ...head.fixtures.keys()])].sort()) {
+    fixtureRows.push({
+      name: dir,
+      base: base.fixtures.get(dir)?.evalBytes ?? 0,
+      head: head.fixtures.get(dir)?.evalBytes ?? 0,
+    });
   }
-
-  for (const dir of [...baseline.fixtures.keys()].sort()) {
-    const base = baseline.fixtures.get(dir);
-    const entry = fixtures.get(dir);
-    if (!entry) {
-      failures.push(`${dir}: not measured - ${errors.get(dir) ?? 'no build output'}`);
-      continue;
-    }
-    fixtureRows.push({ name: dir, baseline: base.evalBytes, current: entry.evalBytes });
-  }
-  for (const dir of [...fixtures.keys()].sort()) {
-    if (!baseline.fixtures.has(dir)) {
-      const entry = fixtures.get(dir);
-      fixtureRows.push({ name: dir, baseline: 0, current: entry.evalBytes });
-    }
-  }
-  return { failures, rows: { page: { status: pageStatus, items }, fixtures: fixtureRows } };
+  return { failures, rows: { page: { status, items }, fixtures: fixtureRows } };
 }
 
 /**
@@ -496,62 +453,76 @@ export function versionDrift(rootDir, shellDistRel, fixtureDists) {
   return { versions };
 }
 
-function check({ rootDir, shellDistRel, log, logError }) {
-  const baselinePath = path.join(rootDir, BASELINE_REL);
-  const baseline = normalizeBaseline(readJson(baselinePath, 'size baseline'));
+/**
+ * Logs one tree's page download and evaluation numbers.
+ */
+function logTree(log, label, measured) {
+  log(`[size-metric] ${label}: page download ${measured.page.totalUniqueBytes}B`);
+  for (const [name, bytes] of Object.entries(measured.page.items)) log(`[size-metric]   ${label} ${name}: ${bytes}B`);
+  for (const [name, f] of measured.fixtures) log(`[size-metric]   ${label} eval ${name}: ${f.evalBytes}B (report only)`);
+}
 
+function check({ rootDir, baseRoot, shellDistRel, reportOnly, log, logError }) {
   const exceptionsPath = path.join(rootDir, EXCEPTIONS_REL);
   const exceptions = fs.existsSync(exceptionsPath) ? readJson(exceptionsPath, 'size-gate exceptions') : {};
 
-  const names = [...new Set([...baseline.fixtures.keys(), ...findFixtures(rootDir)])].sort();
-  const fixtures = [];
-  const evalNow = new Map();
-  const errors = new Map();
-  for (const name of names) {
-    const distDir = path.join(rootDir, MFE_PACKAGES_REL, name, 'dist');
+  // The tree under test must always be measurable.
+  let head;
+  try {
+    head = measureTree(rootDir, { shellDistRel });
+  } catch (error) {
+    logError(`[size-metric] FAIL: page: head not measured - ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+
+  // The merge base is measured by the same function; one that is missing or
+  // cannot be measured fails the gate, naming the owner override.
+  let base;
+  let baseProblem;
+  if (baseRoot === undefined) {
+    baseProblem = 'no merge base tree was given (--base-root <dir>; scripts/prepare-base-tree.mjs builds one)';
+  } else {
     try {
-      const m = fixtureEvaluationNew(distDir);
-      evalNow.set(name, { evalBytes: m.totalBytes, ownChunkBytes: m.ownChunkBytes, sharedBytes: m.sharedBytes });
-      fixtures.push({ name, distDir });
+      base = measureTree(baseRoot, { shellDistRel });
     } catch (error) {
-      errors.set(name, error instanceof Error ? error.message : String(error));
+      baseProblem = `the merge base tree at ${baseRoot} cannot be measured: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
-
-  let page;
-  try {
-    page = measurePage({
-      shellDist: path.resolve(rootDir, shellDistRel),
-      fixtures,
-    });
-  } catch (error) {
-    errors.set('(page)', error instanceof Error ? error.message : String(error));
+  logTree(log, 'head', head);
+  if (base === undefined) {
+    if (reportOnly) {
+      log(`[size-metric] report-only: ${baseProblem}; head alone is reported`);
+      return 0;
+    }
+    logError(`[size-metric] FAIL: ${baseProblem}. ${OVERRIDE_HINT}`);
+    return 1;
   }
+  logTree(log, 'base', base);
 
-  const { failures, rows } = evaluate({ baseline, exceptions, page, fixtures: evalNow, errors });
-
-  // Number 1 — download per page.
-  const cur = page?.totalUniqueBytes ?? 0;
+  const { failures, rows } = evaluate({ base, exceptions, head });
   log(
-    `[size-metric] page download: baseline=${baseline.page.totalUniqueBytes}B ` +
-      `current=${cur}B ${rows.page.status}`,
+    `[size-metric] page download: base=${base.page.totalUniqueBytes}B head=${head.page.totalUniqueBytes}B ${rows.page.status}`,
   );
   for (const item of rows.page.items) {
-    if (item.current === 0 && item.baseline === 0) continue;
+    if (item.head === 0 && item.base === 0) continue;
     const reason = exceptions[item.name];
     log(
-      `[size-metric]   ${item.name}: baseline=${item.baseline}B current=${item.current}B` +
-        `${item.grown ? (typeof reason === 'string' && reason.trim() ? ` grown, excepted: ${reason.trim()}` : ' GROWN') : ''}`,
+      `[size-metric]   ${item.name}: base=${item.base}B head=${item.head}B` +
+        `${item.over ? (typeof reason === 'string' && reason.trim() ? ` over the margin, excepted: ${reason.trim()}` : ' OVER THE MARGIN') : ''}`,
     );
   }
   // Number 2 — evaluation per extension (report only).
   for (const row of rows.fixtures) {
-    log(`[size-metric]   eval ${row.name}: baseline=${row.baseline}B current=${row.current}B (report only)`);
+    log(`[size-metric]   eval ${row.name}: base=${row.base}B head=${row.head}B (report only)`);
   }
   // Version drift (report only): every
   // `package@version` the runtimes deliver, naming any package two or
   // more runtimes carry at differing versions.
-  const drift = versionDrift(rootDir, shellDistRel, fixtures.map((f) => f.distDir));
+  const drift = versionDrift(
+    rootDir,
+    shellDistRel,
+    findFixtures(rootDir).map((name) => path.join(rootDir, MFE_PACKAGES_REL, name, 'dist')),
+  );
   for (const [name, versions] of drift.versions) {
     if (versions.size > 1) {
       log(`[size-metric]   version drift: ${name} delivered at ${[...versions].sort().join(', ')}`);
@@ -561,10 +532,13 @@ function check({ rootDir, shellDistRel, log, logError }) {
     log('[size-metric]   version drift: none — every delivered package@version agrees across runtimes');
   }
   if (failures.length > 0) {
-    for (const failure of failures) logError(`[size-metric] FAIL: ${failure}`);
-    return 1;
+    for (const failure of failures) {
+      if (reportOnly) log(`[size-metric] EXCEEDS (report only): ${failure}`);
+      else logError(`[size-metric] FAIL: ${failure}`);
+    }
+    return reportOnly ? 0 : 1;
   }
-  log(`[size-metric] PASS: page download within baseline or every grown item covered by a recorded exception`);
+  log('[size-metric] PASS: page download within the noise margin of the merge base, or every item over it covered by a recorded exception');
   return 0;
 }
 
@@ -591,15 +565,15 @@ export function runCli(options = {}) {
       if (value === undefined) throw new Error(`${name} needs a value`);
       return value;
     };
-    const shellDist = flag('--shell-dist');
-    const capture = flag('--capture-baseline');
-    if (capture !== undefined) {
-      const target = path.resolve(capture);
-      const shellDistRel = shellDist !== undefined ? shellDist : DEFAULT_SHELL_DIST;
-      log(JSON.stringify(captureBaseline(target, { shellDistRel }), null, 2));
-      return 0;
-    }
-    return check({ rootDir, shellDistRel: shellDist ?? DEFAULT_SHELL_DIST, log, logError });
+    const baseRoot = flag('--base-root');
+    return check({
+      rootDir,
+      baseRoot: baseRoot === undefined ? undefined : path.resolve(baseRoot),
+      shellDistRel: flag('--shell-dist') ?? DEFAULT_SHELL_DIST,
+      reportOnly: argv.includes('--report-only'),
+      log,
+      logError,
+    });
   } catch (error) {
     logError(`[size-metric] FAIL: ${error instanceof Error ? error.message : String(error)}`);
     return 1;

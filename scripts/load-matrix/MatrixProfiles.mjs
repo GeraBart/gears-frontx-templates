@@ -14,15 +14,12 @@
  *   first-render       = navigation start → #root has ≥ 1 child element (measureBoot)
  *   startup extensions = navigation start → the startup extensions of the parallel-startup
  *                        session have loaded (boot plus the session's startup load)
- *   load guards        = ≤ stored baseline × (1 + noise margin), every guard; the
- *                        load baselines live in `load-baseline.json` (`StoredBaselines`),
- *                        the HTTP/1.1 boot baseline in `HTTP1_BOOT_BASELINE`; the
- *                        contract is `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`
+ *   load guards        = head ≤ merge base × (1 + noise margin), every guard, both
+ *                        trees built and measured in the same job; the contract is
+ *                        `cpt-frontx-workspace-templates-constraint-merge-base-gates`
  */
 
-import http1BootBaseline from './http1-boot-baseline.json' with { type: 'json' };
-
-/** Noise margin: a measured median "within the noise margin" means ≤ stored baseline × (1 + margin). */
+/** Noise margin: a head median "within the noise margin" means ≤ merge-base median × (1 + margin). */
 export const NOISE_MARGIN = 0.15;
 
 /** Default runs per gate cell (median over the runs). Full-matrix cells may use 10. */
@@ -50,13 +47,6 @@ export const PROFILES = Object.freeze({
     uploadThroughput: -1,
   }),
 });
-
-/**
- * HTTP/1.1 shell boot baseline: median boot ms per profile, stored as data
- * in `http1-boot-baseline.json` — the numbers HTTP/1.1 boot is judged
- * against (within the noise margin).
- */
-export const HTTP1_BOOT_BASELINE = Object.freeze({ ...http1BootBaseline.bootMs });
 
 /** The two protocols. */
 export const PROTOCOLS = Object.freeze(['http1', 'h2']);
