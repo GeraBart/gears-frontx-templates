@@ -63,6 +63,7 @@ import { LineEditSourceMap, type LineEditMap } from './LineEditSourceMap';
 import { MfeBuildReport } from './MfeBuildReport';
 import { MfeGtsBuildState } from './MfeGtsBuildState';
 import { MfeManifestEnricher } from './MfeManifestEnricher';
+import { OwnChunkContentHash } from './OwnChunkContentHash';
 import { SharedImportCheck } from './SharedImportCheck';
 import { ExposeListComposer } from './ExposeListComposer';
 import { SpecifiersDeriver } from './SpecifiersDeriver';
@@ -961,12 +962,28 @@ export class MfeGtsPlugin {
     // goes back to the barrel in the written chunks and their
     // captured imports, before roots are derived from them; the units and
     // lists are produced again for what the chunks import after it.
+    const chunkTexts = OwnChunkContentHash.snapshot(
+      distDir,
+      state.capturedChunks.keys()
+    );
     const { produced, barrelFallback } = await this.produceSharedUnits(
       ctx,
       state,
       sharedDir,
       distDir
     );
+    // @cpt-begin:cpt-template-mfe-flow-mfe-fetch-list-assembly-assemble:p1:inst-own-chunk-content-hash
+    // The fallback rewrote chunk files Rollup had already hashed: each
+    // rewritten chunk, and every chunk reaching it, takes the hash of its
+    // final text, and every name the build holds follows.
+    this.renameChunksToFinalContent(
+      state,
+      mfManifest,
+      distDir,
+      sharedDir,
+      chunkTexts
+    );
+    // @cpt-end:cpt-template-mfe-flow-mfe-fetch-list-assembly-assemble:p1:inst-own-chunk-content-hash
     for (const [target, reason] of barrelFallback) {
       console.log(
         `[vite-plugin-mfe-gts] barrel kept for "${target}": ${reason}`
@@ -1106,6 +1123,50 @@ export class MfeGtsPlugin {
       distDir
     );
     // @cpt-end:cpt-template-mfe-flow-mfe-fetch-list-assembly-assemble:p1:inst-return-manifest
+  }
+
+  /**
+   * Renames the own chunks whose final text differs from what Rollup
+   * hashed (and the chunks reaching them) to the hash of their final
+   * text, and rewrites every name the build holds — the captured chunk
+   * graph, the entry files, the opaque-import report and the federation
+   * manifest — to the new names.
+   */
+  private renameChunksToFinalContent(
+    state: MfeGtsBuildState,
+    mfManifest: FederationManifest,
+    distDir: string,
+    sharedDir: string,
+    before: ReadonlyMap<string, string>
+  ): void {
+    const { renamed, apply } = OwnChunkContentHash.rename({
+      distDir,
+      skipDir: sharedDir,
+      candidates: [...state.capturedChunks.values()]
+        .filter((chunk) => chunk.noEmittedFile === undefined)
+        .map((chunk) => chunk.fileName),
+      before,
+    });
+    if (renamed.size === 0) return;
+    const chunks = [...state.capturedChunks.values()];
+    state.capturedChunks.clear();
+    for (const chunk of chunks) {
+      chunk.fileName = apply(chunk.fileName);
+      chunk.imports = chunk.imports.map(apply);
+      chunk.dynamicImports = chunk.dynamicImports.map(apply);
+      state.capturedChunks.set(chunk.fileName, chunk);
+    }
+    const importing = [...state.capturedImports.values()];
+    state.capturedImports.clear();
+    for (const entry of importing) {
+      entry.fileName = apply(entry.fileName);
+      state.capturedImports.set(entry.fileName, entry);
+    }
+    for (const [expose, file] of state.entryFileByExpose) {
+      state.entryFileByExpose.set(expose, apply(file));
+    }
+    for (const opaque of state.opaqueImports) opaque.file = apply(opaque.file);
+    Object.assign(mfManifest, JSON.parse(apply(JSON.stringify(mfManifest))));
   }
 
   /**
