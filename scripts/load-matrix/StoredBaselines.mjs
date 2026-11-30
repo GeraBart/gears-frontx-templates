@@ -1,7 +1,8 @@
 /**
- * `StoredBaselines` — loader of the HTTP/2 stored baseline file
- * (`h2-baseline.json`): the numbers the HTTP/2 shell boot, shell + startup
- * extensions, session and MFE load-to-mount guards judge against.
+ * `StoredBaselines` — loader of the stored load baseline file
+ * (`load-baseline.json`): the numbers the shell boot, shell + startup
+ * extensions, session and MFE load-to-mount guards judge against. Each value
+ * is stored for the cell its guard measures; the file's description names them.
  *
  * The contract is `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`
  * (architecture/workspace-templates/DESIGN.md). Fail closed: a missing or
@@ -18,15 +19,15 @@ import { fileURLToPath } from 'node:url';
 
 import { SESSION_KINDS } from './MatrixProfiles.mjs';
 
-/** The shipped HTTP/2 baseline file. */
-export const H2_BASELINE_FILE = fileURLToPath(new URL('./h2-baseline.json', import.meta.url));
+/** The shipped load baseline file. */
+export const LOAD_BASELINE_FILE = fileURLToPath(new URL('./load-baseline.json', import.meta.url));
 
 /**
- * @typedef {Object} H2Baseline
+ * @typedef {Object} LoadBaseline
  * @property {number} bootMs                 HTTP/2 + gzip shell boot, Fast 4G + 4x CPU, cold
  * @property {number} startupExtensionsMs    shell + startup extensions, same cell
  * @property {Record<string, number>} sessionMs  per session kind (shell+1, shell+5-sequential, shell+5-parallel-startup)
- * @property {number} mfeLoadToMountMs       MFE load-to-mount (menu click to mounted screen)
+ * @property {number} mfeLoadToMountMs       MFE load-to-mount (menu click to mounted screen), measured on the CI timing spec's cell
  */
 
 export class StoredBaselines {
@@ -34,9 +35,9 @@ export class StoredBaselines {
    * @param {Object} [opts]
    * @param {string} [opts.file]
    * @param {(file: string) => string} [opts.readFile]
-   * @returns {H2Baseline}
+   * @returns {LoadBaseline}
    */
-  static readH2({ file = H2_BASELINE_FILE, readFile = (f) => readFileSync(f, 'utf-8') } = {}) {
+  static read({ file = LOAD_BASELINE_FILE, readFile = (f) => readFileSync(f, 'utf-8') } = {}) {
     let text;
     try {
       text = readFile(file);

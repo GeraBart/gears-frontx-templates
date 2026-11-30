@@ -27,7 +27,7 @@
  * (`cpt-frontx-workspace-templates-constraint-stored-baseline-gates`):
  * HTTP/1.1 boot against `http1-boot-baseline.json`; HTTP/2 shell boot,
  * shell + startup extensions and the three sessions against
- * `h2-baseline.json`. The HTTP/2 baseline is loaded before any step runs,
+ * `load-baseline.json`. The load baseline is loaded before any step runs,
  * and a missing file or a placeholder value fails the run closed.
  *
  * `--runs` precedence: `--runs N` > `LOAD_GATE_RUNS` env >
@@ -117,8 +117,8 @@ export class LoadMatrixRunner {
   #readFile;
   /** @type {(dir: string) => void} */
   #mkdirFn;
-  /** @type {() => import('./StoredBaselines.mjs').H2Baseline} */
-  #loadH2Baseline;
+  /** @type {() => import('./StoredBaselines.mjs').LoadBaseline} */
+  #loadBaseline;
 
   /**
    * @param {Object} opts
@@ -130,7 +130,7 @@ export class LoadMatrixRunner {
    * @param {typeof writeFileSync} [opts.writeFile]
    * @param {(file: string) => string} [opts.readFile] reads a cell's measurements file
    * @param {(dir: string) => void} [opts.mkdirFn]
-   * @param {() => import('./StoredBaselines.mjs').H2Baseline} [opts.loadH2Baseline] reads the stored HTTP/2 baseline
+   * @param {() => import('./StoredBaselines.mjs').LoadBaseline} [opts.loadBaseline] reads the stored load baseline
    */
   constructor({
     mode,
@@ -141,7 +141,7 @@ export class LoadMatrixRunner {
     writeFile = writeFileSync,
     readFile = (file) => readFileSync(file, 'utf-8'),
     mkdirFn = (dir) => mkdirSync(dir, { recursive: true }),
-    loadH2Baseline = () => StoredBaselines.readH2(),
+    loadBaseline = () => StoredBaselines.read(),
   } = {}) {
     if (mode !== 'gate-cells' && mode !== 'full-matrix') {
       throw new Error(`LoadMatrixRunner: unknown mode ${mode}`);
@@ -157,7 +157,7 @@ export class LoadMatrixRunner {
     this.#writeFile = writeFile;
     this.#readFile = readFile;
     this.#mkdirFn = mkdirFn;
-    this.#loadH2Baseline = loadH2Baseline;
+    this.#loadBaseline = loadBaseline;
   }
 
   /**
@@ -266,7 +266,7 @@ export class LoadMatrixRunner {
    * the JSON result of one record per step under
    * `e2e/results/<prefix>-<ISO>.json` and a markdown summary.
    *
-   * A gate-cells run loads the stored HTTP/2 baseline before any step
+   * A gate-cells run loads the stored load baseline before any step
    * runs: a missing file or a placeholder value throws, so the guards
    * fail closed. A dry-run reads no baseline.
    *
@@ -293,7 +293,7 @@ export class LoadMatrixRunner {
     const defaultRuns = this.#mode === 'gate-cells' ? LOAD_GATE_RUNS : LOAD_GATE_RUNS_FULL_MATRIX;
     const n = LoadMatrixRunner.resolveRuns({ cliRuns: runs, envRuns, defaultRuns });
     // Fail closed before spending the measurement time.
-    const h2Baseline = !dryRun && this.#mode === 'gate-cells' ? this.#loadH2Baseline() : undefined;
+    const baseline = !dryRun && this.#mode === 'gate-cells' ? this.#loadBaseline() : undefined;
     this.#mkdirFn(this.#resultsDir);
     const planned = this.#plannedSteps(cells);
     /** @type {StepResult[]} */
@@ -314,7 +314,7 @@ export class LoadMatrixRunner {
     // "dry-run" so callers can distinguish a planned-only run from a
     // real one, and the CLI scripts exit 0 for a dry-run.
     const verdicts = dryRun ? [] : this.#http1BootVerdicts(planned);
-    const h2Verdicts = h2Baseline === undefined ? [] : this.#h2GuardVerdicts(planned, h2Baseline);
+    const guardResults = baseline === undefined ? [] : this.#guardVerdicts(planned, baseline);
     /** @type {'pass' | 'fail' | 'dry-run'} */
     let status;
     /** @type {string | undefined} */
@@ -325,7 +325,7 @@ export class LoadMatrixRunner {
       status = 'fail';
       reason = 'no steps executed';
     } else if (
-      !(steps.every((r) => r.exitCode === 0) && verdicts.every((v) => v.pass) && h2Verdicts.every((v) => v.pass))
+      !(steps.every((r) => r.exitCode === 0) && verdicts.every((v) => v.pass) && guardResults.every((v) => v.pass))
     ) {
       status = 'fail';
     } else {
@@ -347,7 +347,7 @@ export class LoadMatrixRunner {
       cells,
       plannedSteps: planned,
       http1BootVerdicts: verdicts,
-      h2GuardVerdicts: h2Verdicts,
+      guardVerdicts: guardResults,
       sharedConstants: SHARED_CONSTANTS,
       mode: this.#mode,
     };
@@ -362,7 +362,7 @@ export class LoadMatrixRunner {
       jsonPath = path.join(this.#resultsDir, `${FILENAME_PREFIX[this.#mode]}-${this.#iso()}.json`);
       this.#writeFile(jsonPath, JSON.stringify(json, null, 2));
     }
-    const markdown = this.#markdownSummary(cells, planned, n, steps, status, dryRun, verdicts, h2Verdicts);
+    const markdown = this.#markdownSummary(cells, planned, n, steps, status, dryRun, verdicts, guardResults);
     this.#writeFile(path.join(this.#resultsDir, `${this.#mode}-summary.md`), markdown);
     return { results: cells, markdown, json, jsonPath, status };
   }
@@ -427,7 +427,7 @@ export class LoadMatrixRunner {
   }
 
   /**
-   * The verdicts of the guards judged against the stored HTTP/2 baseline,
+   * The verdicts of the guards judged against the stored load baseline,
    * on the HTTP/2 + gzip, Fast 4G + 4x CPU, cold cells: the shell boot, the
    * session (boot plus the session's extension loads), and, on the
    * parallel-startup cell, shell + startup extensions (navigation until the
@@ -435,11 +435,11 @@ export class LoadMatrixRunner {
    * read is a failed verdict.
    *
    * @param {PlannedStep[]} planned
-   * @param {import('./StoredBaselines.mjs').H2Baseline} baseline
+   * @param {import('./StoredBaselines.mjs').LoadBaseline} baseline
    * @returns {Array<{ step: string, guard: string, pass: boolean, finding: string, newMs?: number, baselineMs?: number }>}
    * @private
    */
-  #h2GuardVerdicts(planned, baseline) {
+  #guardVerdicts(planned, baseline) {
     const guards = LoadMatrixRunner.#guards();
     const verdicts = [];
     for (const p of planned) {
@@ -541,7 +541,7 @@ export class LoadMatrixRunner {
       } else if (c.protocol === 'h2' && c.profile === 'fast-4g' && c.compression === 'gzip' && c.cacheState === 'cold') {
         const guards = ['shell boot', `session ${c.session}`];
         if (c.session === 'shell+5-parallel-startup') guards.push('shell + startup extensions');
-        lines.push(`- fast-4g HTTP/2 gzip cold ${c.session}: ${guards.join(', ')} (h2-baseline.json)`);
+        lines.push(`- fast-4g HTTP/2 gzip cold ${c.session}: ${guards.join(', ')} (load-baseline.json)`);
       }
     }
     return lines;
@@ -555,11 +555,11 @@ export class LoadMatrixRunner {
    * @param {'pass' | 'fail' | 'dry-run'} status
    * @param {boolean} dryRun
    * @param {Array<{ step: string, pass: boolean, finding: string }>} verdicts
-   * @param {Array<{ step: string, pass: boolean, finding: string }>} h2Verdicts
+   * @param {Array<{ step: string, pass: boolean, finding: string }>} guardResults
    * @returns {string}
    * @private
    */
-  #markdownSummary(cells, planned, n, steps, status, dryRun, verdicts, h2Verdicts) {
+  #markdownSummary(cells, planned, n, steps, status, dryRun, verdicts, guardResults) {
     const lines = [
       `# Load matrix — ${this.#mode}`,
       '',
@@ -600,11 +600,11 @@ export class LoadMatrixRunner {
       lines.push('');
       for (const v of verdicts) lines.push(`- ${v.pass ? 'PASS' : 'FAIL'} ${v.step}: ${v.finding}`);
     }
-    if (h2Verdicts.length > 0) {
+    if (guardResults.length > 0) {
       lines.push('');
-      lines.push('## HTTP/2 guards (stored baseline)');
+      lines.push('## Load guards (stored baseline)');
       lines.push('');
-      for (const v of h2Verdicts) lines.push(`- ${v.pass ? 'PASS' : 'FAIL'} ${v.step}: ${v.finding}`);
+      for (const v of guardResults) lines.push(`- ${v.pass ? 'PASS' : 'FAIL'} ${v.step}: ${v.finding}`);
     }
     lines.push('');
     lines.push('## Shared constants');
