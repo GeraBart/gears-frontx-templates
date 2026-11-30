@@ -7,7 +7,7 @@ export default defineConfig({
     // build settings.
     vitePluginMfeGts({
       exposes: {
-        './lifecycle': './src/lifecycle.js',
+        './lifecycle': './src/lifecycle.ts',
       },
     }),
   ],

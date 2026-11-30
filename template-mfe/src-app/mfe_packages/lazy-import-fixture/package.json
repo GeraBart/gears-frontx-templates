@@ -9,6 +9,7 @@
     "build": "vite build",
     "cache:clear": "node -e \"const fs=require('node:fs'),path=require('node:path');const has=(d)=>fs.existsSync(path.join(d,'pnpm-workspace.yaml'))||(()=>{try{return JSON.parse(fs.readFileSync(path.join(d,'package.json'),'utf8')).workspaces!=null}catch{return false}})();let r=process.cwd();for(let d=r;;d=path.dirname(d)){if(has(d)){r=d;break}if(path.dirname(d)===d)break}fs.rmSync(path.join(r,'node_modules/.cache/frontx-unit-producer'),{recursive:true,force:true})\"",
     "build:clean": "npm run cache:clear && vite build",
+    "type-check": "tsc --noEmit",
     "preview": "vite preview --port 3301"
   },
   "dependencies": {
@@ -21,6 +22,7 @@
     "@gears-frontx/mfes": "0.7.1",
     "@gears-frontx/vite-plugin-mfe-gts": "0.1.0-alpha.2",
     "@module-federation/vite": "1.20.5",
+    "typescript": "5.9.3",
     "vite": "6.4.6"
   }
 }
