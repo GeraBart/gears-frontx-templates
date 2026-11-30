@@ -1391,6 +1391,14 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   for (const g of groups) {
     for (const n of find(g, (x) => x.tag === 'input' && inputType(x) !== 'radio')) add('answer', `the answer group "${g.attrs['data-q'] ?? ''}" holds an <input type="${inputType(n)}" name="${n.attrs.name ?? ''}">, which is not a radio: a ready answer is a radio, and Copy answer reads only the radios`);
   }
+  // A browser puts every radio of a name into one group wherever it stands in the form, the last checked wins, and the
+  // answer script reads the checked one of the form: an input named option or q<N> anywhere on the page stands in its
+  // own group's fieldset in the answer form, or it is refused. The name is read decoded, as the browser reads it.
+  for (const n of find(root, (x) => x.tag === 'input' && /^(?:option|q\d+)$/.test(x.attrs.name ?? ''))) {
+    const q = n.attrs.name === 'option' ? 'option' : n.attrs.name.slice(1);
+    const own = [...ancestors(n)].find((a) => a.tag === 'fieldset' && hasClass(a, 'ans-q'));
+    if (!own || own.attrs['data-q'] !== q || !inside(own, (a) => a === form)) add('answer', `an <input name="${n.attrs.name}"> stands outside the answer group "${q}": a browser makes one group of the radios of a name across the form, and Copy answer reads its checked one, so a ready answer stands in its own group's fieldset only`);
+  }
   const picksOf = (g, name) => find(g, (n) => n.tag === 'input' && inputType(n) === 'radio' && n.attrs.name === name).map((input) => {
     const label = [...ancestors(input)].find((a) => a.tag === 'label');
     return {

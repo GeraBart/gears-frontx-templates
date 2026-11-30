@@ -292,7 +292,30 @@ describe('check-proposal.mjs on a decoy input in an answer group', () => {
     ['a checked type="radi&#111;" after the suggested pick', edit(r1, Q1_END, `${Q1_END}<input type="radi&#111;" name="q1" value="decoy" ${DECOY_SAY} checked hidden>`), '[answer] the suggested answer of question 1 is not the one checked'],
     ['a checked type="RADIO" named option after the suggested option', edit(r1, OPTION_A, `${OPTION_A}<input type="RADIO" name="option" value="B" data-say="Cards" checked hidden>`), '[answer] the suggested option A is not the one checked'],
     ['a checked type="checkbox" named q1 before the suggested pick', edit(r1, Q1, `<input type="checkbox" name="q1" value="decoy" ${DECOY_SAY} checked hidden>${Q1}`), '[answer] the answer group "1" holds an <input type="checkbox" name="q1">, which is not a radio'],
+    // The name is decoded as the browser reads it (DECODED_ATTR), so a coded name is a radio of its group: these held before.
+    ['a checked radio named q&#49; after the suggested pick', edit(r1, Q1_END, `${Q1_END}<input type="radio" name="q&#49;" value="decoy" ${DECOY_SAY} checked hidden>`), '[answer] the suggested answer of question 1 is not the one checked'],
+    ['a checked radio named opti&#111;n after the suggested option', edit(r1, OPTION_A, `${OPTION_A}<input type="radio" name="opti&#111;n" value="B" data-say="Cards" checked hidden>`), '[answer] the suggested option A is not the one checked'],
     ['an input with no type in the option group', edit(r1, OPTION_A, `${OPTION_A}<input name="option" value="B" data-say="Cards" hidden>`), '[answer] the answer group "option" holds an <input type="" name="option">, which is not a radio'],
+  ])('reports %s', (_, html, message) => {
+    const found = check.checkPage(html).findings;
+    expect(found.filter((f) => f.startsWith(message)), found.join('\n')).toHaveLength(1);
+  });
+});
+
+// The browser puts every radio of a name into one group, wherever it stands in the form, and the answer script reads
+// the checked one of the whole form: a ready answer stands in its own group's fieldset only.
+describe('check-proposal.mjs on an answer input outside its own group', () => {
+  const Q1_END = '<label class="pick"><input type="radio" name="q1" value="Anyone on the team" data-say="Anyone on the team may change a task\'s status, not only its assignee." checked><span>Anyone on the team <span class="tag">suggested</span></span></label>';
+  const Q2_PICKS = '<fieldset class="ans-q" data-q="2"><legend>2. Should Done tasks show under All, or only on request?</legend><div class="picks">';
+  const Q1_DECOY = '<input type="radio" name="q1" value="decoy" data-say="Only the assignee may change the status of a task." checked hidden>';
+  const outside = (name, q) => `[answer] an <input name="${name}"> stands outside the answer group "${q}"`;
+  it.each([
+    ['an option radio of type RADIO right after the suggested q1 pick', edit(r1, Q1_END, `${Q1_END}<input type="RADIO" name="option" value="B" data-say="Cards" checked hidden>`), outside('option', 'option')],
+    ['an option radio of type radi&#111; right after the suggested q1 pick', edit(r1, Q1_END, `${Q1_END}<input type="radi&#111;" name="option" value="B" data-say="Cards" checked hidden>`), outside('option', 'option')],
+    ['an option radio right after the suggested q1 pick', edit(r1, Q1_END, `${Q1_END}<input type="radio" name="option" value="B" data-say="Cards" checked hidden>`), outside('option', 'option')],
+    ['a q1 radio inside the q2 fieldset', edit(r1, Q2_PICKS, `${Q2_PICKS}${Q1_DECOY}`), outside('q1', '1')],
+    ['a q1 radio in the form outside every fieldset', edit(r1, '<label class="ans-q ans-note">', `${Q1_DECOY}<label class="ans-q ans-note">`), outside('q1', '1')],
+    ['a q1 radio outside the form', edit(r1, '\n</main>', `\n${Q1_DECOY}\n</main>`), outside('q1', '1')],
   ])('reports %s', (_, html, message) => {
     const found = check.checkPage(html).findings;
     expect(found.filter((f) => f.startsWith(message)), found.join('\n')).toHaveLength(1);
