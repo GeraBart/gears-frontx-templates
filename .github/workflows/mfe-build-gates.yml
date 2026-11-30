@@ -10,7 +10,9 @@ name: MFE Build Gates
 # version-drift report. They compose
 # template-mfe onto template-shell exactly the way `frontx add` does — the
 # overlay cannot be built in place — then build the shell and each MFE
-# fixture with the real plugins. A second job runs the browser suite and
+# fixture with the real plugins. The composed workspace carries this
+# change's own vite-plugin-mfe-gts source (a workspace member, built there),
+# so the gates measure the plugin bytes under review, not a registry copy. A second job runs the browser suite and
 # the timing gate on built previews; a third runs the build plugins' own
 # unit suites.
 
@@ -116,6 +118,14 @@ jobs:
         mkdir -p "$composed/template-mfe/src-app"
         ln -s ../../src-app/mfe_packages "$composed/template-mfe/src-app/mfe_packages"
 
+        # The MFE plugin lives in template-mfe/packages, outside the
+        # exclusive subtrees. Carry its source into the composed workspace
+        # (the shell's `packages/*` workspace glob picks it up) so the MFEs'
+        # exact plugin pin resolves to it instead of the registry.
+        mkdir -p "$composed/packages/vite-plugin-mfe-gts"
+        tar -C "$overlay/packages/vite-plugin-mfe-gts" --exclude=node_modules --exclude=dist -cf - . \
+          | tar -C "$composed/packages/vite-plugin-mfe-gts" -xf -
+
         echo "COMPOSED_DIR=$composed" >> "$GITHUB_ENV"
 
     # npm install, not npm ci: the shell's committed lockfile is generated
@@ -137,6 +147,7 @@ jobs:
         set -euo pipefail
         cd "$COMPOSED_DIR"
         npm run build:packages
+        npm run build --workspace=@gears-frontx/vite-plugin-mfe-gts
         for dir in src-app/mfe_packages/*/; do
           if [ -f "$dir/mfe.json" ]; then
             echo "==> vite build $dir"

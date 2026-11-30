@@ -157,13 +157,12 @@ jobs:
           npm run build:packages
 
       # template-mfe's publishable workspaces (template-mfe/packages/*) build
-      # from template-mfe's own root; `npm install` rather than `npm ci`
-      # because template-mfe's lockfile intentionally stays a dev-harness
-      # artifact — the workspace list is the discovery mechanism.
+      # from template-mfe's own root; its lockfile is committed and installs
+      # with `npm ci` on npm 11.
       - name: Install + build template-mfe packages
         working-directory: template-mfe
         run: |
-          npm install --no-audit --no-fund
+          npm ci
           for dir in packages/*/; do
             [ -f "$dir/package.json" ] || continue
             IS_PRIVATE=$(jq -r '.private // false' "$dir/package.json")
