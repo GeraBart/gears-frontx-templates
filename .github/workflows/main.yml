@@ -309,9 +309,9 @@ jobs:
     # Composes the overlays onto the shell and runs the shell's checks over
     # the union - the tree a real `frontx seed shell && frontx add mfe`
     # produces. Every pin the composed tree carries is already a real
-    # published registry version (this repo has no unpublished ecosystem
-    # source to substitute the way the old in-monorepo job did), so this is a
-    # plain `npm install` with nothing rewritten first.
+    # published registry version, except the MFE plugin, whose source this repo
+    # carries and which the step below links in as a workspace member; nothing
+    # is rewritten before the plain `npm install`.
     - name: Validate shell + overlay composition
       run: |
         set -euo pipefail
@@ -395,10 +395,29 @@ jobs:
         tar -C "$shell" --exclude=node_modules -cf - . | tar -C "$composed" -xf -
 
         cd "$composed"
+        # The MFE plugin lives in template-mfe/packages, outside the exclusive
+        # subtrees; the composed MFEs pin it exactly. Carry its source in as a
+        # workspace member (the shell's `packages/*` glob) so the pin resolves
+        # to it instead of the registry, and build it after the shell's own
+        # packages (it consumes the unit-producer's dist).
+        plugin_built=0
+        case " $OVERLAY_TEMPLATES " in
+          *" template-mfe "*)
+            mkdir -p packages/vite-plugin-mfe-gts
+            tar -C "$GITHUB_WORKSPACE/template-mfe/packages/vite-plugin-mfe-gts" --exclude=node_modules --exclude=dist -cf - . \
+              | tar -C packages/vite-plugin-mfe-gts -xf -
+            plugin_built=1
+            ;;
+        esac
+
         # npm install, not npm ci: the shell's committed lockfile is generated
         # without the overlay, so it has no mfe_packages entries and `ci`
         # would fail as out of sync.
         npm install
+        if [ "$plugin_built" -eq 1 ]; then
+          npm run build:packages
+          npm run build --workspace=@gears-frontx/vite-plugin-mfe-gts
+        fi
 
         # The design-guardrails overlay's DESIGN.md names the kit's token
         # names and the kit version they come from. Check both against the kit
