@@ -72,7 +72,7 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 - A fully opaque `import(expr)` is reached: the build reports it with its emitted file and line and leaves the call native.
 - A Module Federation plugin the build author added by hand is in the config: the config fails naming it, because the plugin configures federation itself.
 - An exposed module does not resolve, or has no entry chunk in the bundle: the build fails naming the expose.
-- A stylesheet an exposed module needs is not on its CSS lists: the build fails naming the expose and the stylesheet.
+- An exposed module declares no stylesheet at all while its chunk closure reaches one: the build fails naming the expose.
 - A `__frontx_lazy` call loads a path that is neither a file of the bundle nor a shared package: the build fails naming the chunk and the path.
 - An own chunk imports a name from a shared specifier that the unit answering it does not export: the build fails naming the chunk, the specifier and the names.
 - An exposed module or a lazy target reaches a shared specifier the producer emitted no fetch list for, or a list names an own chunk the build did not emit: the build fails naming the target and the specifier or chunk.
@@ -83,9 +83,10 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 2. [x] - `p1` - Turn an import no produced unit answers back to its barrel, and call the producer again for the specifiers the chunks import after that, so each has a list and no unit is written for a rewrite the chunks no longer import - `inst-reproduce-after-fallback`
 3. [x] - `p1` - Verify that every name an own chunk imports from a shared specifier is exported by the unit answering that specifier - `inst-verify-shared-imports`
 4. [x] - `p1` - Read a rewrite the barrel fallback turned back under its barrel specifier and name, and leave a unit that records no export names unchecked - `inst-read-reverted-imports`
-5. [x] - `p1` - Compose the lists (`cpt-template-mfe-algo-mfe-fetch-list-assembly-compose`) - `inst-compose`
-6. [x] - `p1` - Record `units` and `lists` in the manifest and no `shared` entry or whole-package file - `inst-record-units-lists`
-7. [x] - `p1` - **RETURN** the manifest and the opaque-import report - `inst-return-manifest`
+5. [x] - `p1` - Name every own chunk file after the content hash of its final text, a chunk the barrel fallback rewrote included, and keep every list and import consistent with the final file names - `inst-own-chunk-content-hash`
+6. [x] - `p1` - Compose the lists (`cpt-template-mfe-algo-mfe-fetch-list-assembly-compose`) - `inst-compose`
+7. [x] - `p1` - Record `units` and `lists` in the manifest and no `shared` entry or whole-package file - `inst-record-units-lists`
+8. [x] - `p1` - **RETURN** the manifest and the opaque-import report - `inst-return-manifest`
 
 ## 3. Processes / Business Logic (CDSL)
 
@@ -100,7 +101,7 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 **Steps**:
 1. [x] - `p1` - Merge, for each exposed module, the shared specifiers its chunk closure reaches into one fetch list, deduplicated by location - `inst-merge-expose-list`
 2. [x] - `p1` - Carry `ownChunks` on each list: the own chunks the module or lazy chunk reaches statically, relative to `metaData.publicPath` - `inst-own-chunks`
-3. [x] - `p1` - Give every lazy target a list of its own, holding only what it needs beyond its parent's list and named in the `lazy` array of every list that reaches it - `inst-lazy-lists`
+3. [x] - `p1` - Give every lazy target a list of its own, holding only what it needs beyond what every exposed module's list delivers, and named in the `lazy` array of every exposed module's list, because the runtime resolves a lazy key through whichever exposed module's list it loaded - `inst-lazy-lists`
 4. [x] - `p1` - Key a lazy own chunk's list by its emitted chunk location, and a shared package the own code imports dynamically by its bare specifier, the key the runtime looks a bare `__frontx_lazy` argument up under - `inst-lazy-keys`
 5. [x] - `p1` - **IF** two parents reach one lazy target - `inst-two-parents`
    1. [x] - `p1` - Hold one list for the target, keyed by its location, that is the union of what it needs beyond each parent's list - `inst-two-parents-union`
@@ -124,7 +125,9 @@ The build plugin:
 
 - **MUST** record one list per exposed module and per lazy target, with `ownChunks` on each;
 - **MUST** key a lazy own chunk's list by its emitted chunk location and a shared package the own code imports dynamically by its bare specifier;
+- **MUST** name each lazy list in the `lazy` array of every exposed module's list;
 - **MUST** hold one union list for a target two parents reach;
+- **MUST** name every own chunk file after the content hash of its final text;
 - **MUST** write only `units` and `lists` for shared code;
 - **MUST** emit the `__frontx_lazy` call for every literal and every pattern dynamic import in the microfrontend's own code;
 - **MUST** fail the build when an own chunk imports a name the unit answering the shared specifier does not export;
@@ -142,6 +145,9 @@ The build plugin:
 
 - [x] Verified in the plugin's own tests: one list exists per exposed module and per lazy own chunk, keyed by emitted chunk location, each carrying `ownChunks`.
 - [x] Verified in the plugin's own tests: a shared package the own code imports dynamically by bare specifier builds, its list held under that bare specifier, naming the unit that answers it, and named in the `lazy` array of the expose's list.
+- [x] Verified in the plugin's own tests: a lazy list is named in the `lazy` array of every exposed module's list and holds only what every exposed module's list does not deliver.
+- [x] Verified in the plugin's own tests: an exposed module that declares no stylesheet while its chunk closure reaches one fails the build naming the expose.
+- [x] Verified in the plugin's own tests: every emitted own chunk's file name carries the content hash of its final text, a chunk the barrel fallback rewrote included, and every list and import names the final file.
 - [x] Verified in the plugin's own tests: an own chunk importing a name the answering shared unit does not export fails the build naming the chunk, the specifier and the name, also when the import went through a barrel rewrite the fallback turned back.
 - [x] Verified in the plugin's own tests: an import through a nested barrel that renames a re-export builds, its manifest lists the barrel specifier and the emitted chunk imports the barrel.
 - [x] Verified in the plugin's own tests: a lazy target that two parents reach has one list, the union of what it needs beyond each parent's list.

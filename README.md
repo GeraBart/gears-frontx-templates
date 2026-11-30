@@ -32,6 +32,8 @@ The templates pin the FrontX ecosystem packages they consume (`@gears-frontx/api
 
 ## Validating locally
 
+The repository requires npm 11 or newer (`engines.npm` and `packageManager` in the root `package.json`).
+
 ```bash
 npm ci
 npm test                              # scripts/**/*.test.mjs (no network), including the design skill map check
@@ -93,8 +95,9 @@ cd template-shell && npm run dev
 ## CI
 
 - **`main.yml`** - the guards above (`validate:templates`, `policy:template-pin-drift` in registry mode, `policy:token-format`, `policy:template-mfes-import-boundary`, `policy:seeded-gitignore`, `policy:version-bump-on-change` on pull requests) plus four jobs: `template-validate` (each self-contained template installed and checked standalone; overlays composed onto `template-shell` and checked as a seeded project would see them), `dashboard-template` (Dashboard Template Tests: `npm ci`, `type-check` and `test` in `template-dashboard`'s dev harness), `studio-validate-kits` (Studio Validate Kits: the installed Constructor Studio kits) and `studio-validate` (Studio Validate Artifacts: `python3 .cf-studio/.core/skills/studio/scripts/studio.py validate` over the catalogue's `architecture/`, each registered template's `<template>/architecture` and any code paths a template registers for itself, after a bootstrap that also validates the installed sdlc kit).
+- **`mfe-build-gates.yml`** - builds the composed shell and MFE templates and judges the load gates and the download-size gate against stored baselines of the current loading model (`cpt-frontx-workspace-templates-constraint-stored-baseline-gates`, `architecture/workspace-templates/DESIGN.md`).
 - **`template-drift.yml`** - checks out `gears-frontx`'s `main` branch into a sibling path, builds its packages, then runs the same pin-to-local + install + link + build/type-check sequence a developer runs locally. Last, it runs `policy:template-pin-drift` in sibling mode against that checkout as a non-blocking signal (`continue-on-error`), since the checkout is expected to run ahead of the pins until the next publish and pin bump; registry mode is what `main.yml` runs instead, with no sibling checkout available there. Push/PR to this repo can't see a `gears-frontx` change, so this also runs on a daily schedule and via `workflow_dispatch`.
-- **`publish-packages.yml`** - publishes the six `template-shell/packages/*` workspace subpackages, version-gated, in dependency order. `template-shell` itself is `"private": true` and is never published. Must run after the ecosystem packages a version bump here pins are themselves published on `gears-frontx` - a template publish that races ahead installs nothing until that lands.
+- **`publish-packages.yml`** - publishes the eight `template-shell/packages/*` workspace subpackages and `template-mfe/packages/vite-plugin-mfe-gts`, version-gated, in dependency order. `template-shell` itself is `"private": true` and is never published. Must run after the ecosystem packages a version bump here pins are themselves published on `gears-frontx` - a template publish that races ahead installs nothing until that lands.
 
 ## License
 

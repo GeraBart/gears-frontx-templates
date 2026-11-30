@@ -189,6 +189,20 @@ No template manifest belonging to any of the five family directories carries a f
 
 **ADRs**: `cpt-frontx-adr-template-manifest-contract` - cited for the manifest contract this constraint operates inside; the rule against a template-kind taxonomy is an ecosystem-wide convention this design does not originate and must not violate for this family.
 
+#### WORKSPACE-3 - Load and size gates judge stored baselines of the current loading model
+
+- [ ] `p2` - **ID**: `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`
+
+The repository's load gates and its download-size gate judge the build under test against baselines of the current loading model stored in the repository, never against a build of an earlier model made at gate time:
+
+- **Load guards.** Shell boot over HTTP/2 with gzip; shell plus startup extensions; the three session cells (shell plus one MFE, shell plus five MFEs loaded sequentially, shell plus five MFEs loaded in parallel at startup); and MFE load-to-mount, each measured cold under Fast 4G with a 4x CPU slowdown. Shell boot is also measured over HTTP/1.1 on the office-LAN and Fast 4G profiles. Each guard has its own stored value.
+- **Margin.** Every load guard fails when its measurement exceeds its stored baseline by more than the 15% noise margin; one margin serves all guards.
+- **Size gate.** The download-size gate compares against the stored `template-mfe/size-baseline.json`.
+- **Origin.** A stored baseline is taken on the final build of the loading model it describes and records where it came from. A loader rejects a placeholder.
+- **Re-baselining.** Baselines are re-taken when the loading model changes on purpose, in the change that alters the model; a measurement that drifts past the margin without such a change is a regression to fix.
+
+The baseline files' descriptions and the load-gate specs' documentation cite this constraint instead of restating it.
+
 ### 2.3 Obligations On The Consuming Level
 
 This design specifies the contract, not an enforcement mechanism for every part of it: some of what the family depends on is a fact this design states and a runtime or guard checks mechanically, and some is an obligation on whichever human role - Shell Template Developer or Screen Template Developer - authors the member that must honor it, because no manifest field or runtime check exists to hold it at rest. They are collected here as one normative list.

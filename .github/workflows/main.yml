@@ -138,7 +138,7 @@ jobs:
       run: npm test
 
     # Each widget type is its own Module Federation bundle, built with the
-    # FrontX manifest pipeline of template-shell/src/build; the dev host is
+    # FrontX manifest pipeline of template-mfe's vite-plugin-mfe-gts; the dev host is
     # built without any widget code and loads the bundles at runtime.
     - name: Build the widget bundles
       run: npm run build:widgets
