@@ -21,13 +21,14 @@
  * Each cell is run as its own bounded command via the shared
  * `StepRunner` (one process, stdin closed, output to a log under
  * `e2e/results/logs/`, own 15-minute timeout enforced by the
- * StepRunner, kill on timeout, mark failed, never retry). When an
- * old-rule worktree path is supplied, each cell is run twice — once as `new` and once as
- * `old` — so the old rule is measured with identical server
- * settings in every cell. The dry-run expands every cell with both
- * variants (every gate cell measures BOTH variants) so the
- * planned cell list shows the new + old pair even before the
- * old-rule worktree is wired.
+ * StepRunner, kill on timeout, mark failed, never retry).
+ *
+ * Gate cells are judged against stored baselines at the noise margin
+ * (`cpt-frontx-workspace-templates-constraint-stored-baseline-gates`):
+ * HTTP/1.1 boot against `http1-boot-baseline.json`; HTTP/2 shell boot,
+ * shell + startup extensions and the three sessions against
+ * `h2-baseline.json`. The HTTP/2 baseline is loaded before any step runs,
+ * and a missing file or a placeholder value fails the run closed.
  *
  * `--runs` precedence: `--runs N` > `LOAD_GATE_RUNS` env >
  * default (30 gate / 10 full). The CLI scripts resolve this via
@@ -57,10 +58,9 @@ import {
   SHARED_CONSTANTS,
   HTTP1_BOOT_BASELINE,
   NOISE_MARGIN,
-  BOOT_GUARD_RATIO,
-  SESSION_GUARD_RATIO,
 } from './MatrixProfiles.mjs';
 import { LoadGuards } from './LoadGuards.mjs';
+import { StoredBaselines } from './StoredBaselines.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -75,13 +75,11 @@ const RESULTS_DIR = path.join(REPO_ROOT, 'e2e', 'results');
  * @property {string} compression
  * @property {string} cacheState
  * @property {string} session
- * @property {string} variant
  */
 
 /**
  * @typedef {Object} PlannedStep
  * @property {Cell} cell
- * @property {'new' | 'old'} variant
  * @property {string} step
  * @property {string} [skipReason]
  */
@@ -119,6 +117,8 @@ export class LoadMatrixRunner {
   #readFile;
   /** @type {(dir: string) => void} */
   #mkdirFn;
+  /** @type {() => import('./StoredBaselines.mjs').H2Baseline} */
+  #loadH2Baseline;
 
   /**
    * @param {Object} opts
@@ -130,6 +130,7 @@ export class LoadMatrixRunner {
    * @param {typeof writeFileSync} [opts.writeFile]
    * @param {(file: string) => string} [opts.readFile] reads a cell's measurements file
    * @param {(dir: string) => void} [opts.mkdirFn]
+   * @param {() => import('./StoredBaselines.mjs').H2Baseline} [opts.loadH2Baseline] reads the stored HTTP/2 baseline
    */
   constructor({
     mode,
@@ -140,6 +141,7 @@ export class LoadMatrixRunner {
     writeFile = writeFileSync,
     readFile = (file) => readFileSync(file, 'utf-8'),
     mkdirFn = (dir) => mkdirSync(dir, { recursive: true }),
+    loadH2Baseline = () => StoredBaselines.readH2(),
   } = {}) {
     if (mode !== 'gate-cells' && mode !== 'full-matrix') {
       throw new Error(`LoadMatrixRunner: unknown mode ${mode}`);
@@ -155,6 +157,7 @@ export class LoadMatrixRunner {
     this.#writeFile = writeFile;
     this.#readFile = readFile;
     this.#mkdirFn = mkdirFn;
+    this.#loadH2Baseline = loadH2Baseline;
   }
 
   /**
@@ -182,8 +185,8 @@ export class LoadMatrixRunner {
    *
    * Gate cells = HTTP/2 + gzip, Fast 4G + 4x CPU, cold, shell+1,
    * shell+5-sequential AND shell+5-parallel-startup, plus the
-   * HTTP/1.1 office-LAN and Fast 4G boot cells (reported, no regression
-   * from the stored baseline).
+   * HTTP/1.1 office-LAN and Fast 4G boot cells (judged against the stored
+   * baseline).
    * Full matrix = compression × protocol × network × cache state ×
    * session.
    *
@@ -194,9 +197,7 @@ export class LoadMatrixRunner {
       /** @type {Cell[]} */
       const cells = [];
       // HTTP/2 + gzip, Fast 4G + 4x CPU, cold — shell+1, shell+5-sequential
-      // AND shell+5-parallel-startup (the gate cells previously
-      // omitted the parallel-startup case; now both variants per cell
-      // are measured in this session kind too).
+      // AND shell+5-parallel-startup.
       for (const session of ['shell+1', 'shell+5-sequential', 'shell+5-parallel-startup']) {
         cells.push({
           protocol: 'h2',
@@ -204,28 +205,23 @@ export class LoadMatrixRunner {
           compression: 'gzip',
           cacheState: 'cold',
           session,
-          variant: 'new',
         });
       }
-      // HTTP/1.1 office-LAN boot: reported every run, no regression from the
-      // stored baseline (not gated against the old rule)
+      // HTTP/1.1 office-LAN boot: judged against the stored baseline
       cells.push({
         protocol: 'http1',
         profile: 'office-lan',
         compression: 'none',
         cacheState: 'cold',
         session: 'shell+1',
-        variant: 'new',
       });
-      // HTTP/1.1 Fast 4G boot: reported every run, no regression from the
-      // stored baseline (not gated against the old rule)
+      // HTTP/1.1 Fast 4G boot: judged against the stored baseline
       cells.push({
         protocol: 'http1',
         profile: 'fast-4g',
         compression: 'none',
         cacheState: 'cold',
         session: 'shell+1',
-        variant: 'new',
       });
       return cells;
     }
@@ -243,8 +239,7 @@ export class LoadMatrixRunner {
                 compression,
                 cacheState,
                 session,
-                variant: 'new',
-                    });
+              });
             }
           }
         }
@@ -254,46 +249,26 @@ export class LoadMatrixRunner {
   }
 
   /**
-   * Computes the planned steps for a run. Each cell is expanded with
-   * its variants: `[new, old]` when `oldServeRoot` is supplied OR the
-   * run is a dry-run (every gate cell measures BOTH variants, so
-   * the dry-run planned list shows the new + old pair even before the
-   * old-rule worktree is wired); otherwise `[new]` only.
+   * Computes the planned steps for a run: one step per cell.
    *
    * @param {Cell[]} cells
-   * @param {Object} opts
-   * @param {string | undefined} opts.oldServeRoot
-   * @param {boolean} opts.dryRun
-   * @returns {{ planned: PlannedStep[] }}
+   * @returns {PlannedStep[]}
+   * @private
    */
-  #plannedSteps(cells, { oldServeRoot, dryRun }) {
-    const bothVariants = dryRun || oldServeRoot !== undefined;
-    /** @type {PlannedStep[]} */
-    const planned = [];
-    for (const cell of cells) {
-      const variants = bothVariants ? ['new', 'old'] : ['new'];
-      for (const variant of variants) {
-        /** @type {Cell} */
-        const v = { ...cell, variant };
-        planned.push({
-          cell: v,
-          variant,
-          step: this.#stepName(v),
-        });
-      }
-    }
-    return { planned };
+  #plannedSteps(cells) {
+    return cells.map((cell) => ({ cell, step: this.#stepName(cell) }));
   }
 
   /**
    * Runs the matrix. Invokes the playwright spec once per planned
    * step as its own bounded StepRunner step (one cell/session kind
-   * per step, 15-minute hard timeout per step, never retried). When
-   * `oldServeRoot` is supplied (or the run is a dry-run), each cell
-   * is planned as TWO steps — once as `new` and once as `old` — so
-   * the old rule is measured with identical server settings in
-   * every cell. Writes the JSON result of one record per step under
+   * per step, 15-minute hard timeout per step, never retried). Writes
+   * the JSON result of one record per step under
    * `e2e/results/<prefix>-<ISO>.json` and a markdown summary.
+   *
+   * A gate-cells run loads the stored HTTP/2 baseline before any step
+   * runs: a missing file or a placeholder value throws, so the guards
+   * fail closed. A dry-run reads no baseline.
    *
    * `--runs` precedence: `runs` (CLI) > `envRuns` (LOAD_GATE_RUNS
    * env) > default (30 gate / 10 full).
@@ -305,35 +280,31 @@ export class LoadMatrixRunner {
    * a planned-only run from a real one, and `jsonPath` is `null`.
    * Everywhere a result JSON IS written, a result with zero executed
    * steps can never be `"pass"` — it is `"fail"` with `reason` set to
-   * `"no steps executed"`. A gate-cells run without `oldServeRoot` that
-   * otherwise passes is `"incomplete"`: it measured no old-rule variant,
-   * so the guards against the old rule were not judged. The matrix is a
-   * local report, not a CI gate.
+   * `"no steps executed"`. The matrix is a local report, not a CI gate.
    *
    * @param {Object} [opts]
    * @param {number} [opts.runs] override LOAD_GATE_RUNS (CLI `--runs`)
    * @param {number} [opts.envRuns] LOAD_GATE_RUNS env var (resolved by the CLI script)
-   * @param {string} [opts.oldServeRoot] old-rule worktree path
    * @param {boolean} [opts.dryRun] list cells without invoking playwright
-   * @returns {Promise<{ results: Cell[]; markdown: string; json: object; jsonPath: string | null; status: 'pass' | 'fail' | 'incomplete' | 'dry-run' }>}
+   * @returns {Promise<{ results: Cell[]; markdown: string; json: object; jsonPath: string | null; status: 'pass' | 'fail' | 'dry-run' }>}
    */
-  async run({ runs, envRuns, oldServeRoot, dryRun = false } = {}) {
+  async run({ runs, envRuns, dryRun = false } = {}) {
     const cells = this.cells();
     const defaultRuns = this.#mode === 'gate-cells' ? LOAD_GATE_RUNS : LOAD_GATE_RUNS_FULL_MATRIX;
     const n = LoadMatrixRunner.resolveRuns({ cliRuns: runs, envRuns, defaultRuns });
+    // Fail closed before spending the measurement time.
+    const h2Baseline = !dryRun && this.#mode === 'gate-cells' ? this.#loadH2Baseline() : undefined;
     this.#mkdirFn(this.#resultsDir);
-    const { planned } = this.#plannedSteps(cells, { oldServeRoot, dryRun });
+    const planned = this.#plannedSteps(cells);
     /** @type {StepResult[]} */
     const steps = [];
     if (!dryRun) {
       for (const p of planned) {
         // Each planned step is its own bounded command — one
-        // StepRunner step per cell/session kind/variant. The
-        // StepRunner enforces the 15-minute cap, kills on timeout,
-        // marks the step failed, and never retries.
-        const isOld = p.variant === 'old';
-        const step = this.#stepFor(p.cell, n, isOld, isOld ? oldServeRoot : undefined);
-        const result = await this.#stepRunner.run(step);
+        // StepRunner step per cell/session kind. The StepRunner
+        // enforces the 15-minute cap, kills on timeout, marks the step
+        // failed, and never retries.
+        const result = await this.#stepRunner.run(this.#stepFor(p.cell, n));
         steps.push(result);
       }
     }
@@ -343,11 +314,8 @@ export class LoadMatrixRunner {
     // "dry-run" so callers can distinguish a planned-only run from a
     // real one, and the CLI scripts exit 0 for a dry-run.
     const verdicts = dryRun ? [] : this.#http1BootVerdicts(planned);
-    const referenceVerdicts =
-      dryRun || oldServeRoot === undefined || this.#mode !== 'gate-cells'
-        ? []
-        : this.#referenceGuardVerdicts(planned);
-    /** @type {'pass' | 'fail' | 'incomplete' | 'dry-run'} */
+    const h2Verdicts = h2Baseline === undefined ? [] : this.#h2GuardVerdicts(planned, h2Baseline);
+    /** @type {'pass' | 'fail' | 'dry-run'} */
     let status;
     /** @type {string | undefined} */
     let reason;
@@ -357,18 +325,9 @@ export class LoadMatrixRunner {
       status = 'fail';
       reason = 'no steps executed';
     } else if (
-      !(
-        steps.every((r) => r.exitCode === 0) &&
-        verdicts.every((v) => v.pass) &&
-        referenceVerdicts.every((v) => v.pass)
-      )
+      !(steps.every((r) => r.exitCode === 0) && verdicts.every((v) => v.pass) && h2Verdicts.every((v) => v.pass))
     ) {
       status = 'fail';
-    } else if (this.#mode === 'gate-cells' && oldServeRoot === undefined) {
-      // The guards against the old rule are part of the report; a run that
-      // did not measure the old variant cannot judge them, so it is not a pass.
-      status = 'incomplete';
-      reason = 'old-rule variant not measured (--old-serve-root)';
     } else {
       status = 'pass';
     }
@@ -388,7 +347,7 @@ export class LoadMatrixRunner {
       cells,
       plannedSteps: planned,
       http1BootVerdicts: verdicts,
-      referenceGuardVerdicts: referenceVerdicts,
+      h2GuardVerdicts: h2Verdicts,
       sharedConstants: SHARED_CONSTANTS,
       mode: this.#mode,
     };
@@ -403,17 +362,36 @@ export class LoadMatrixRunner {
       jsonPath = path.join(this.#resultsDir, `${FILENAME_PREFIX[this.#mode]}-${this.#iso()}.json`);
       this.#writeFile(jsonPath, JSON.stringify(json, null, 2));
     }
-    const markdown = this.#markdownSummary(cells, planned, n, steps, status, dryRun, verdicts, referenceVerdicts, oldServeRoot !== undefined);
+    const markdown = this.#markdownSummary(cells, planned, n, steps, status, dryRun, verdicts, h2Verdicts);
     this.#writeFile(path.join(this.#resultsDir, `${this.#mode}-summary.md`), markdown);
     return { results: cells, markdown, json, jsonPath, status };
   }
 
   /**
-   * The verdict of every HTTP/1.1 boot cell (office-LAN and Fast 4G, cold,
-   * new variant) against the stored baseline: reported every run, a
-   * regression beyond the noise margin fails the run. Not a gate against
-   * the old rule. A cell whose measurement cannot be read is a failed
-   * verdict.
+   * The medians a cell's measurements file records: shell boot and the
+   * session (boot plus the session's extension loads). `undefined` when the
+   * file cannot be read or carries no usable numbers.
+   *
+   * @param {string} step
+   * @returns {{ boot: number, session: number } | undefined}
+   * @private
+   */
+  #measured(step) {
+    try {
+      const m = JSON.parse(this.#readFile(path.join(this.#resultsDir, `${step}-measurements.json`)));
+      const boot = Number(m.medianBoot);
+      const loads = Array.isArray(m.sessionMedians) ? m.sessionMedians.map(Number) : [];
+      if (!Number.isFinite(boot) || loads.length === 0 || !loads.every(Number.isFinite)) return undefined;
+      return { boot, session: boot + loads.reduce((a, b) => a + b, 0) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The verdict of every HTTP/1.1 boot cell (office-LAN and Fast 4G, cold)
+   * against the stored baseline: a regression beyond the noise margin fails
+   * the run. A cell whose measurement cannot be read is a failed verdict.
    *
    * @param {PlannedStep[]} planned
    * @returns {Array<{ step: string, pass: boolean, finding: string, newMs?: number, baselineMs: number }>}
@@ -425,7 +403,7 @@ export class LoadMatrixRunner {
     for (const p of planned) {
       const { cell } = p;
       const baselineMs = HTTP1_BOOT_BASELINE[cell.profile];
-      if (p.variant !== 'new' || cell.protocol !== 'http1' || cell.cacheState !== 'cold' || baselineMs === undefined) continue;
+      if (cell.protocol !== 'http1' || cell.cacheState !== 'cold' || baselineMs === undefined) continue;
       let newMs;
       try {
         const measured = JSON.parse(this.#readFile(path.join(this.#resultsDir, `${p.step}-measurements.json`)));
@@ -443,35 +421,30 @@ export class LoadMatrixRunner {
     return verdicts;
   }
 
-  /** @returns {LoadGuards} the guards with the ruled ratios. */
+  /** @returns {LoadGuards} the guards at the noise margin. */
   static #guards() {
-    return new LoadGuards({
-      noiseMargin: NOISE_MARGIN,
-      bootGuardRatio: BOOT_GUARD_RATIO,
-      sessionGuardRatio: SESSION_GUARD_RATIO,
-    });
+    return new LoadGuards({ noiseMargin: NOISE_MARGIN });
   }
 
   /**
-   * The verdicts of the guards measured against the old rule, on the
-   * HTTP/2 + gzip, Fast 4G + 4x CPU, cold cells: the shell boot at most
-   * 25% slower than the old rule's, and the session (boot plus the
-   * session's extension loads) within the noise margin of it. Each
-   * compares the new variant's medians with the old variant's of the
-   * same cell. A cell whose new or old measurement cannot be read is a
-   * failed verdict.
+   * The verdicts of the guards judged against the stored HTTP/2 baseline,
+   * on the HTTP/2 + gzip, Fast 4G + 4x CPU, cold cells: the shell boot, the
+   * session (boot plus the session's extension loads), and, on the
+   * parallel-startup cell, shell + startup extensions (navigation until the
+   * five startup extensions have loaded). A cell whose measurement cannot be
+   * read is a failed verdict.
    *
    * @param {PlannedStep[]} planned
-   * @returns {Array<{ step: string, guard: string, pass: boolean, finding: string, newMs?: number, oldMs?: number }>}
+   * @param {import('./StoredBaselines.mjs').H2Baseline} baseline
+   * @returns {Array<{ step: string, guard: string, pass: boolean, finding: string, newMs?: number, baselineMs?: number }>}
    * @private
    */
-  #referenceGuardVerdicts(planned) {
+  #h2GuardVerdicts(planned, baseline) {
     const guards = LoadMatrixRunner.#guards();
     const verdicts = [];
     for (const p of planned) {
       const { cell } = p;
       if (
-        p.variant !== 'new' ||
         cell.protocol !== 'h2' ||
         cell.profile !== 'fast-4g' ||
         cell.compression !== 'gzip' ||
@@ -479,45 +452,36 @@ export class LoadMatrixRunner {
       ) {
         continue;
       }
-      const oldStep = this.#stepName({ ...cell, variant: 'old' });
-      const measured = (step) => {
-        try {
-          const m = JSON.parse(this.#readFile(path.join(this.#resultsDir, `${step}-measurements.json`)));
-          const boot = Number(m.medianBoot);
-          const loads = Array.isArray(m.sessionMedians) ? m.sessionMedians.map(Number) : [];
-          if (!Number.isFinite(boot) || loads.length === 0 || !loads.every(Number.isFinite)) return undefined;
-          return { boot, session: boot + loads.reduce((a, b) => a + b, 0) };
-        } catch {
-          return undefined;
-        }
-      };
-      const next = measured(p.step);
-      const old = measured(oldStep);
-      if (next === undefined || old === undefined) {
-        for (const guard of ['shell boot', `session ${cell.session}`]) {
-          verdicts.push({
-            step: p.step,
-            guard,
-            pass: false,
-            finding: `${guard}: no readable measurement for ${next === undefined ? p.step : oldStep}`,
-          });
+      const startup = cell.session === 'shell+5-parallel-startup';
+      const measured = this.#measured(p.step);
+      if (measured === undefined) {
+        for (const guard of ['shell boot', `session ${cell.session}`, ...(startup ? ['shell + startup extensions'] : [])]) {
+          verdicts.push({ step: p.step, guard, pass: false, finding: `${guard}: no readable measurement for ${p.step}` });
         }
         continue;
       }
       const common = { profile: cell.profile, protocol: cell.protocol, compression: cell.compression };
       for (const verdict of [
-        guards.judgeBoot({ ...common, newMs: next.boot, oldMs: old.boot }),
-        guards.judgeSession({ ...common, sessionKind: cell.session, newMs: next.session, oldMs: old.session }),
+        guards.judgeBoot({ ...common, newMs: measured.boot, baselineMs: baseline.bootMs }),
+        guards.judgeSession({
+          ...common,
+          sessionKind: cell.session,
+          newMs: measured.session,
+          baselineMs: baseline.sessionMs[cell.session],
+        }),
+        ...(startup
+          ? [guards.judgeStartupExtensions({ ...common, newMs: measured.session, baselineMs: baseline.startupExtensionsMs })]
+          : []),
       ]) {
         verdicts.push({
           step: p.step,
           guard: verdict.guard,
           pass: verdict.pass,
           newMs: verdict.newMs,
-          oldMs: verdict.oldMs,
+          baselineMs: verdict.baselineMs,
           finding:
             verdict.finding ??
-            `${verdict.guard}: ${verdict.newMs}ms vs old-rule ${verdict.oldMs}ms (allowed ${verdict.allowed}ms)`,
+            `${verdict.guard}: ${verdict.newMs}ms vs stored baseline ${verdict.baselineMs}ms (allowed ${verdict.allowed}ms)`,
         });
       }
     }
@@ -528,36 +492,26 @@ export class LoadMatrixRunner {
    * Builds the StepRunner descriptor for a cell. The command is the
    * playwright invocation of `e2e/load-matrix.spec.ts`; the cell is
    * selected by env vars (E2E_PROTOCOL, E2E_PROFILE, E2E_COMPRESSION,
-   * E2E_CACHE_STATE, E2E_SESSION, E2E_VARIANT, LOAD_GATE_RUNS). When `isOld` is true the variant is `old`
-   * and `E2E_SERVE_ROOT` points at the old-rule worktree so the
-   * playwright spec serves the old-rule build with identical server
-   * settings.
+   * E2E_CACHE_STATE, E2E_SESSION, LOAD_GATE_RUNS).
    *
    * @param {Cell} cell
    * @param {number} n
-   * @param {boolean} isOld
-   * @param {string} [oldServeRoot]
    * @returns {{ step: string; command: string[]; cwd: string; env: Record<string, string> }}
    * @private
    */
-  #stepFor(cell, n, isOld, oldServeRoot) {
-    const variant = isOld ? 'old' : cell.variant;
-    /** @type {Record<string, string>} */
-    const env = {
-      E2E_PROTOCOL: cell.protocol === 'h2' ? 'h2' : '',
-      E2E_PROFILE: cell.profile,
-      E2E_COMPRESSION: cell.compression,
-      E2E_CACHE_STATE: cell.cacheState,
-      E2E_SESSION: cell.session,
-      E2E_VARIANT: variant,
-      LOAD_GATE_RUNS: String(n),
-    };
-    if (isOld && oldServeRoot) env.E2E_SERVE_ROOT = oldServeRoot;
+  #stepFor(cell, n) {
     return {
       step: this.#stepName(cell),
       command: ['node', 'node_modules/.bin/playwright', 'test', 'e2e/load-matrix.spec.ts', '--reporter=list'],
       cwd: this.#repoRoot,
-      env,
+      env: {
+        E2E_PROTOCOL: cell.protocol === 'h2' ? 'h2' : '',
+        E2E_PROFILE: cell.profile,
+        E2E_COMPRESSION: cell.compression,
+        E2E_CACHE_STATE: cell.cacheState,
+        E2E_SESSION: cell.session,
+        LOAD_GATE_RUNS: String(n),
+      },
     };
   }
 
@@ -567,14 +521,30 @@ export class LoadMatrixRunner {
    * @private
    */
   #stepName(cell) {
-    return [
-      cell.variant,
-      cell.protocol,
-      cell.profile,
-      cell.compression,
-      cell.cacheState,
-      cell.session,
-    ].join('-');
+    return [cell.protocol, cell.profile, cell.compression, cell.cacheState, cell.session].join('-');
+  }
+
+  /**
+   * The guards a gate-cells run judges, one line per cell. A cell measured
+   * on HTTP/2 + gzip, Fast 4G is judged on boot and session, and the
+   * parallel-startup cell also on shell + startup extensions.
+   *
+   * @param {Cell[]} cells
+   * @returns {string[]}
+   * @private
+   */
+  #guardPlan(cells) {
+    const lines = [];
+    for (const c of cells) {
+      if (c.protocol === 'http1') {
+        lines.push(`- ${c.profile} HTTP/1.1 cold: shell boot (http1-boot-baseline.json)`);
+      } else if (c.protocol === 'h2' && c.profile === 'fast-4g' && c.compression === 'gzip' && c.cacheState === 'cold') {
+        const guards = ['shell boot', `session ${c.session}`];
+        if (c.session === 'shell+5-parallel-startup') guards.push('shell + startup extensions');
+        lines.push(`- fast-4g HTTP/2 gzip cold ${c.session}: ${guards.join(', ')} (h2-baseline.json)`);
+      }
+    }
+    return lines;
   }
 
   /**
@@ -582,34 +552,37 @@ export class LoadMatrixRunner {
    * @param {PlannedStep[]} planned
    * @param {number} n
    * @param {StepResult[]} steps
-   * @param {'pass' | 'fail' | 'incomplete' | 'dry-run'} status
+   * @param {'pass' | 'fail' | 'dry-run'} status
    * @param {boolean} dryRun
    * @param {Array<{ step: string, pass: boolean, finding: string }>} verdicts
-   * @param {Array<{ step: string, pass: boolean, finding: string }>} referenceVerdicts
-   * @param {boolean} hasOldRule whether the old rule was measured
+   * @param {Array<{ step: string, pass: boolean, finding: string }>} h2Verdicts
    * @returns {string}
    * @private
    */
-  #markdownSummary(cells, planned, n, steps, status, dryRun, verdicts, referenceVerdicts, hasOldRule) {
+  #markdownSummary(cells, planned, n, steps, status, dryRun, verdicts, h2Verdicts) {
     const lines = [
       `# Load matrix — ${this.#mode}`,
       '',
       `Status: ${status}`,
       `Runs per cell: ${n}`,
       `Cells: ${cells.length}`,
-      `Planned steps: ${planned.length}${dryRun ? ' (dry-run: both variants per cell)' : ''}`,
+      `Planned steps: ${planned.length}`,
       `Steps: ${steps.length} (passed ${steps.filter((s) => s.exitCode === 0).length}, failed ${steps.length - steps.filter((s) => s.exitCode === 0).length})`,
       '',
-      '## Planned steps (gate cells measure BOTH variants per cell)',
+      '## Planned steps',
       '',
-      '| variant | protocol | profile | compression | cache | session |',
-      '|---|---|---|---|---|---|',
+      '| protocol | profile | compression | cache | session |',
+      '|---|---|---|---|---|',
     ];
     for (const p of planned) {
       const c = p.cell;
-      lines.push(
-        `| ${p.variant} | ${c.protocol} | ${c.profile} | ${c.compression} | ${c.cacheState} | ${c.session} |`,
-      );
+      lines.push(`| ${c.protocol} | ${c.profile} | ${c.compression} | ${c.cacheState} | ${c.session} |`);
+    }
+    if (this.#mode === 'gate-cells') {
+      lines.push('');
+      lines.push('## Guards judged against the stored baselines');
+      lines.push('');
+      lines.push(...this.#guardPlan(cells));
     }
     if (steps.length > 0) {
       lines.push('');
@@ -623,20 +596,15 @@ export class LoadMatrixRunner {
     }
     if (verdicts.length > 0) {
       lines.push('');
-      lines.push('## HTTP/1.1 boot (reported, no regression from the stored baseline)');
+      lines.push('## HTTP/1.1 boot (stored baseline)');
       lines.push('');
       for (const v of verdicts) lines.push(`- ${v.pass ? 'PASS' : 'FAIL'} ${v.step}: ${v.finding}`);
     }
-    if (referenceVerdicts.length > 0) {
+    if (h2Verdicts.length > 0) {
       lines.push('');
-      lines.push('## Guards against the old rule (boot, session)');
+      lines.push('## HTTP/2 guards (stored baseline)');
       lines.push('');
-      for (const v of referenceVerdicts) lines.push(`- ${v.pass ? 'PASS' : 'FAIL'} ${v.step}: ${v.finding}`);
-    } else if (!dryRun && !hasOldRule && this.#mode === 'gate-cells') {
-      lines.push('');
-      lines.push('## Guards against the old rule (boot, session)');
-      lines.push('');
-      lines.push('Not judged: this run measured no old-rule variant (`--old-serve-root`).');
+      for (const v of h2Verdicts) lines.push(`- ${v.pass ? 'PASS' : 'FAIL'} ${v.step}: ${v.finding}`);
     }
     lines.push('');
     lines.push('## Shared constants');

@@ -49,7 +49,7 @@ describe('CompressionMatrix — server compression negotiation (compression_matr
     expect(cm.negotiate('/a.js', 'gzip, br').encoding).toBe('brotli');
   });
 
-  it('the old rule is served with identical compression settings in every cell', () => {
+  it('a pinned dimension serves identical compression settings in every cell', () => {
     const body = Buffer.from('a'.repeat(1024), 'utf-8');
     const cm = new CompressionMatrix({ files: [{ path: '/a.js', body }] });
     cm.setDimension('gzip');

@@ -7,11 +7,8 @@
  *   upgrade — repeat visit after a release upgrading one shared
  *             package and changing one MFE
  *
- * Gates stay on cold. Warm and upgrade are reported against the old
- * rule in the same states, with a guard: neither may be slower than
- * the old rule beyond the noise margin. The upgrade case reports
- * re-downloaded bytes for FrontX and the old rule (per-package
- * caching benefit).
+ * Gates stay on cold. Warm and upgrade are reported. The upgrade case
+ * reports re-downloaded bytes (per-package caching benefit).
  *
  * The upgrade fixture (this phase chooses one and records its name in
  * the out file): bump the version and change one exported function body
@@ -47,7 +44,7 @@
  * @property {boolean} rebuildBeforeRuns             upgrade rebuilds once with a content-only change before the runs
  * @property {boolean} warmCacheFromFirstBuild       upgrade warms the HTTP cache from the first build before rebuilding
  * @property {boolean} revertRebuildAfterRuns        upgrade reverts the rebuild after the runs (a content-only change)
- * @property {boolean} recordReDownloadedBytes       upgrade reports re-downloaded bytes for FrontX and the old rule
+ * @property {boolean} recordReDownloadedBytes       upgrade reports re-downloaded bytes
  */
 
 export class CacheStateDriver {
@@ -105,8 +102,7 @@ export class CacheStateDriver {
    * Returns the upgrade fixture changes the runner applies: bump the
    * version and change one exported function body of the recorded
    * shared workspace package, plus one source change in `_blank-mfe`.
-   * Reports re-downloaded bytes for FrontX and the old rule (per-package
-   * caching benefit).
+   * Reports re-downloaded bytes (per-package caching benefit).
    *
    * @returns {{ upgradedPackage: string; mfeSourceChange: string; kind: string }}
    */
@@ -146,8 +142,7 @@ export class CacheStateDriver {
    *            from the first build), rebuild once with a content-
    *            only change before the runs, revert the
    *            rebuild after the runs; report re-downloaded bytes
-   *            for FrontX and the old rule (per-package caching
-   *            benefit)
+   *            (per-package caching benefit)
    *
    * Gate cells stay cold (per `isGateState`); the runner's gate-cell
    * set never selects warm or upgrade.

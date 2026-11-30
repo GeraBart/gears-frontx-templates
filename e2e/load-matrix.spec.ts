@@ -29,26 +29,28 @@ const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
  *   E2E_PROTOCOL (http1|h2), E2E_PROFILE (fast-4g|office-lan),
  *   E2E_COMPRESSION (none|gzip|brotli), E2E_CACHE_STATE (cold|warm|upgrade),
  *   E2E_SESSION (shell+1|shell+5-sequential|shell+5-parallel-startup),
- *   E2E_VARIANT (new|old), LOAD_GATE_RUNS (N).
+ *   LOAD_GATE_RUNS (N).
  *
  * The spec measures boot (first render = #root ≥ 1 child via measureBoot)
  * and the session (shell+1, shell+5 sequential, shell+5 parallel startup).
  * Each run records requests (total / from cache / classified network vs
  * blob/data/cacheServed), bytes, evaluated bytes (via CDP
  * Debugger.scriptParsed), time to mount. Medians over LOAD_GATE_RUNS runs.
- * The FrontX-only cache-fill wait (the shell's own `fetch()` requests to
- * its unit URLs, until all have finished) applies only to the FrontX
- * variant; the old-rule variant skips it. The cache state
+ * After boot the spec waits for the shell's cache fill (its own `fetch()`
+ * requests to its unit URLs, until all have finished). The cache state
  * is selectable per cell: cold clears the browser cache before every
  * run; warm keeps the HTTP cache across runs (repeat visit, same build);
  * upgrade keeps the HTTP cache from the first build (the rebuild and
  * revert are driver responsibilities). Results written to
- * e2e/results/<cell>-measurements.json.
+ * e2e/results/<cell>-measurements.json. The runner
+ * (scripts/load-matrix/LoadMatrixRunner.mjs) judges those medians against
+ * the stored baselines, the contract being
+ * `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`
+ * (architecture/workspace-templates/DESIGN.md).
  */
 
 const SHELL = `${scheme}://localhost:${SHELL_PORT}`;
 const RUNS = Number(process.env.LOAD_GATE_RUNS ?? 30);
-const VARIANT = process.env.E2E_VARIANT ?? 'new';
 const PROFILE_NAME = (process.env.E2E_PROFILE ?? 'fast-4g') as 'fast-4g' | 'office-lan';
 const SESSION = (process.env.E2E_SESSION ?? 'shell+1') as string;
 const CACHE_STATE = (process.env.E2E_CACHE_STATE ?? 'cold') as 'cold' | 'warm' | 'upgrade';
@@ -70,7 +72,6 @@ const PROFILES = {
 const PROFILE = PROFILES[PROFILE_NAME];
 
 const CELL_NAME = [
-  VARIANT,
   process.env.E2E_PROTOCOL === 'h2' ? 'h2' : 'http1',
   PROFILE_NAME,
   process.env.E2E_COMPRESSION ?? 'none',
@@ -260,10 +261,10 @@ async function measureSession(
   let entryUrls: string[] = [];
   let sessionStart = net.length;
   if (session === 'shell+1' || session === 'shell+5-sequential' || session === 'shell+5-parallel-startup') {
-    // Timings start after the default screen (Hello World) the new shell
-    // mounts at boot, so the session measures only its own work; the
-    // old-rule shell mounts none. No session includes the default screen.
-    if (VARIANT !== 'old') await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, 120_000);
+    // Timings start after the default screen (Hello World) the shell
+    // mounts at boot, so the session measures only its own work. No session
+    // includes the default screen.
+    await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, 120_000);
   }
   if (session === 'shell+1') {
     const t0 = Date.now();
@@ -387,11 +388,7 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
     const boot = await measureBoot(page);
     bootSamples.push(boot);
 
-    // FrontX-only cache-fill wait applies only to the FrontX
-    // variant (`new`). The old-rule variant skips it: its page issues no
-    // fill requests, so waiting for them would stall the measurement for
-    // the full timeout on every run.
-    await awaitCacheFill(fill, { variant: VARIANT, timeoutMs: 60_000 });
+    await awaitCacheFill(fill, { timeoutMs: 60_000 });
 
     const sessionResult = await measureSession(page, SESSION, net);
     if (SESSION === 'shell+5-parallel-startup') {
@@ -442,7 +439,6 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
 
   const result = {
     cell: CELL_NAME,
-    variant: VARIANT,
     profile: PROFILE_NAME,
     protocol: process.env.E2E_PROTOCOL === 'h2' ? 'h2' : 'http1',
     compression: process.env.E2E_COMPRESSION ?? 'none',

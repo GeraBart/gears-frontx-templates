@@ -5,7 +5,7 @@ name: MFE Build Gates
 # (every chunk reachable from an entry must be on its list), an
 # evaluation-scope gate over each fixture's emitted per-entry lists,
 # and a size metric over the page's unique download bytes (shell + all
-# fixture MFEs, deduped by content identity) vs the committed old-rule
+# fixture MFEs, deduped by content identity) vs the committed stored
 # baseline, plus a report-only per-extension evaluation number and a
 # version-drift report. They compose
 # template-mfe onto template-shell exactly the way `frontx add` does — the
@@ -231,41 +231,6 @@ jobs:
             (cd "$dir" && npx vite build)
           fi
         done
-
-    # The timing gate compares MFE load-to-mount against the old rule built
-    # from the same inputs — a checkout of templates main eb10640, installed
-    # and built exactly as the old rule shipped it. `actions/checkout` reads
-    # only a full 40-character SHA as a commit.
-    - name: Checkout the old-rule baseline (main eb10640)
-      uses: actions/checkout@v5
-      with:
-        ref: eb10640fec9ffe562511b1c0e7f810a4eee3af6f
-        path: old-rule
-        persist-credentials: false
-
-    - name: Build the old-rule shell and fixtures
-      run: |
-        set -euo pipefail
-        cd old-rule/template-shell
-        npm install
-        npm run build:packages
-        FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1 npx vite build
-        # The harness is installed once, at its root, as that tree's README
-        # bootstrap does. An `npm install` run from inside one workspace member
-        # reaches the same root, but on some npm versions it leaves out
-        # the `file:` link to the shell that each MFE's vite.config.ts imports.
-        (cd ../template-mfe && npm install)
-        for dir in ../template-mfe/src-app/mfe_packages/*/; do
-          if [ -f "$dir/mfe.json" ]; then
-            (cd "$dir" && npx vite build)
-          fi
-        done
-
-    - name: Record old-rule timing baseline
-      env:
-        E2E_VARIANT: old
-        E2E_SERVE_ROOT: ${{ github.workspace }}/old-rule
-      run: npx playwright test e2e/load-time.spec.ts
 
     - name: Browser suite + gates (round-count, timing)
       run: npx playwright test

@@ -1,6 +1,6 @@
 /**
  * `SessionFixtures` — session-fixture selection. The harness records a fixed extension sequence at
- * construction; the old-rule baseline variant runs the same sequence. It selects one of
+ * construction. It selects one of
  * three session forms:
  *
  *   shell+1                  — a single extension, selected by id
@@ -57,8 +57,7 @@ export class SessionFixtures {
   }
 
   /**
-   * The fixed extension sequence recorded at construction. The old
-   * rule runs the same sequence on the same inputs.
+   * The fixed extension sequence recorded at construction.
    *
    * @returns {string[]}
    */

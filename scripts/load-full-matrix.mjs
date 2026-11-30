@@ -12,7 +12,7 @@
  * `{status, steps: [{step, command, exitCode, durationMs, log}], summary, ...}`
  * under `e2e/results/load-full-matrix-<ISO>.json` and a markdown summary.
  *
- * CLI: `node scripts/load-full-matrix.mjs [--runs N] [--old-serve-root PATH] [--dry-run]`
+ * CLI: `node scripts/load-full-matrix.mjs [--runs N] [--dry-run]`
  *
  * Coordinator script — runs detached with stdin closed (`nohup node … < /dev/null > <log> 2>&1 &`);
  * every step inside it carries its own 15-minute limit enforced by the
@@ -36,9 +36,8 @@ for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === '--dry-run') opts.dryRun = true;
   else if (a === '--runs') opts.runs = Number(args[++i]);
-  else if (a === '--old-serve-root') opts.oldServeRoot = args[++i];
   else if (a === '--help' || a === '-h') {
-    console.log('Usage: load-full-matrix.mjs [--runs N] [--old-serve-root PATH] [--dry-run]');
+    console.log('Usage: load-full-matrix.mjs [--runs N] [--dry-run]');
     process.exit(0);
   }
 }
@@ -64,7 +63,6 @@ if (isEntryPoint) {
     .run({
       runs: cliRuns,
       envRuns,
-      oldServeRoot: typeof opts.oldServeRoot === 'string' ? opts.oldServeRoot : undefined,
       dryRun: opts.dryRun === true,
     })
     .then(({ markdown, jsonPath, status, results }) => {

@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { LoadMatrixRunner } from './LoadMatrixRunner.mjs';
+import { StoredBaselines } from './StoredBaselines.mjs';
+
+/** The stored HTTP/2 baseline the tests judge against (a fixture, never the real file). */
+const FIXTURE_FILE = fileURLToPath(new URL('./__fixtures__/h2-baseline.json', import.meta.url));
+const loadH2Baseline = () => StoredBaselines.readH2({ file: FIXTURE_FILE });
 
 /**
  * The JSON result carries one record per step. `scripts/load-gate-cells.mjs` and
@@ -89,6 +95,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
+        loadH2Baseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => fixedDate,
@@ -147,7 +154,8 @@ describe('LoadMatrixRunner — JSON step records', () => {
         repoRoot: '/repo',
         now: () => fixedDate,
         writeFile,
-        readFile: () => JSON.stringify({ medianBoot: 100 }),
+        readFile: () => JSON.stringify({ medianBoot: 100, sessionMedians: [100] }),
+        loadH2Baseline,
       });
       const out = await r.run({});
       const cells = r.cells();
@@ -162,13 +170,12 @@ describe('LoadMatrixRunner — JSON step records', () => {
         expect(desc.env.E2E_PROTOCOL).toBe(cells[i].protocol === 'h2' ? 'h2' : '');
         expect(desc.env.LOAD_GATE_RUNS).toBe(String(30));
       }
-      // Every exit code is 0, but no old-rule variant was measured, so the
-      // guards against the old rule were not judged: 'incomplete', not 'pass'.
+      // Every exit code is 0 and every guard passes against the stored baselines.
       const jsonPath = path.join(resultsDir, 'load-gate-cells-2026-11-12T05-01-00-000Z.json');
       const jsonArg = writeFile.mock.calls.find((c) => c[0] === jsonPath);
       const json = JSON.parse(jsonArg[1]);
-      expect(json.status).toBe('incomplete');
-      expect(json.reason).toMatch(/old-rule variant not measured/);
+      expect(json.status).toBe('pass');
+      expect(json.reason).toBeUndefined();
       expect(json.steps).toHaveLength(cells.length);
       // Each step's JSON shape is exactly {step, command, exitCode, durationMs, log}.
       const keys = Object.keys(json.steps[0]).sort();
@@ -176,7 +183,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
       expect(json.summary.total).toBe(cells.length);
       expect(json.summary.passed).toBe(cells.length);
       expect(json.summary.failed).toBe(0);
-      expect(out.status).toBe('incomplete');
+      expect(out.status).toBe('pass');
       expect(out.jsonPath).toBe(jsonPath);
     } finally {
       rmSync(resultsDir, { recursive: true, force: true });
@@ -198,6 +205,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:02:00.000Z'),
         writeFile,
+        loadH2Baseline,
       });
       const out = await r.run({});
       expect(sr.calls()).toHaveLength(cellsCount); // no retries
@@ -209,39 +217,26 @@ describe('LoadMatrixRunner — JSON step records', () => {
     }
   });
 
-  it('run({oldServeRoot}) runs each cell as TWO steps (new + old) on identical server settings; the old step sets E2E_VARIANT=old and E2E_SERVE_ROOT', async () => {
+  it('has a single build per cell: no step env carries a variant or a serve root', async () => {
     const resultsDir = makeTmpResultsDir();
     try {
       const sr = fakeStepRunner();
-      const writeFile = vi.fn();
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:03:00.000Z'),
-        writeFile,
+        writeFile: vi.fn(),
+        readFile: () => JSON.stringify({ medianBoot: 100, sessionMedians: [100] }),
+        loadH2Baseline,
       });
-      await r.run({ oldServeRoot: '/old/worktree' });
-      const cells = r.cells();
-      expect(sr.calls()).toHaveLength(cells.length * 2);
-      // Steps are interleaved per cell: [new0, old0, new1, old1, ...] — each
-      // cell's new + old measurements run back-to-back so the comparison sees
-      // similar machine load (no batching of all-new-then-all-old).
-      for (let i = 0; i < cells.length; i++) {
-        const newDesc = sr.calls()[i * 2];
-        const oldDesc = sr.calls()[i * 2 + 1];
-        expect(newDesc.env.E2E_VARIANT).toBe('new');
-        expect(newDesc.env.E2E_SERVE_ROOT).toBeUndefined();
-        expect(oldDesc.env.E2E_VARIANT).toBe('old');
-        expect(oldDesc.env.E2E_SERVE_ROOT).toBe('/old/worktree');
-        // The old step keeps the same cell env (protocol, profile, session, etc.)
-        // so the old rule is measured with identical server settings.
-        expect(oldDesc.env.E2E_PROTOCOL).toBe(newDesc.env.E2E_PROTOCOL);
-        expect(oldDesc.env.E2E_PROFILE).toBe(newDesc.env.E2E_PROFILE);
-        expect(oldDesc.env.E2E_SESSION).toBe(newDesc.env.E2E_SESSION);
-        expect(oldDesc.env.LOAD_GATE_RUNS).toBe(newDesc.env.LOAD_GATE_RUNS);
+      await r.run({});
+      expect(sr.calls()).toHaveLength(r.cells().length);
+      for (const desc of sr.calls()) {
+        expect(Object.keys(desc.env).some((k) => /VARIANT|SERVE_ROOT/.test(k))).toBe(false);
       }
+      expect(r.cells().every((c) => !('variant' in c))).toBe(true);
     } finally {
       rmSync(resultsDir, { recursive: true, force: true });
     }
@@ -255,6 +250,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
+        loadH2Baseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:04:00.000Z'),
@@ -279,6 +275,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
       const r = new LoadMatrixRunner({
         mode: 'full-matrix',
         stepRunner: sr,
+        loadH2Baseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => fixedDate,
@@ -308,6 +305,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
+        loadH2Baseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:06:00.000Z'),
@@ -318,7 +316,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
       // The step names appear in the same order as the cells.
       const stepNames = sr.calls().map((c) => c.step);
       const expectedNames = cells.map((c) =>
-        [c.variant, c.protocol, c.profile, c.compression, c.cacheState, c.session].join('-'),
+        [c.protocol, c.profile, c.compression, c.cacheState, c.session].join('-'),
       );
       expect(stepNames).toEqual(expectedNames);
     } finally {
@@ -353,6 +351,7 @@ describe('LoadMatrixRunner — --runs precedence (--runs > LOAD_GATE_RUNS env > 
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
+        loadH2Baseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:07:00.000Z'),
@@ -374,6 +373,7 @@ describe('LoadMatrixRunner — --runs precedence (--runs > LOAD_GATE_RUNS env > 
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
+        loadH2Baseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:08:00.000Z'),
@@ -398,6 +398,7 @@ describe('LoadMatrixRunner — the chunk-grouping option is removed (no grouping
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
+        loadH2Baseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:09:00.000Z'),
@@ -414,46 +415,36 @@ describe('LoadMatrixRunner — the chunk-grouping option is removed (no grouping
   });
 });
 
-describe('LoadMatrixRunner — dry-run planned list shows BOTH variants per cell (every gate cell measures new + old)', () => {
-  it('run({dryRun: true}) plannedSteps expands every cell with both new and old variants (the planned cell list shows the pair)', async () => {
+describe('LoadMatrixRunner — dry-run planned list', () => {
+  it('run({dryRun: true}) plans one step per cell, names the guards judged per cell, and needs no baseline file', async () => {
     const resultsDir = makeTmpResultsDir();
     try {
       const sr = fakeStepRunner();
       const writeFile = vi.fn();
-      const fixedDate = new Date('2026-11-12T05:12:00.000Z');
+      const loadMissing = vi.fn(() => {
+        throw new Error('the baseline must not be read in a dry-run');
+      });
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
         resultsDir,
         repoRoot: '/repo',
-        now: () => fixedDate,
+        now: () => new Date('2026-11-12T05:12:00.000Z'),
         writeFile,
+        loadH2Baseline: loadMissing,
       });
       const out = await r.run({ dryRun: true });
-      // StepRunner never called in a dry-run.
       expect(sr.calls()).toHaveLength(0);
+      expect(loadMissing).not.toHaveBeenCalled();
       const cells = r.cells();
-      // Every cell is planned as BOTH variants (new + old) — the
-      // dry-run planned list shows the pair even before the
-      // old-rule worktree is wired.
-      expect(out.json.plannedSteps).toHaveLength(cells.length * 2);
-      // The planned steps interleave new + old per cell.
-      for (let i = 0; i < cells.length; i++) {
-        const newP = out.json.plannedSteps[i * 2];
-        const oldP = out.json.plannedSteps[i * 2 + 1];
-        expect(newP.variant).toBe('new');
-        expect(oldP.variant).toBe('old');
-        expect(newP.cell.protocol).toBe(cells[i].protocol);
-        expect(oldP.cell.protocol).toBe(cells[i].protocol);
-        expect(oldP.cell.session).toBe(cells[i].session);
-      }
-      // The markdown lists the planned steps with a variant column,
-      // including the parallel-startup case.
+      expect(out.json.plannedSteps).toHaveLength(cells.length);
+      expect(out.json.plannedSteps.every((p) => !('variant' in p))).toBe(true);
       const mdArg = writeFile.mock.calls.find((c) => c[0] === path.join(resultsDir, 'gate-cells-summary.md'));
-      expect(mdArg[1]).toMatch(/Planned steps/);
-      expect(mdArg[1]).toMatch(/\| new \|/);
-      expect(mdArg[1]).toMatch(/\| old \|/);
+      expect(mdArg[1]).toMatch(/Planned steps: 5/);
       expect(mdArg[1]).toMatch(/shell\+5-parallel-startup/);
+      expect(mdArg[1]).toMatch(/## Guards judged against the stored baselines/);
+      expect(mdArg[1]).toMatch(/shell \+ startup extensions/);
+      expect(mdArg[1]).not.toMatch(/variant/i);
     } finally {
       rmSync(resultsDir, { recursive: true, force: true });
     }
@@ -467,6 +458,7 @@ describe('LoadMatrixRunner — dry-run planned list shows BOTH variants per cell
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
+        loadH2Baseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:14:00.000Z'),
@@ -491,6 +483,7 @@ describe('LoadMatrixRunner — a result with zero executed steps is never "pass"
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
+        loadH2Baseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:20:00.000Z'),
@@ -522,6 +515,7 @@ describe('LoadMatrixRunner — a result with zero executed steps is never "pass"
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
+        loadH2Baseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:21:00.000Z'),
@@ -551,52 +545,19 @@ describe('LoadMatrixRunner — a result with zero executed steps is never "pass"
   });
 });
 
-describe('LoadMatrixRunner — HTTP/1.1 boot verdicts', () => {
-  const run = async (medianBoots) => {
-    const dir = makeTmpResultsDir();
-    const sr = fakeStepRunner();
-    const readFile = (file) => {
-      const name = path.basename(file).replace('-measurements.json', '');
-      const ms = medianBoots[name];
-      if (ms === undefined) throw new Error('missing');
-      return JSON.stringify({ medianBoot: ms });
-    };
-    const r = new LoadMatrixRunner({ mode: 'gate-cells', stepRunner: sr, resultsDir: dir, readFile });
-    const out = await r.run({ runs: 1 });
-    rmSync(dir, { recursive: true, force: true });
-    return out;
+describe('LoadMatrixRunner — stored-baseline verdicts', () => {
+  const H2 = (session) => `h2-fast-4g-gzip-cold-${session}`;
+  const HTTP1_LAN = 'http1-office-lan-none-cold-shell+1';
+  const HTTP1_4G = 'http1-fast-4g-none-cold-shell+1';
+  // The fixture baseline: boot 2000, startup extensions 4000, sessions 2500 / 6000 / 4000.
+  const within = {
+    [HTTP1_LAN]: { medianBoot: 160 },
+    [HTTP1_4G]: { medianBoot: 9200 },
+    [H2('shell+1')]: { medianBoot: 2000, sessionMedians: [500] },
+    [H2('shell+5-sequential')]: { medianBoot: 2000, sessionMedians: [800, 800, 800, 800, 800] },
+    [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2000] },
   };
-
-  it('judges the HTTP/1.1 office-LAN and Fast 4G boot cells against the stored baseline and passes within the noise margin', async () => {
-    const { json, status } = await run({
-      'new-http1-office-lan-none-cold-shell+1': 160,
-      'new-http1-fast-4g-none-cold-shell+1': 9200,
-    });
-    expect(json.http1BootVerdicts.map((v) => [v.step, v.pass])).toEqual([
-      ['new-http1-office-lan-none-cold-shell+1', true],
-      ['new-http1-fast-4g-none-cold-shell+1', true],
-    ]);
-    // No old-rule variant was measured, so the run is not a pass.
-    expect(status).toBe('incomplete');
-  });
-
-  it('fails the run when an HTTP/1.1 boot cell regressed beyond the noise margin, or has no measurement', async () => {
-    const regressed = await run({
-      'new-http1-office-lan-none-cold-shell+1': 400,
-      'new-http1-fast-4g-none-cold-shell+1': 9200,
-    });
-    expect(regressed.status).toBe('fail');
-    expect(regressed.json.http1BootVerdicts[0].finding).toMatch(/regressed from the baseline/);
-    const missing = await run({ 'new-http1-office-lan-none-cold-shell+1': 160 });
-    expect(missing.status).toBe('fail');
-    expect(missing.json.http1BootVerdicts[1].finding).toMatch(/no readable measurement/);
-  });
-});
-
-
-describe('LoadMatrixRunner - guards against the old rule', () => {
-  const H2 = (variant, session) => `${variant}-h2-fast-4g-gzip-cold-${session}`;
-  const run = async (measurements) => {
+  const run = async (measurements, loader = loadH2Baseline) => {
     const dir = makeTmpResultsDir();
     const readFile = (file) => {
       const name = path.basename(file).replace('-measurements.json', '');
@@ -604,55 +565,114 @@ describe('LoadMatrixRunner - guards against the old rule', () => {
       if (m === undefined) throw new Error('missing');
       return JSON.stringify(m);
     };
-    const r = new LoadMatrixRunner({ mode: 'gate-cells', stepRunner: fakeStepRunner(), resultsDir: dir, readFile });
-    const out = await r.run({ runs: 1, oldServeRoot: '/old/worktree' });
-    rmSync(dir, { recursive: true, force: true });
-    return out;
-  };
-  const http1 = {
-    'new-http1-office-lan-none-cold-shell+1': { medianBoot: 160 },
-    'new-http1-fast-4g-none-cold-shell+1': { medianBoot: 9200 },
-  };
-  const h2Cells = (newBoot, newLoads) => {
-    const cells = {};
-    for (const session of ['shell+1', 'shell+5-sequential', 'shell+5-parallel-startup']) {
-      cells[H2('old', session)] = { medianBoot: 1000, sessionMedians: [500, 500] };
-      cells[H2('new', session)] = { medianBoot: newBoot, sessionMedians: newLoads };
+    const r = new LoadMatrixRunner({
+      mode: 'gate-cells',
+      stepRunner: fakeStepRunner(),
+      resultsDir: dir,
+      readFile,
+      loadH2Baseline: loader,
+      writeFile: vi.fn(),
+    });
+    try {
+      return await r.run({ runs: 1 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
-    return cells;
   };
 
-  it('passes when the boot is within 1.25x and the session within 1.15x of the old rule', async () => {
-    // Old session = 1000 + 1000 = 2000; new session = 1200 + 1000 = 2200 (1.10x), boot 1.20x.
-    const { json, status } = await run({ ...http1, ...h2Cells(1200, [500, 500]) });
-    expect(json.referenceGuardVerdicts).toHaveLength(6);
-    expect(json.referenceGuardVerdicts.every((v) => v.pass)).toBe(true);
+  it('judges the HTTP/1.1 office-LAN and Fast 4G boot cells against the stored baseline and passes within the noise margin', async () => {
+    const { json, status } = await run(within);
+    expect(json.http1BootVerdicts.map((v) => [v.step, v.pass])).toEqual([
+      [HTTP1_LAN, true],
+      [HTTP1_4G, true],
+    ]);
     expect(status).toBe('pass');
   });
 
-  it('fails the run on a session breach beyond 1.15x even when the boot is within 1.25x', async () => {
-    // New session = 1200 + 1300 = 2500 (1.25x), boot 1.20x.
-    const { json, status } = await run({ ...http1, ...h2Cells(1200, [650, 650]) });
-    const failed = json.referenceGuardVerdicts.filter((v) => !v.pass);
-    expect(failed.map((v) => v.guard)).toEqual(['session shell+1', 'session shell+5-sequential', 'session shell+5-parallel-startup']);
-    expect(status).toBe('fail');
+  it('fails the run when an HTTP/1.1 boot cell regressed beyond the noise margin, or has no measurement', async () => {
+    const regressed = await run({ ...within, [HTTP1_LAN]: { medianBoot: 400 } });
+    expect(regressed.status).toBe('fail');
+    expect(regressed.json.http1BootVerdicts[0].finding).toMatch(/regressed from the baseline/);
+    const { [HTTP1_4G]: _gone, ...rest } = within;
+    const missing = await run(rest);
+    expect(missing.status).toBe('fail');
+    expect(missing.json.http1BootVerdicts[1].finding).toMatch(/no readable measurement/);
   });
 
-  it('fails the run on a boot breach beyond 1.25x', async () => {
-    const { json, status } = await run({ ...http1, ...h2Cells(1300, [300, 300]) });
-    expect(json.referenceGuardVerdicts.filter((v) => !v.pass).map((v) => v.guard)).toEqual([
-      'shell boot',
-      'shell boot',
-      'shell boot',
+  it('judges boot, the session and the startup-extensions guard on the HTTP/2 cells, and passes within the noise margin', async () => {
+    const { json, status } = await run(within);
+    const guards = json.h2GuardVerdicts.map((v) => `${v.step} ${v.guard}`);
+    expect(guards).toEqual([
+      `${H2('shell+1')} shell boot`,
+      `${H2('shell+1')} session shell+1`,
+      `${H2('shell+5-sequential')} shell boot`,
+      `${H2('shell+5-sequential')} session shell+5-sequential`,
+      `${H2('shell+5-parallel-startup')} shell boot`,
+      `${H2('shell+5-parallel-startup')} session shell+5-parallel-startup`,
+      `${H2('shell+5-parallel-startup')} shell + startup extensions`,
     ]);
+    expect(json.h2GuardVerdicts.every((v) => v.pass)).toBe(true);
+    expect(status).toBe('pass');
+  });
+
+  it('the startup-extensions verdict is produced for the parallel-startup cell only, from boot plus the startup load', async () => {
+    const { json } = await run(within);
+    const startup = json.h2GuardVerdicts.filter((v) => v.guard === 'shell + startup extensions');
+    expect(startup).toHaveLength(1);
+    expect(startup[0].step).toBe(H2('shell+5-parallel-startup'));
+    expect(startup[0].newMs).toBe(4000);
+    expect(startup[0].baselineMs).toBe(4000);
+    expect(startup[0].pass).toBe(true);
+  });
+
+  it('fails the run on a startup-extensions breach beyond the noise margin', async () => {
+    const { json, status } = await run({
+      ...within,
+      [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2700] },
+    });
+    const startup = json.h2GuardVerdicts.find((v) => v.guard === 'shell + startup extensions');
+    expect(startup.newMs).toBe(4700);
+    expect(startup.pass).toBe(false); // 4700 > ceil(4000 * 1.15)
     expect(status).toBe('fail');
   });
 
-  it('fails the run when a cell has no readable old-rule measurement', async () => {
-    const measurements = { ...http1, ...h2Cells(1000, [500, 500]) };
-    delete measurements[H2('old', 'shell+1')];
-    const { json, status } = await run(measurements);
-    expect(json.referenceGuardVerdicts.find((v) => !v.pass).finding).toMatch(/no readable measurement for old-h2/);
+  it('fails the run on a boot breach beyond the noise margin', async () => {
+    const { json, status } = await run({
+      ...within,
+      [H2('shell+1')]: { medianBoot: 2301, sessionMedians: [0.0001] },
+    });
+    expect(json.h2GuardVerdicts.filter((v) => !v.pass && v.guard === 'shell boot').map((v) => v.step)).toEqual([H2('shell+1')]);
     expect(status).toBe('fail');
+  });
+
+  it('fails the run on a session breach beyond the noise margin', async () => {
+    const { json, status } = await run({
+      ...within,
+      [H2('shell+5-sequential')]: { medianBoot: 2000, sessionMedians: [1000, 1000, 1000, 1000, 1000] },
+    });
+    expect(json.h2GuardVerdicts.filter((v) => !v.pass && v.guard.startsWith('session')).map((v) => v.guard)).toEqual(['session shell+5-sequential']);
+    expect(status).toBe('fail');
+  });
+
+  it('fails the run when an HTTP/2 cell has no readable measurement', async () => {
+    const { [H2('shell+1')]: _gone, ...rest } = within;
+    const { json, status } = await run(rest);
+    expect(json.h2GuardVerdicts.find((v) => !v.pass).finding).toMatch(/no readable measurement for h2-fast-4g-gzip-cold-shell\+1/);
+    expect(status).toBe('fail');
+  });
+
+  it('fails closed before any step runs when the stored baseline cannot be loaded', async () => {
+    const sr = fakeStepRunner();
+    const r = new LoadMatrixRunner({
+      mode: 'gate-cells',
+      stepRunner: sr,
+      resultsDir: makeTmpResultsDir(),
+      writeFile: vi.fn(),
+      loadH2Baseline: () => {
+        throw new Error('[load-matrix] stored baseline "bootMs" is a placeholder');
+      },
+    });
+    await expect(r.run({ runs: 1 })).rejects.toThrow(/stored baseline "bootMs"/);
+    expect(sr.calls()).toHaveLength(0);
   });
 });
