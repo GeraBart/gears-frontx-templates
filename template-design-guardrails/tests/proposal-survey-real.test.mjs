@@ -236,6 +236,40 @@ describe('survey-app.mjs reads the spreads and pairs of the theme\'s own variabl
   });
 });
 
+describe('survey-app.mjs reads a quoted variables key and blocks a variables key it cannot read, never falling back to the kit', () => {
+  const THEME_FILE = 'src-app/app/themes/default.ts';
+  /** The stock default theme with its variables key written as `key` and --primary set to #ff0000 first. */
+  const stockWith = (key) => edit(realApp(), THEME_FILE, '  variables: {\n', `  ${key}: {\n    '--primary': '#ff0000',\n`);
+  const notRead = (what) => `${THEME_FILE} may set variables through ${what} the survey does not read: the colours of the theme are not known`;
+
+  it.each(['variables', "'variables'", '"variables"'])('reads the stock theme\'s colours under the key %s', (key) => {
+    expect(accentOf(stockWith(key))).toEqual(['#ff0000', `${THEME_FILE} --primary`]);
+  });
+
+  it.each([
+    ['a shorthand variables entry', '  variables,\n  other: {\n', 'a shorthand or a method'],
+    ['a shorthand variables entry last in the object', '  other: {\n', 'a shorthand or a method', (t) => t.replaceOrFail(/\n  },\n};\s*$/, '\n  },\n  variables\n};\n')],
+    ['a method named variables', '  variables() { return {}; },\n  other: {\n', 'a shorthand or a method'],
+    ['a computed variables key', "  ['variables']: {\n", 'a computed key'],
+    ['a spread after the variables object', '  variables: {\n', 'a spread', (t) => t.replaceOrFail(/\n  },\n};\s*$/, '\n  },\n  ...overrides,\n};\n')],
+    ['a spread and no variables key', '  other: {\n', 'a spread', (t) => t.replaceOrFail(/\n  },\n};\s*$/, '\n  },\n  ...overrides,\n};\n')],
+  ])('leaves every colour key unresolved, naming the file, for %s', (what, key, form, tail) => {
+    const root = edit(realApp(), THEME_FILE, '  variables: {\n', `${key}    '--primary': '#ff0000',\n`);
+    if (tail) edit(root, THEME_FILE, /[^]*/, tail);
+    const result = survey.survey(root);
+    expect(COLOUR_ROLES.map((k) => result.look[k])).toEqual(COLOUR_ROLES.map(() => survey.UNRESOLVED));
+    expect(result.lookFrom.accent).toBe(notRead(form));
+  });
+
+  it.each([
+    ['a spread before the variables object', "  ...base,\n  variables: {\n"],
+    ['a variables word inside an array or a call', "  tags: ['variables', variables],\n  make: f(variables, ...rest),\n  variables: {\n"],
+    ['a quoted variables value', "  label: 'variables',\n  variables: {\n"],
+  ])('still reads the variables object beside %s', (what, key) => {
+    expect(accentOf(edit(realApp(), THEME_FILE, '  variables: {\n', `${key}    '--primary': '#ff0000',\n`))).toEqual(['#ff0000', `${THEME_FILE} --primary`]);
+  });
+});
+
 const BLOCKED = 'src-app/app/themes/default.ts spreads brand from @acme/palette, which the survey does not read: the colours of the theme are not known';
 /** A theme whose colours are not known: it spreads an object from a package. */
 const blockedTheme = (root, more = '') => themeWith(root, `...brand${more}`, "import { brand } from '@acme/palette';\n");
@@ -362,6 +396,20 @@ describe('survey-app.mjs reads theme spreads in time linear in their number', { 
       return themeWith(root, `${names(n).map((c) => `...${c}, `).join('')}...big, '--card': '#ffffff'`, [...names(n), 'big'].map((c) => `import { ${c} } from './pal';\n`).join(''));
     });
     try { expect(accentOf(at(1000))[0]).toBe('#abcdef'); expectLinear((n) => survey.survey(at(n)), 1000, 'theme spreads of many imported names'); } finally { done(); }
+  });
+
+  it.each([
+    ['theme entries the variables key reader tries and does not take', 1000, (n) => `${"'variables'          , variables          , ...s, [k]: 1, f(variables), ".repeat(n)}`],
+    ['white space after a quoted variables key with no colon', 20000, (n) => `'variables'${' '.repeat(n)}, `],
+    ['white space after a bare variables word with no colon', 20000, (n) => `variables${' '.repeat(n)}, `],
+  ])('a theme object of %s', (what, size, grow) => {
+    // Every grown entry comes before the variables object the survey reads, so the reading itself is checked too.
+    const { at, done } = rows((n) => {
+      const root = realApp();
+      writeFileSync(path.join(root, 'src-app/app/themes/default.ts'), `export const defaultTheme = { id: 'default', appearance: 'light', default: true, ${grow(n)}variables: { '--primary': '#aa0000' } };\n`);
+      return root;
+    });
+    try { expect(accentOf(at(size))[0]).toBe('#aa0000'); expectLinear((n) => survey.survey(at(n)), size, what); } finally { done(); }
   });
 
   it('a menu that imports one large file many times', () => {

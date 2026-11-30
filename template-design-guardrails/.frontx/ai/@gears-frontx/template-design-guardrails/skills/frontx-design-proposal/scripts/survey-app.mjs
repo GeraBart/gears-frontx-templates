@@ -1196,6 +1196,10 @@ function readVariables(root, file, code, body, variables, from, unread) {
 const TYPE_OPEN = /(?:\btype\s+[A-Za-z_$][\w$]*(?:\s*<[^;{}]*>)?\s*=|\binterface\s+[A-Za-z_$][\w$]*[^{};=]*|\b(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*:)\s*$/;
 const DEFAULT_KEY = /default\s*:\s*true(?![\w$])/y;
 const VARIABLES_KEY = /variables\s*:\s*(\{)?/y;
+/** The rest of a quoted variables key ('variables' or "variables") after its closing quote. */
+const QUOTED_TAIL = /\s*:\s*(\{)?/y;
+/** A bare variables entry that is no key: a shorthand (variables, or variables }) or a method (variables() {...}). */
+const VARIABLES_OTHER = /variables\s*[,}(]/y;
 const ID_KEY = /id\s*:\s*(?:(['"])([\w-]+)\1|([A-Za-z_$][\w$]*))/y;
 const APPEARANCE_KEY = /appearance\s*:\s*(['"])(light|dark)\1/y;
 /** A "{" at the top of the file that opens the literal of a (exported) const. */
@@ -1204,23 +1208,46 @@ const CONST_OPEN = /(?:^|[^\w$.])(?:export\s+)?const\s+[A-Za-z_$][\w$]*\s*(?::[^
 /**
  * The theme object of a theme file (comments stripped): the one object literal that holds default: true as its own key,
  * taken only when it is unambiguous: exactly one such object, the literal of a const at the top of the file, and no
- * other object says default: true. Returns whether there is one, whether it has a variables key, where its variables
- * object literal opens (-1 when it is not one), and its own id (a literal, or the name it is read from: idName) and
- * appearance; otherwise why, the cases that make it ambiguous (a type or interface, a nested object, an object that is
- * no top-level const literal, several). One pass; strings and template literals are skipped whole, as objectBody does.
+ * other object says default: true. Returns whether there is one, whether it has a variables key (bare or quoted), where
+ * its variables object literal opens (-1 when it is not one), later: the form the survey does not read that sets or may
+ * set variables after the last key it read (a shorthand or a method named variables, a computed key, a spread), and its
+ * own id (a literal, or the name it is read from: idName) and appearance; otherwise why, the cases that make it
+ * ambiguous (a type or interface, a nested object, an object that is no top-level const literal, several). The last
+ * variables entry wins, as in JS. One pass; strings and template literals are skipped whole, as objectBody does.
  */
 function themeObject(code) {
   const stack = [];
   const taken = [];
   const why = new Set();
+  // The last character outside white space and strings: an entry of the innermost object starts after its { or a comma,
+  // outside any ( or [ opened inside it (inner).
+  let prev = '';
+  const atEntry = () => stack.length > 0 && stack[stack.length - 1].inner === 0 && (prev === '{' || prev === ',');
+  const variablesAt = (top, open) => { top.hasVariables = true; top.open = open; top.later = null; };
   for (let i = 0; i < code.length; i += 1) {
     const c = code[i];
+    const top = stack[stack.length - 1];
     if (c === '"' || c === "'" || c === '`') {
+      const key = c !== '`' && atEntry();
+      const start = i;
       for (i += 1; i < code.length && code[i] !== c; i += 1) if (code[i] === '\\') i += 1;
+      if (key && i - start === 10 && code.startsWith('variables', start + 1)) {
+        QUOTED_TAIL.lastIndex = i + 1;
+        const m = QUOTED_TAIL.exec(code);
+        if (m) variablesAt(top, m[1] ? i + m[0].length : -1);
+      }
+    } else if (c === '[' || c === '(') {
+      if (c === '[' && atEntry()) top.later = 'a computed key';
+      if (top) top.inner += 1;
+    } else if (c === ']' || c === ')') {
+      if (top?.inner > 0) top.inner -= 1;
+    } else if (c === '.' && atEntry() && code.startsWith('...', i)) {
+      top.later = 'a spread';
+      i += 2;
     } else if (c === '{') {
-      const parent = stack[stack.length - 1];
+      const parent = top;
       const before = code.slice(Math.max(0, i - 200), i);
-      stack.push({ type: Boolean(parent?.type) || TYPE_OPEN.test(before), literal: !parent && CONST_OPEN.test(before), isDefault: false, hasVariables: false, open: -1, id: null, idName: null, appearance: null });
+      stack.push({ type: Boolean(parent?.type) || TYPE_OPEN.test(before), literal: !parent && CONST_OPEN.test(before), isDefault: false, hasVariables: false, open: -1, later: null, inner: 0, id: null, idName: null, appearance: null });
     } else if (c === '}') {
       const frame = stack.pop();
       if (!frame?.isDefault) continue;
@@ -1229,22 +1256,24 @@ function themeObject(code) {
       else if (!frame.literal) why.add('an object that is not a top-level const literal');
       else taken.push(frame);
     } else if ('dvia'.includes(c) && stack.length && !/[\w$.]/.test(code[i - 1] ?? '')) {
-      const top = stack[stack.length - 1];
-      for (const key of [DEFAULT_KEY, VARIABLES_KEY, ID_KEY, APPEARANCE_KEY]) key.lastIndex = i;
+      for (const key of [DEFAULT_KEY, VARIABLES_KEY, VARIABLES_OTHER, ID_KEY, APPEARANCE_KEY]) key.lastIndex = i;
       if (c === 'd' && DEFAULT_KEY.test(code)) top.isDefault = true;
       else if (c === 'i' && !top.id && !top.idName) {
         const m = ID_KEY.exec(code);
         if (m) { top.id = m[2] ?? null; top.idName = m[3] ?? null; }
       } else if (c === 'a' && !top.appearance) top.appearance = APPEARANCE_KEY.exec(code)?.[2] ?? null;
-      else if (c === 'v' && !top.hasVariables) {
+      else if (c === 'v') {
         const m = VARIABLES_KEY.exec(code);
-        if (m) { top.hasVariables = true; if (m[1]) top.open = i + m[0].length - 1; }
+        if (m) variablesAt(top, m[1] ? i + m[0].length - 1 : -1);
+        else if (atEntry() && VARIABLES_OTHER.test(code)) top.later = 'a shorthand or a method';
       }
     }
+    const last = code[i];
+    if (last !== ' ' && last !== '\n' && last !== '\t' && last !== '\r') prev = last;
   }
   if (taken.length > 1) why.add('more than one top-level object');
   if (taken.length === 1 && !why.size) return { ...taken[0], found: true };
-  return { found: false, hasVariables: false, open: -1, id: null, idName: null, appearance: null, why: [...why].join(' and ') };
+  return { found: false, hasVariables: false, open: -1, later: null, id: null, idName: null, appearance: null, why: [...why].join(' and ') };
 }
 
 /**
@@ -1268,7 +1297,8 @@ function readActiveTheme(root) {
   const unread = new Map();
   const theme = themeObject(code);
   const body = theme.open >= 0 ? objectBody(code, theme.open) : null;
-  const blocked = body !== null ? readVariables(root, file, code, body, variables, from, unread)
+  const blocked = theme.later ? `${rel(root, file)} may set variables through ${theme.later} the survey does not read: ${THEME_UNKNOWN}`
+    : body !== null ? readVariables(root, file, code, body, variables, from, unread)
     : theme.why ? `${rel(root, file)} says default: true in ${theme.why}, so the survey cannot tell which object is the theme: ${THEME_UNKNOWN}`
     : !theme.found ? `${rel(root, file)} holds no theme object that says default: true the survey can read: ${THEME_UNKNOWN}`
       : theme.hasVariables ? `${rel(root, file)} gives variables no object literal the survey can read: ${THEME_UNKNOWN}` : null;
