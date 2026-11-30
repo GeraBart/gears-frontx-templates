@@ -95,6 +95,8 @@ export { ProducerCacheFingerprint } from './ProducerCacheFingerprint';
 export { ReexportResolver } from './ReexportResolver';
 export { defaultProducerCacheDir } from './ProducerCacheDir';
 export { ExternalChain, FallbackReproduction } from './PluginBuildWiring';
+export { UnreferencedUnitPruner } from './UnreferencedUnitPruner';
+export type { ReferencedUnit } from './UnreferencedUnitPruner';
 export type {
   ExternalChainConfig,
   ExternalOptionLike,
