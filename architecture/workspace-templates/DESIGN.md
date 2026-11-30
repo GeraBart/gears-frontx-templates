@@ -189,19 +189,19 @@ No template manifest belonging to any of the five family directories carries a f
 
 **ADRs**: `cpt-frontx-adr-template-manifest-contract` - cited for the manifest contract this constraint operates inside; the rule against a template-kind taxonomy is an ecosystem-wide convention this design does not originate and must not violate for this family.
 
-#### WORKSPACE-3 - Load and size gates judge stored baselines of the current loading model
+#### WORKSPACE-3 - Load and size gates compare the tree under test with its merge base
 
-- [ ] `p2` - **ID**: `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`
+- [ ] `p2` - **ID**: `cpt-frontx-workspace-templates-constraint-merge-base-gates`
 
-The repository's load gates and its download-size gate judge the build under test against baselines of the current loading model stored in the repository, never against a build of an earlier model made at gate time:
+The repository's load gates and its download-size gate compare the tree under test with its merge base with `main`. Both trees are built and measured in the same job on the same machine, in CI and in the local load-gate-cells run alike, so a verdict never depends on the machine that produced it. The base is always the current `main`, never a pinned commit.
 
-- **Load guards.** Shell boot over HTTP/2 with gzip; shell plus startup extensions; the three session cells (shell plus one MFE, shell plus five MFEs loaded sequentially, shell plus five MFEs loaded in parallel at startup); and MFE load-to-mount, each measured cold under Fast 4G with a 4x CPU slowdown. Shell boot is also measured over HTTP/1.1 on the office-LAN and Fast 4G profiles. Each guard has its own stored value.
-- **Margin.** Every load guard fails when its measurement exceeds its stored baseline by more than the 15% noise margin; one margin serves all guards.
-- **Size gate.** The download-size gate compares against the stored `template-mfe/size-baseline.json`.
-- **Origin.** A stored baseline is taken on the final build of the loading model it describes and records where it came from. A loader rejects a placeholder.
-- **Re-baselining.** Baselines are re-taken when the loading model changes on purpose, in the change that alters the model; a measurement that drifts past the margin without such a change is a regression to fix.
+- **Load gates.** Shell boot over HTTP/2 with gzip; shell plus startup extensions; the three session cells (shell plus one MFE, shell plus five MFEs loaded sequentially, shell plus five MFEs loaded in parallel at startup); and MFE load-to-mount, each measured cold under Fast 4G with a 4x CPU slowdown. Shell boot is also measured over HTTP/1.1 on the office-LAN and Fast 4G profiles.
+- **Size gate.** The download-size gate compares the download size of the tree under test with that of its merge base.
+- **Margin.** Each gate fails when the tree under test exceeds the merge base by more than the 15% noise margin; one margin serves all gates.
+- **No stored baselines.** No timing or size baselines are stored in the repository.
+- **Deliberate model change.** A change that deliberately alters the loading model passes through a one-time owner override on its pull request, and its description reports the measured comparison. A measurement that exceeds the margin without such a change is a regression to fix.
 
-The baseline files' descriptions and the load-gate specs' documentation cite this constraint instead of restating it.
+The load-gate specs' documentation cites this constraint instead of restating it.
 
 ### 2.3 Obligations On The Consuming Level
 
