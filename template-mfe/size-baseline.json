@@ -1,6 +1,6 @@
 {
   "page": {
-    "totalUniqueBytes": 4058921,
+    "totalUniqueBytes": 4061820,
     "items": {
       "_blank-mfe (own chunks)": 220033,
       "@base-ui/react": 417604,
@@ -25,17 +25,17 @@
       "@radix-ui/react-slot": 3185,
       "@reduxjs/toolkit": 27802,
       "@sagold/json-pointer": 2376,
-      "@tanstack/history": 6710,
+      "@tanstack/history": 6654,
       "@tanstack/query-core": 50809,
       "@tanstack/react-query": 10225,
-      "@tanstack/react-router": 33226,
+      "@tanstack/react-router": 32667,
       "@tanstack/react-store": 402,
-      "@tanstack/router-core": 74542,
+      "@tanstack/router-core": 76280,
       "@tanstack/store": 4703,
       "axios": 91081,
       "class-variance-authority": 824,
       "clsx": 391,
-      "demo-mfe (own chunks)": 987949,
+      "demo-mfe (own chunks)": 988617,
       "fast-copy": 6658,
       "fast-deep-equal": 1101,
       "immer": 22464,
@@ -56,11 +56,11 @@
       "reselect": 8816,
       "scheduler": 5418,
       "sonner": 36340,
-      "template-shell": 447750,
+      "template-shell": 447758,
       "use-sync-external-store": 4624,
       "uuid": 17610,
       "valid-url": 1921,
-      "widgets-fixture-a (own chunks)": 206788,
+      "widgets-fixture-a (own chunks)": 207888,
       "widgets-fixture-b (own chunks)": 116536,
       "yaml": 123863
     }
@@ -97,8 +97,8 @@
       }
     },
     "demo-mfe": {
-      "evalBytes": 2920524,
-      "ownChunkBytes": 485408,
+      "evalBytes": 2921192,
+      "ownChunkBytes": 486076,
       "sharedBytes": 1869211,
       "packages": {
         "@base-ui/react": 417604,
@@ -155,9 +155,9 @@
       }
     },
     "widgets-fixture-a": {
-      "evalBytes": 1683254,
+      "evalBytes": 1685477,
       "ownChunkBytes": 86031,
-      "sharedBytes": 1413102,
+      "sharedBytes": 1414225,
       "packages": {
         "@gears-frontx/api": 18530,
         "@gears-frontx/framework": 48245,
@@ -171,12 +171,12 @@
         "@globaltypesystem/gts-ts": 165491,
         "@reduxjs/toolkit": 27802,
         "@sagold/json-pointer": 2376,
-        "@tanstack/history": 6710,
+        "@tanstack/history": 6654,
         "@tanstack/query-core": 50809,
         "@tanstack/react-query": 10225,
-        "@tanstack/react-router": 33226,
+        "@tanstack/react-router": 32667,
         "@tanstack/react-store": 402,
-        "@tanstack/router-core": 74542,
+        "@tanstack/router-core": 76280,
         "@tanstack/store": 4703,
         "axios": 91081,
         "fast-copy": 6658,
