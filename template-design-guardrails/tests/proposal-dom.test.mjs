@@ -123,6 +123,17 @@ describe('a worked example page run whole on a DOM', () => {
     window.close();
   });
 
+  // :checked matches a checked box too: the answer script asks for the radios of the group alone.
+  it('writes the checked radio\'s data-say, not that of a checked box of the same name before it', () => {
+    const pick = '<label class="pick"><input type="radio" name="q1" value="Anyone on the team"';
+    const { window, errors } = load(read('team-tasks/r1').replaceOrFail(pick, `<input type="checkbox" name="q1" value="decoy" data-say="DECOY" checked hidden>${pick}`));
+    expect(errors.map((e) => String(e.message))).toEqual([]);
+    const answer = answerOf(window);
+    expect(answer).toContain('\n1. Anyone on the team may change a task\'s status, not only its assignee.\n');
+    expect(answer).not.toContain('DECOY');
+    window.close();
+  });
+
   // The answer script writes the checked card's data-say as it finds it; it is the check that keeps a card without
   // one off the page, and the test proves the refusal.
   it('refuses a one-design page whose build card has no data-say, which would make Copy answer say "undefined"', () => {

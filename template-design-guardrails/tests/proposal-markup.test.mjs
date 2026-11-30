@@ -386,6 +386,9 @@ describe('check-proposal.mjs reads a page in time linear in its length', { timeo
     ['drawings with ids and their notes', 400, before(page, '</main>', (i) => `<figure class="drawing" id="z${i}"><div class="canvas"><div class="d-app"><div class="d-side"></div><span data-note="1"></span></div></div></figure><ol class="notes" data-for="z${i}"><li data-n="1"><b>Pin</b> one</li></ol>`)],
     ['overview links', 1000, before(tasks, '<a class="opt-link recommended" href="#option-a"><span class="mini"', (i) => `<a class="opt-link" href="#x${i}"><span class="opt-name">x</span></a>`)],
     ['flow steps', 1000, before(page, '<a class="flow-step" id="f-team"', (i) => `<a class="flow-step" id="s${i}" href="#draw-team" data-row="1" data-col="1"><span class="flow-name">Team members</span></a>`)],
+    ['answer group inputs that are no radio', 1000, before(tasks, '<label class="pick"><input type="radio" name="q1" value="Anyone on the team"', (i) => `<input type="checkbox" name="q1" value="x${i}">`)],
+    ['answer group radios of a coded type', 1000, before(tasks, '<label class="pick"><input type="radio" name="q1" value="Anyone on the team"', (i) => `<input type="RADI&#79;" name="q1" value="x${i}" data-say="One more ready answer in a coded type.">`)],
+    ['an input type of many coded letters in an answer group', 40000, (n) => tasks.replaceOrFail('<label class="pick"><input type="radio" name="q1"', `<input type="${'&#82;'.repeat(n)}" name="q1"><label class="pick"><input type="radio" name="q1"`)],
     ['pin references into a drawing of many pins', 1000, (n) => atEnd(`<figure class="drawing" id="zz"><div class="canvas"><div class="d-app"><div class="d-side"></div>${'<span data-note="1"></span>'.repeat(n)}</div></div></figure>${'<a class="pinref" href="#zz" data-n="1">1</a>'.repeat(n)}`)],
   ])('%s', (what, n, build) => {
     expectLinear((size) => check.checkPage(build(size)), n, what);

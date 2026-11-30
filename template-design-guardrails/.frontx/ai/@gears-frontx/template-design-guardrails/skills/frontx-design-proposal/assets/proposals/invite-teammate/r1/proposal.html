@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Y5VAolzeAHqGJn9oU1US1wlezHshtT/OhQNqjS22BVg=' 'sha256-837c4vUxxBVJJlCj/r5IPIFg2EFcbOUe7N8Jek/03U4='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Y5VAolzeAHqGJn9oU1US1wlezHshtT/OhQNqjS22BVg=' 'sha256-fFQakq4lSfXsoHktvrJaLCm6YqEkps0gWqeWj+mk5Qw='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Proposal: Invite a teammate</title>
 <style id="frame">
@@ -1294,7 +1294,7 @@ dialog button:hover { background: var(--raise); }
   if (!form) return;
   const out = document.getElementById('answer-text'), state = document.getElementById('answer-state');
   const text = () => {
-    const picked = (name) => form.querySelector(`input[name="${name}"]:checked`);
+    const picked = (name) => form.querySelector(`input[type=radio][name="${name}"]:checked`);
     const o = picked('option');
     const qs = [...form.querySelectorAll('.ans-q[data-q]')].filter((f) => f.dataset.q !== 'option');
     return answerText(form.dataset.subject, { value: o.value, say: o.dataset.say }, qs.map((f) => ({ n: f.dataset.q, say: picked('q' + f.dataset.q).dataset.say })), form.elements.changes.value, form.dataset);

@@ -1384,7 +1384,14 @@ function checkAnswer({ root, tpl, sectionById, optionNodes, withOptions, english
   }
   const groups = find(form, (n) => n.tag === 'fieldset' && hasClass(n, 'ans-q'));
   for (const g of groups) if (!g.children.some((c) => typeof c !== 'string' && c.tag === 'legend' && norm(textOf(c)))) add('answer', `the group "${g.attrs['data-q'] ?? ''}" has no legend`);
-  const picksOf = (g, name) => find(g, (n) => n.tag === 'input' && n.attrs.type === 'radio' && n.attrs.name === name).map((input) => {
+  // An input's type as a browser reads it: entities decoded, ASCII letters in any case (type="RADIO" and type="radi&#111;"
+  // are radios of their group). Copy answer reads the checked radio of each group, so an input of an answer group that
+  // is no radio (a checkbox matches :checked too) is refused, never passed over.
+  const inputType = (n) => decodeHtml(n.attrs.type ?? '').replace(/[A-Z]+/g, (x) => x.toLowerCase());
+  for (const g of groups) {
+    for (const n of find(g, (x) => x.tag === 'input' && inputType(x) !== 'radio')) add('answer', `the answer group "${g.attrs['data-q'] ?? ''}" holds an <input type="${inputType(n)}" name="${n.attrs.name ?? ''}">, which is not a radio: a ready answer is a radio, and Copy answer reads only the radios`);
+  }
+  const picksOf = (g, name) => find(g, (n) => n.tag === 'input' && inputType(n) === 'radio' && n.attrs.name === name).map((input) => {
     const label = [...ancestors(input)].find((a) => a.tag === 'label');
     return {
       input,

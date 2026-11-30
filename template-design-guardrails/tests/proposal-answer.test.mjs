@@ -98,7 +98,7 @@ function answerPage(html) {
     elements: { changes: { value: '' } },
     addEventListener: on('form'),
     querySelector(sel) {
-      const m = /^input\[name="([^"]+)"\]:checked$/.exec(sel);
+      const m = /^input\[type=radio\]\[name="([^"]+)"\]:checked$/.exec(sel);
       if (!m) throw new Error(`unknown selector ${sel}`);
       return radios.find((r) => r.name === m[1] && r.checked) ?? null;
     },
@@ -277,6 +277,25 @@ describe('check-proposal.mjs on broken copies of the answer block', () => {
     const four = edit(r1, Q2_WRONG, Q2_WRONG + Q2_WRONG.replaceAllOrFail('Under All, with the rest', 'Under a Done tab').replaceOrFail('Done tasks show under All together with the open tasks.', 'Done tasks show under their own Done tab only.')
       + Q2_WRONG.replaceAllOrFail('Under All, with the rest', 'Hidden after a week').replaceOrFail('Done tasks show under All together with the open tasks.', 'Done tasks show under All for a week, then are not shown.'));
     expect(check.checkPage(four).findings).toEqual([]);
+  });
+});
+
+// Copy answer writes the data-say of the checked radio of each group, so the check reads an input as the browser does:
+// its type decoded and in any case, and an input of an answer group that is no radio is refused, never passed over.
+describe('check-proposal.mjs on a decoy input in an answer group', () => {
+  const Q1 = '<label class="pick"><input type="radio" name="q1" value="Anyone on the team" data-say="Anyone on the team may change a task\'s status, not only its assignee." checked>';
+  const Q1_END = `${Q1}<span>Anyone on the team <span class="tag">suggested</span></span></label>`;
+  const OPTION_A = '<label class="pick pick--card"><input type="radio" name="option" value="A" data-say="Table" checked><span><b>A. Table</b> <span class="tag">suggested</span><span class="small">Best for a team lead who scans many tasks and compares due dates and owners.</span></span></label>';
+  const DECOY_SAY = 'data-say="Only the assignee may change the status of a task."';
+  it.each([
+    ['a checked type="RADIO" after the suggested pick', edit(r1, Q1_END, `${Q1_END}<input type="RADIO" name="q1" value="decoy" ${DECOY_SAY} checked hidden>`), '[answer] the suggested answer of question 1 is not the one checked'],
+    ['a checked type="radi&#111;" after the suggested pick', edit(r1, Q1_END, `${Q1_END}<input type="radi&#111;" name="q1" value="decoy" ${DECOY_SAY} checked hidden>`), '[answer] the suggested answer of question 1 is not the one checked'],
+    ['a checked type="RADIO" named option after the suggested option', edit(r1, OPTION_A, `${OPTION_A}<input type="RADIO" name="option" value="B" data-say="Cards" checked hidden>`), '[answer] the suggested option A is not the one checked'],
+    ['a checked type="checkbox" named q1 before the suggested pick', edit(r1, Q1, `<input type="checkbox" name="q1" value="decoy" ${DECOY_SAY} checked hidden>${Q1}`), '[answer] the answer group "1" holds an <input type="checkbox" name="q1">, which is not a radio'],
+    ['an input with no type in the option group', edit(r1, OPTION_A, `${OPTION_A}<input name="option" value="B" data-say="Cards" hidden>`), '[answer] the answer group "option" holds an <input type="" name="option">, which is not a radio'],
+  ])('reports %s', (_, html, message) => {
+    const found = check.checkPage(html).findings;
+    expect(found.filter((f) => f.startsWith(message)), found.join('\n')).toHaveLength(1);
   });
 });
 
