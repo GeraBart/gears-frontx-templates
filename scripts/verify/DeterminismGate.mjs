@@ -6,7 +6,8 @@
  * the selected MFE fixtures, hashes every file of each build output, and
  * compares the hashed trees of two builds per comparison. A build report
  * is compared without its stage timings and cache hits, which measure the
- * build rather than describe its output.
+ * build rather than describe its output, and without how each shared
+ * package was reached, which names the install layout.
  *
  * Comparisons (each against the cold serial build in the checkout):
  * - `cold-vs-warm` — the same build again on the warm producer cache;
@@ -15,7 +16,8 @@
  *   folder;
  * - `install-vs-link` — a cold build of a copy whose workspace links in
  *   `node_modules` are replaced by installed copies of the linked packages
- *   (the package's `package.json` plus its `files`).
+ *   (the package's `package.json` plus its `files`, with the package's own
+ *   dependencies resolved as they are from the linked package).
  *
  * Tiers:
  * - `fix` = cold vs warm and serial vs parallel, on the shell and one MFE.
@@ -40,7 +42,9 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -203,13 +207,20 @@ export function buildTargets(mfes) {
   ];
 }
 
-/** Build-report fields that measure the build rather than describe its output. */
+/**
+ * Build-report fields that measure the build rather than describe its
+ * output. Each shared package's `reachedAs` (a workspace link, an installed
+ * package, a closure member) states the install layout the build ran in, so
+ * it is left out as well: the install layout is what the `install-vs-link`
+ * comparison changes.
+ */
 const REPORT_MEASUREMENTS = Object.freeze(['stageTimings', 'cache']);
 
 /**
  * The hash of a build report (`*-build-report.json`) with its measurement
  * fields left out: stage timings and cache hits differ on every build by
- * design, while everything else the report states about the output must
+ * design, and how each shared package was reached differs with the install
+ * layout, while everything else the report states about the output must
  * not. A report that is not valid JSON is hashed as bytes.
  *
  * @param {string} file
@@ -224,6 +235,9 @@ export function hashBuildReport(file) {
   }
   if (report === null || typeof report !== 'object' || Array.isArray(report)) return hashFile(file);
   for (const field of REPORT_MEASUREMENTS) delete report[field];
+  if (Array.isArray(report.sharedSet?.packages)) {
+    report.sharedSet.packages = report.sharedSet.packages.map(({ reachedAs: _layout, ...rest }) => rest);
+  }
   return createHash('sha256').update(JSON.stringify(report)).digest('hex');
 }
 
@@ -324,13 +338,32 @@ export function copyCheckout(root) {
 }
 
 /**
+ * The folder a package's dependency resolves to when imported from the
+ * package's own folder: the nearest `node_modules/<name>` on the way up.
+ *
+ * @param {string} from
+ * @param {string} name
+ * @returns {string | null}
+ */
+function resolveDependencyDir(from, name) {
+  for (let dir = from; ; dir = path.dirname(dir)) {
+    const candidate = path.join(dir, 'node_modules', name);
+    if (existsSync(path.join(candidate, 'package.json'))) return realpathSync(candidate);
+    if (path.dirname(dir) === dir) return null;
+  }
+}
+
+/**
  * Replaces every workspace link under each template's `node_modules`
  * (`node_modules/<name>` and `node_modules/@scope/<name>`) with an
  * installed copy of the linked package: its `package.json` plus the
  * entries its `files` field names (the whole package except
- * `node_modules` when it has none). A link to a template root — the
- * consumer itself or its sibling template — stays: it is not a package
- * an install would place.
+ * `node_modules` when it has none), with the package's own dependencies
+ * (`dependencies` and `optionalDependencies`) placed in the copy's
+ * `node_modules`, each linked to the folder it resolves to from the
+ * linked package, so the copy loads what an install of the package
+ * would. A link to a template root — the consumer itself or its sibling
+ * template — stays: it is not a package an install would place.
  *
  * @param {string} root
  * @returns {string[]} the replaced link paths, relative to `root`.
@@ -368,6 +401,17 @@ export function installLinkedPackages(root) {
       for (const entry of entries) {
         const src = path.join(target, entry);
         if (existsSync(src)) cpSync(src, path.join(link, entry), { recursive: true, verbatimSymlinks: true });
+      }
+      const ownDependencies = [
+        ...Object.keys(pkg.dependencies ?? {}),
+        ...Object.keys(pkg.optionalDependencies ?? {}),
+      ];
+      for (const dependency of ownDependencies) {
+        const resolved = resolveDependencyDir(target, dependency);
+        if (!resolved) continue;
+        const place = path.join(link, 'node_modules', dependency);
+        mkdirSync(path.dirname(place), { recursive: true });
+        symlinkSync(path.relative(realpathSync(path.dirname(place)), resolved), place, 'dir');
       }
       replaced.push(path.relative(root, link));
     }
