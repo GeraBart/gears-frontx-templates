@@ -107,7 +107,7 @@ The FrontX runtime shares fetched text under the content identity a producer dec
    1. [x] - `p1` - Compute a package's chunk boundaries and bytes from that package's own complete entry set, independent of any consumer - `inst-package-own-entry-set`
    2. [x] - `p1` - Include in a build's output only the chunks its own fetch lists reference - `inst-include-referenced-chunks`
 3. [x] - `p1` - Key the build-machine cache entry of a package's computation by a content hash of its inputs - `inst-key-build-cache`
-   1. [x] - `p1` - Take as inputs the package's own files, the content fingerprints of the packages its declared dependencies resolve to, the versions of the toolchain that runs inside the computation, and the producer's own built code and fixed settings - `inst-cache-key-inputs`
+   1. [x] - `p1` - Take as inputs the package's own files, the content fingerprints of the packages the computation reads, whether declared dependencies or packages reached through resolution, the versions of the toolchain that runs inside the computation, and the producer's own built code and fixed settings - `inst-cache-key-inputs`
    2. [x] - `p1` - Hold no absolute location in a cache record or in its key, so an entry written from one install path answers any other - `inst-cache-record-portable`
 4. [x] - `p1` - Write each shared chunk once in the unit table, each unit carrying `location`, `contentHash` (SHA-256 of the file's text, 64 lowercase hexadecimal characters), `answers` and `imports` (a bare specifier, or an intra-package relative edge as `{ unit: <contentHash> }`) - `inst-emit-units`
    1. [x] - `p1` - Write each fetch list's `units` as the content identities of every shared chunk the module or target reaches - `inst-list-units`

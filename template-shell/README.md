@@ -97,7 +97,7 @@ code.
 ## Requirements
 
 - Node.js 24+
-- npm 10+
+- npm 11+
 
 ## Getting started
 

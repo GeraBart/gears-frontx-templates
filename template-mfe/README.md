@@ -2,10 +2,10 @@
 
 Microfrontend (MFE) packages for a FrontX application: `demo-mfe` (Hello World,
 Profile, Current Theme, UIKit Elements, Widgets Host), `_blank-mfe` (a minimal
-scaffold to copy for a new MFE), and two widget fixtures (`widgets-fixture-a`,
-`widgets-fixture-b`).
+scaffold to copy for a new MFE), a lazy-import fixture (`lazy-import-fixture`),
+and two widget fixtures (`widgets-fixture-a`, `widgets-fixture-b`).
 
-All four declare `"templateExample": true` and so stay out of the application a
+All five declare `"templateExample": true` and so stay out of the application a
 project builds on this template **by default**;
 `FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1` puts them back. See
 [`src-app/mfe_packages/README.md`](src-app/mfe_packages/README.md), the
@@ -61,8 +61,9 @@ npm ci && npm run build:packages
 #    each other
 cd template-shell && npm install && npm run build
 
-# 3. the MFEs
+# 3. the manifest build plugin the MFEs load (unit-producer is built in step 2)
 cd ../template-mfe && npm install
+npm run build --workspace=@gears-frontx/vite-plugin-mfe-gts
 ```
 
 Use `template-shell`'s own `npm run build` to build the whole shell: it
