@@ -22,8 +22,8 @@ import { PackageJsonResolver } from './PackageJsonResolver';
 import { SharedSetResolver } from './SharedSetResolver';
 import { SharedSpecifierMatcher } from './SharedSpecifierMatcher';
 
-/** Resolution conditions, in preference order (bundler browser build). */
-const CONDITIONS = ['production', 'browser', 'import', 'module', 'default'];
+/** The resolution conditions of the bundler's browser build. */
+const CONDITIONS: ReadonlySet<string> = new Set(['production', 'browser', 'import', 'module', 'default']);
 
 interface PackageJsonShape {
   type?: string;
@@ -73,7 +73,9 @@ export class ExternalModuleKind {
       .map((dir) => PackageJsonResolver.resolve(dir, root))
       .find((p): p is string => p !== undefined);
     if (pkgJsonPath === undefined) return false;
+    // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
     this.onRead?.(path.dirname(pkgJsonPath));
+    // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
     const json = this.packageJson(pkgJsonPath);
     if (json === undefined) return false;
     const file = this.entryFile(json, specifier.slice(root.length), path.dirname(pkgJsonPath));
@@ -157,7 +159,8 @@ export class ExternalModuleKind {
 
   /**
    * The export target of `key` ('.' or './sub'): the exact key first,
-   * then `*` patterns (segment matching with star substitution).
+   * then the `*` pattern key with the longest part before the star (the
+   * longer key on a tie), as Node's pattern-key comparison orders them.
    */
   static exportsTarget(exports: unknown, key: string): string | undefined {
     if (typeof exports !== 'object' || exports === null) return undefined;
@@ -165,14 +168,24 @@ export class ExternalModuleKind {
     if (Object.prototype.hasOwnProperty.call(map, key)) {
       return ExternalModuleKind.cond(map[key]);
     }
+    let best: { key: string; value: unknown; star: string } | undefined;
     for (const [k, v] of Object.entries(map)) {
-      if (!k.includes('*')) continue;
       const starAt = k.indexOf('*');
+      if (starAt === -1 || starAt !== k.lastIndexOf('*')) continue;
       const pre = k.slice(0, starAt);
       const suf = k.slice(starAt + 1);
-      if (!key.startsWith(pre) || !key.endsWith(suf)) continue;
+      if (key.length < k.length - 1 || !key.startsWith(pre) || !key.endsWith(suf)) continue;
       const star = key.slice(pre.length, key.length - suf.length);
-      return ExternalModuleKind.cond(v)?.replace(/\*/g, star);
+      if (
+        best === undefined ||
+        starAt > best.key.indexOf('*') ||
+        (starAt === best.key.indexOf('*') && k.length > best.key.length)
+      ) {
+        best = { key: k, value: v, star };
+      }
+    }
+    if (best !== undefined) {
+      return ExternalModuleKind.cond(best.value)?.replace(/\*/g, best.star);
     }
     return undefined;
   }
@@ -189,11 +202,11 @@ export class ExternalModuleKind {
     }
     if (typeof node === 'object' && node !== null) {
       const record = node as Record<string, unknown>;
-      for (const condition of CONDITIONS) {
-        if (Object.prototype.hasOwnProperty.call(record, condition)) {
-          const t = ExternalModuleKind.cond(record[condition]);
-          if (t !== undefined) return t;
-        }
+      // The first key, in the object's order, the build's conditions match.
+      for (const [condition, value] of Object.entries(record)) {
+        if (!CONDITIONS.has(condition)) continue;
+        const t = ExternalModuleKind.cond(value);
+        if (t !== undefined) return t;
       }
     }
     return undefined;

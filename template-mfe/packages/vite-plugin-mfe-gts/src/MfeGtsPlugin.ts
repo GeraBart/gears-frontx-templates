@@ -1147,6 +1147,7 @@ export class MfeGtsPlugin {
    * graph, the entry files, the opaque-import report and the federation
    * manifest — to the new names.
    */
+  // @cpt-begin:cpt-template-mfe-flow-mfe-fetch-list-assembly-assemble:p1:inst-own-chunk-content-hash
   private renameChunksToFinalContent(
     state: MfeGtsBuildState,
     mfManifest: FederationManifest,
@@ -1183,6 +1184,7 @@ export class MfeGtsPlugin {
     for (const opaque of state.opaqueImports) opaque.file = apply(opaque.file);
     Object.assign(mfManifest, JSON.parse(apply(JSON.stringify(mfManifest))));
   }
+  // @cpt-end:cpt-template-mfe-flow-mfe-fetch-list-assembly-assemble:p1:inst-own-chunk-content-hash
 
   /**
    * Names, for each expose, the entry chunk emitted for its module as the

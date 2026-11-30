@@ -178,3 +178,38 @@ describe('PackageBuildCache — atomic, race-safe store', () => {
     );
   });
 });
+
+describe('PackageBuildCache — entries keyed by the reads they recorded', () => {
+  const withReads = (chunkIds: string[], fingerprint: string): CachedPackageBuild => ({
+    ...manifest(chunkIds),
+    reads: [{ dir: 'dep', fingerprint }],
+  });
+  const put = (cache: PackageBuildCache, build: CachedPackageBuild, text: string): void => {
+    const sourceDir = join(tmp('src'), 'chunks-src');
+    mkdirSync(sourceDir, { recursive: true });
+    for (const chunk of build.chunks) writeFileSync(join(sourceDir, chunk.id), text);
+    cache.store('pkg', '1.0.0', 'fp', build, sourceDir);
+  };
+
+  it('keeps the entry of earlier reads when a build with other reads stores, and each answers its own load', () => {
+    const cache = new PackageBuildCache(tmp('cache'));
+    put(cache, withReads(['a.js'], 'old'), 'old text');
+    const first = cache.load('pkg', '1.0.0', 'fp', (b) => b.reads?.[0]?.fingerprint === 'old')!;
+    put(cache, withReads(['a.js'], 'new'), 'new text');
+    // The directory a concurrent reader may be copying from is still there, unchanged.
+    expect(readFileSync(join(first.chunkDir, 'a.js'), 'utf-8')).toBe('old text');
+    const old = cache.load('pkg', '1.0.0', 'fp', (b) => b.reads?.[0]?.fingerprint === 'old')!;
+    const next = cache.load('pkg', '1.0.0', 'fp', (b) => b.reads?.[0]?.fingerprint === 'new')!;
+    expect(readFileSync(join(old.chunkDir, 'a.js'), 'utf-8')).toBe('old text');
+    expect(readFileSync(join(next.chunkDir, 'a.js'), 'utf-8')).toBe('new text');
+    expect(cache.load('pkg', '1.0.0', 'fp', () => false)).toBeUndefined();
+  });
+
+  it('a second store of the same reads keeps the first entry and leaves no staging directory', () => {
+    const root = tmp('cache');
+    const cache = new PackageBuildCache(root);
+    put(cache, withReads(['a.js'], 'same'), 'text');
+    put(cache, withReads(['a.js'], 'same'), 'text');
+    expect(readdirSync(join(root, 'pkg@1.0.0', 'fp'))).toHaveLength(1);
+  });
+});

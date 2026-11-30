@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { PatternImportMatcher } from '../PatternImportMatcher';
+import { UnitLocationPath } from '../UnitLocationPath';
 
 const roots: string[] = [];
 
@@ -87,5 +88,39 @@ describe('PatternImportMatcher', () => {
         fail
       )
     ).toThrow(/no module of "pkg" in "pkg@1\.0\.0\/x\.h\.js" spells the pattern import prefix/);
+  });
+
+  it('lists a file whose name needs percent-encoding at its encoded location and writes it at the decoded path', () => {
+    const { out, dep } = fixture();
+    write(join(dep.packageDir, 'dist/a/locales/a b.js'), 'export default 3;\n');
+    const matched = new PatternImportMatcher(out).match(
+      dep,
+      { location: 'pkg@1.0.0/index.h.js', modulePaths: ['dist/a/caller.js'] },
+      './locales/',
+      ' b.js',
+      fail
+    );
+    expect(matched.map((m) => m.location)).toEqual(['pkg@1.0.0/locales/a%20b.js']);
+    expect(existsSync(join(out, 'pkg@1.0.0/locales/a b.js'))).toBe(true);
+    expect(existsSync(UnitLocationPath.resolve(out, matched[0].location))).toBe(true);
+    expect(existsSync(join(out, matched[0].location))).toBe(false);
+  });
+
+  it('fails the build when two different files map to one location', () => {
+    const { out, dep } = fixture();
+    write(join(dep.packageDir, 'dist/b/locales/en.js'), 'export default 4;\n');
+    expect(() =>
+      new PatternImportMatcher(out).match(
+        dep,
+        {
+          location: 'pkg@1.0.0/index.h.js',
+          entryPoint: join(dep.packageDir, 'dist/index.js'),
+          modulePaths: ['dist/a/caller.js', 'dist/b/caller.js'],
+        },
+        './locales/',
+        '.js',
+        fail
+      )
+    ).toThrow(/dist\/a\/locales\/en\.js" and "dist\/b\/locales\/en\.js", which both resolve to "pkg@1\.0\.0\/locales\/en\.js"/);
   });
 });

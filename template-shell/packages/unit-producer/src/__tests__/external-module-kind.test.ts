@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ExternalModuleKind } from '../ExternalModuleKind';
+import { PackageImportsMap } from '../PackageImportsMap';
 
 /**
  * Regression: a `.js` file with no statements (comments
@@ -107,3 +108,50 @@ describe('ExternalModuleKind — statement-less .js defaults to ESM (R11)', () =
     expect(kind.isEsm('mjs-ext')).toBe(true);
   });
 });
+
+describe('ExternalModuleKind.exportsTarget — the order Node resolves a map in', () => {
+  const target = ExternalModuleKind.exportsTarget;
+
+  it('takes the pattern key with the longest part before the star, whatever the key order', () => {
+    const exportsMap = {
+      './*': './any/*.js',
+      './features/*': './features/*.js',
+      './features/*.js': './features-exact/*.js',
+    };
+    expect(target(exportsMap, './features/a.js')).toBe('./features-exact/a.js');
+    expect(target(exportsMap, './features/a')).toBe('./features/a.js');
+    expect(target(exportsMap, './other')).toBe('./any/other.js');
+  });
+
+  it('prefers the exact key to any pattern', () => {
+    expect(target({ './*': './any/*.js', './a': './exact.js' }, './a')).toBe('./exact.js');
+  });
+
+  it('takes the first condition, in the object key order, that the build matches', () => {
+    expect(target({ '.': { import: './esm.js', production: './prod.js' } }, '.')).toBe('./esm.js');
+    expect(target({ '.': { production: './prod.js', import: './esm.js' } }, '.')).toBe('./prod.js');
+    expect(target({ '.': { node: './node.js', default: './d.js', import: './esm.js' } }, '.')).toBe('./d.js');
+  });
+
+  it('applies the same order to an `imports` map', () => {
+    const importsMap = {
+      '#*': { default: './src/*.js' },
+      '#internal/*': { import: './esm/*.js', default: './cjs/*.js' },
+    };
+    expect(target(importsMap, '#internal/x')).toBe('./esm/x.js');
+    expect(target(importsMap, '#y')).toBe('./src/y.js');
+    const dir = importsPackage(importsMap);
+    expect(new PackageImportsMap().resolve(dir, '#internal/x')).toEqual({
+      kind: 'file',
+      file: join(dir, 'esm/x.js'),
+    });
+  });
+});
+
+function importsPackage(imports: Record<string, unknown>): string {
+  const root = tmpRoot('imports-order');
+  const dir = join(root, 'p');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'p', imports }));
+  return dir;
+}

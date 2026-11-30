@@ -43,14 +43,18 @@ interface Built {
   texts: Map<string, string>;
 }
 
-function build(files: Record<string, string>, packageJson: Record<string, unknown> = {}): Built {
+function build(
+  files: Record<string, string>,
+  packageJson: Record<string, unknown> = {},
+  extraArgs: string[] = []
+): Built {
   const run = scratchMfe({ name: 'own-chunk-hash', exposes: { './lifecycle': './src/lifecycle.js' } });
   runs.push(run);
   put(path.join(run.dir, 'package.json'), JSON.stringify({ name: 'mfe', version: '0.0.0', dependencies: { ui: '1.0.0' } }));
   put(path.join(run.dir, 'src', 'lifecycle.js'), SOURCE);
   installPackage(run, 'ui', { sideEffects: false, main: './index.js', ...packageJson }, files);
   const outDir = path.join(run.dir, 'out');
-  const result = runViteBuild({ cwd: run.dir, args: ['--outDir', outDir], env: run.env });
+  const result = runViteBuild({ cwd: run.dir, args: ['--outDir', outDir, ...extraArgs], env: run.env });
   expect(result.status, outputOf(result).slice(-3000)).toBe(0);
   const texts = new Map<string, string>();
   for (const file of fs.readdirSync(path.join(outDir, 'assets'))) {
@@ -68,6 +72,22 @@ const lifecycleFile = (built: Built): string => {
 };
 
 describe('own chunk file names in a build with the barrel fallback', () => {
+  it('renames the source map of a renamed chunk with it, and the map and the chunk name each other', () => {
+    const built = build(NESTED_BARREL, {}, ['--sourcemap']);
+    const file = [...built.texts.keys()].find((f) => /\/lifecycle-[^/]+\.js$/.test(f))!;
+    const mapFile = `${file}.map`;
+    const output = path.join(built.outDir, 'assets');
+    expect(fs.existsSync(path.join(output, path.posix.basename(mapFile)))).toBe(true);
+    expect(built.texts.get(file)).toContain(`//# sourceMappingURL=${path.posix.basename(mapFile)}`);
+    for (const f of fs.readdirSync(output).filter((n) => n.endsWith('.js'))) {
+      const text = fs.readFileSync(path.join(output, f), 'utf-8');
+      const url = /\/\/# sourceMappingURL=(\S+)/.exec(text)?.[1];
+      expect(url, f).toBeDefined();
+      expect(fs.existsSync(path.join(output, url!)), `${f} -> ${url}`).toBe(true);
+      expect(path.posix.basename(readJson<{ file: string }>(path.join(output, url!)).file), url).toBe(f);
+    }
+  });
+
   it('names the rewritten chunk after the hash of its final text', () => {
     const built = build(NESTED_BARREL);
     const file = lifecycleFile(built);

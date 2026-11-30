@@ -15,6 +15,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { UnitLocationPath } from './UnitLocationPath';
+
 /** The part of a unit the pruner reads. */
 export interface ReferencedUnit {
   /** Location relative to the output directory, as the list spells it. */
@@ -57,12 +59,9 @@ export class UnreferencedUnitPruner {
     const root = path.resolve(params.outputDir);
     const referenced = new Set<string>();
     for (const { location } of params.units) {
+      // An undecodable location names the file only as spelled.
       referenced.add(location);
-      try {
-        referenced.add(decodeURIComponent(location));
-      } catch {
-        // An undecodable location names the file only as spelled.
-      }
+      referenced.add(UnitLocationPath.relative(location));
     }
     const removed: string[] = [];
     for (const file of UnreferencedUnitPruner.snapshot(root)) {

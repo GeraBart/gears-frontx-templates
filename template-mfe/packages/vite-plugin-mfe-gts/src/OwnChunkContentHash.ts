@@ -11,6 +11,10 @@
  * of its final text; each reference in the build output (imports, lazy
  * paths, manifests) is rewritten to the new name.
  *
+ * A renamed chunk's source map, `<chunk>.map` next to it, is renamed with
+ * it: the map's `file` field and the chunk's `sourceMappingURL` follow the
+ * new name.
+ *
  * A chunk is named after its text once the chunks it references are
  * final. The members of a reference cycle cannot be named that way; each
  * is named after the texts of the cycle's members with their own names
@@ -56,8 +60,10 @@ export class OwnChunkContentHash {
    * Renames the chunks of `candidates` (output-relative names) whose text
    * differs from `before`, and every hashed one reaching them, to the
    * hash of their final text. Every text file of `distDir` outside
-   * `skipDir` is rewritten to the new names.
+   * `skipDir` is rewritten to the new names, and the source map of each
+   * renamed chunk is renamed along with it.
    */
+  // @cpt-begin:cpt-template-mfe-flow-mfe-fetch-list-assembly-assemble:p1:inst-own-chunk-content-hash
   static rename(params: {
     distDir: string;
     skipDir: string;
@@ -108,6 +114,11 @@ export class OwnChunkContentHash {
       }
       fs.writeFileSync(path.join(distDir, target), next, 'utf-8');
       fs.rmSync(path.join(distDir, file));
+      const map = path.join(distDir, `${file}.map`);
+      if (fs.existsSync(map)) {
+        fs.writeFileSync(path.join(distDir, `${target}.map`), apply(fs.readFileSync(map, 'utf-8')), 'utf-8');
+        fs.rmSync(map);
+      }
     }
     return { renamed, apply };
   }
@@ -158,6 +169,7 @@ export class OwnChunkContentHash {
     }
     return renamed;
   }
+  // @cpt-end:cpt-template-mfe-flow-mfe-fetch-list-assembly-assemble:p1:inst-own-chunk-content-hash
 
   /** Output-relative name → text of every text file under `distDir` outside `skipDir`. */
   private static readTexts(distDir: string, skipDir: string): Map<string, string> {
