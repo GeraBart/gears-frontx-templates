@@ -1,5 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { MetricCard } from './cards/MetricCard';
 import type { WidgetRenderer } from './lifecycle';
@@ -136,5 +136,42 @@ describe('a null metric with null_value dash', () => {
     const { container } = render(<MetricCard payload={{ render: { null_value: 'dash' }, data: { value: 5, previous_value: 4 } }} />);
     expect(container.querySelector('strong')!.textContent).toBe('5');
     expect(screen.getByRole('img', { name: 'Up' })).toBeTruthy();
+  });
+
+  describe('with the kit stylesheet', () => {
+    // jsdom loads no stylesheet and lays out nothing, and vitest gives every CSS import as an empty string. The test reads
+    // the kit's Empty styles from disk, puts them in the document, and reads the width that the cascade gives the empty box.
+    // A file URL from a variable: Vite rewrites `new URL(path, import.meta.url)` written in place into a URL of its server.
+    const here = import.meta.url;
+    const chunks = new URL('../../../../node_modules/@gears-frontx/ui-kit/dist/chunks/', here);
+    let kitEmptyCss: string[] = [];
+    beforeAll(async () => {
+      // This kit build nests the Empty styles under components/empty/, so the whole chunks tree is walked.
+      const fs = (await import(/* @vite-ignore */ 'node:fs' as string)) as { readdirSync(path: URL, options: { withFileTypes: true }): { name: string; isDirectory(): boolean }[]; readFileSync(path: URL, encoding: 'utf8'): string };
+      const emptyStylesheets: string[] = [];
+      const walk = (dir: URL) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const at = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, dir);
+          if (entry.isDirectory()) walk(at);
+          else if (/^empty\..*\.css$/.test(entry.name)) emptyStylesheets.push(fs.readFileSync(at, 'utf8'));
+        }
+      };
+      walk(chunks);
+      kitEmptyCss = emptyStylesheets;
+    });
+    beforeEach(() => {
+      expect(kitEmptyCss, 'should find the kit Empty stylesheet').toHaveLength(1);
+      for (const css of kitEmptyCss) document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+    });
+    afterEach(() => document.head.replaceChildren());
+
+    it.each(dataWidgetBundles)('of %s is as wide as its cell', (bundle) => {
+      const draw = drawOf(bundle);
+      const context = { locale: 'en', container: null };
+      const { container } = render(<>{draw({ ...EMPTY[bundle] } as never, context)}</>);
+      const box = getComputedStyle(container.firstElementChild!);
+      expect(box.width, `should take the width of the cell: ${bundle}`).toBe('100%');
+      expect(box.maxWidth, `should have no width cap: ${bundle}`).toBe('none');
+    });
   });
 });

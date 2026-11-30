@@ -157,7 +157,8 @@ export function emptyTextOf(text: string | undefined, texts: WidgetTexts): strin
  */
 export function WidgetEmpty({ texts, text }: { texts: WidgetTexts; text?: string }) {
   return (
-    <Empty className={styles.fill}>
+    // WORKAROUND: The kit caps an Empty at a max-width of 32rem. The empty state fills its cell as every widget does, so no short box stands at the cell's left.
+    <Empty className={styles.fill} style={{ maxWidth: 'none' }}>
       <EmptyHeader>
         <EmptyTitle>{emptyTextOf(text, texts)}</EmptyTitle>
       </EmptyHeader>
