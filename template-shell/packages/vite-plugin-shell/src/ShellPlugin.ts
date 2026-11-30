@@ -611,7 +611,7 @@ export class ShellPlugin {
           // Dynamic shared imports are produced too, so their units and
           // lists exist for the import map to answer.
           consumerSpecifiers: [
-            ...new Set([...chunkImports, ...[...dynamicChunkImports].filter(isShared)]),
+            ...new Set([...chunkImports, ...dynamicChunkImports].filter(isShared)),
           ].sort(),
           dynamicSpecifiers: [...dynamicChunkImports].filter(isShared),
           barrelLedger,

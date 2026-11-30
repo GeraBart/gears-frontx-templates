@@ -74,6 +74,15 @@ export class EntryScreen {
       const reached = `reached through ${kind === 'require' ? 'require()' : 'import'} in ${
         EntryClosureMemo.moduleRel(dep.packageDir, via) ?? via
       }`;
+      if (specifier.startsWith('#')) {
+        return {
+          runtimeRequires: [],
+          failure: {
+            specifier,
+            reason: `"${specifier}" does not resolve through the "imports" field of "${dep.name}" (${reached})`,
+          },
+        };
+      }
       const root = SharedSetResolver.extractRootPackageName(specifier);
       if (root === dep.name) continue;
       // A skipped entry propagates to everything reaching it —

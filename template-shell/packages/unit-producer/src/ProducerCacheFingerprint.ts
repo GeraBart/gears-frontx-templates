@@ -138,7 +138,7 @@ export class ProducerCacheFingerprint {
       `${codeHash}\n` +
       `${ProducerBuildSettings.fingerprintText()}\n` +
       `${ProducerCacheFingerprint.toolchainText()}\n` +
-      `cache-schema-13`
+      `cache-schema-14`
     );
   }
 

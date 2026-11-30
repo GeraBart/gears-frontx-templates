@@ -19,6 +19,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { ModuleLinkageScanner } from './ModuleLinkageScanner';
+import { PackageImportsMap } from './PackageImportsMap';
 
 /** One bare specifier an entry's closure reaches, with its first reach. */
 export interface ClosureBareSpecifier {
@@ -56,6 +57,7 @@ export class EntryClosureMemo {
   private readonly fileEdges = new Map<string, FileEdges | undefined>();
   private readonly relativeTargets = new Map<string, string | undefined>();
   private readonly closures = new Map<string, EntryClosure>();
+  private readonly imports = new PackageImportsMap();
 
   /**
    * @param readSource reads one module's text; throws when unreadable.
@@ -136,6 +138,27 @@ export class EntryClosureMemo {
             !path.relative(packageDir, target).startsWith('..')
           ) {
             queue.push(target);
+          }
+        } else if (spec.startsWith('#')) {
+          // The package's own `imports` map: a file of the package
+          // joins the closure, a package target is a bare edge, and a
+          // specifier the map does not resolve stays as `#name` for the
+          // screen to report.
+          const target = this.imports.resolve(packageDir, spec);
+          const file =
+            target?.kind === 'file'
+              ? EntryClosureMemo.resolveRelative(
+                  path.join(packageDir, 'package.json'),
+                  `./${path.relative(packageDir, target.file).split(path.sep).join('/')}`
+                )
+              : undefined;
+          if (file !== undefined && !path.relative(packageDir, file).startsWith('..')) {
+            queue.push(file);
+            continue;
+          }
+          const edge = target?.kind === 'package' ? target.specifier : spec;
+          if (!bare.has(edge)) {
+            bare.set(edge, { specifier: edge, via: current, kind, optional });
           }
         } else if (!spec.startsWith('/') && !bare.has(spec)) {
           bare.set(spec, { specifier: spec, via: current, kind, optional });

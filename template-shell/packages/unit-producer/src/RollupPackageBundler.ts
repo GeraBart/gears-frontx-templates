@@ -121,6 +121,8 @@ export class RollupPackageBundler {
     ) => Promise<{ code: string; rewrites: number } | null>;
     /** Silence plugin warnings for transitive packages. */
     quiet?: boolean;
+    /** Called with the directory of every package the build reads beyond the one it builds. */
+    onPackageRead?: (packageDir: string) => void;
     /**
      * Per-stage build-time instrumentation. When passed,
      * the bundler measures the `rollup` stage over the `rollup()`
@@ -144,10 +146,10 @@ export class RollupPackageBundler {
     // modules silently stop being recognized.
     const packageReal = this.realpathOf(dep.packageDir) ?? dep.packageDir;
     const installReal = this.realpathOf(dep.installDir) ?? dep.installDir;
-    const moduleKind = new ExternalModuleKind([
-      dep.installDir,
-      dep.packageDir,
-    ]);
+    const moduleKind = new ExternalModuleKind(
+      [dep.installDir, dep.packageDir],
+      options.onPackageRead
+    );
     // The build's own entry files can never be external — a
     // supplementary entry whose module another chunk already owns is
     // bundled (a thin second copy) rather than externalized.
@@ -495,6 +497,14 @@ export class RollupPackageBundler {
           if (internal !== chunk.fileName) {
             internalEdges.set(`${kind}:${internal}`, { id: internal, kind });
           }
+        } else if (spec.startsWith('#')) {
+          // A `#name` the package's `imports` map resolved is bundled;
+          // one left as an import is unresolvable, and no unit or
+          // native runtime answers it.
+          throw new Error(
+            `"${spec}" imported by "${dep.name}" does not resolve through ` +
+              `the "imports" field of "${dep.name}"`
+          );
         } else if (!spec.startsWith('.')) {
           const mapped =
             ownedPaths.get(spec) ??
@@ -760,10 +770,14 @@ export class RollupPackageBundler {
   }
 }
 
-/** A bare package specifier (not a relative path, url or builtin tag). */
+/**
+ * A bare package specifier (not a relative path, url, builtin tag or a
+ * `#name` import of the importing package's own `imports` map).
+ */
 function bare(source: string): boolean {
   return (
     !source.startsWith('.') &&
+    !source.startsWith('#') &&
     !source.startsWith('/') &&
     !source.includes('\0') &&
     !/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(source)

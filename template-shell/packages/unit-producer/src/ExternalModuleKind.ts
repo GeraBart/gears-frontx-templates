@@ -44,7 +44,10 @@ export class ExternalModuleKind {
    * (linked packages resolve their dependencies through the link
    * target's tree, not the consumer's installed copy).
    */
-  constructor(fromDirs: string | readonly string[]) {
+  constructor(
+    fromDirs: string | readonly string[],
+    private readonly onRead?: (packageDir: string) => void
+  ) {
     this.fromDirs = (Array.isArray(fromDirs) ? fromDirs : [fromDirs]).map(
       (d) => path.resolve(d)
     );
@@ -70,6 +73,7 @@ export class ExternalModuleKind {
       .map((dir) => PackageJsonResolver.resolve(dir, root))
       .find((p): p is string => p !== undefined);
     if (pkgJsonPath === undefined) return false;
+    this.onRead?.(path.dirname(pkgJsonPath));
     const json = this.packageJson(pkgJsonPath);
     if (json === undefined) return false;
     const file = this.entryFile(json, specifier.slice(root.length), path.dirname(pkgJsonPath));
@@ -155,7 +159,7 @@ export class ExternalModuleKind {
    * The export target of `key` ('.' or './sub'): the exact key first,
    * then `*` patterns (segment matching with star substitution).
    */
-  private static exportsTarget(exports: unknown, key: string): string | undefined {
+  static exportsTarget(exports: unknown, key: string): string | undefined {
     if (typeof exports !== 'object' || exports === null) return undefined;
     const map = exports as Record<string, unknown>;
     if (Object.prototype.hasOwnProperty.call(map, key)) {

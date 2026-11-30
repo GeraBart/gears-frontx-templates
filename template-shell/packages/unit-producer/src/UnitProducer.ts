@@ -313,6 +313,8 @@ export class UnitProducer {
   private patternImports: PatternImportMatcher;
   /** Per package: the origins of the imports its own build respelled. */
   private readonly respellLedgers = new Map<string, ConsumerBarrelRewriteLedger>();
+  /** Per package: the directories of the other packages its computation read. */
+  private readonly packageReads = new Map<string, Set<string>>();
 
   /**
    * `contentFingerprints`: the memo of another producer of the same
@@ -928,7 +930,10 @@ export class UnitProducer {
         : undefined;
     // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
     // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-key-build-cache
-    const loadCached = () => cache?.load(dep.name, dep.version, fingerprint!);
+    const loadCached = () =>
+      cache?.load(dep.name, dep.version, fingerprint!, (build) =>
+        this.readsAreCurrent(build, dep)
+      );
     const cached = stageTimer !== undefined
       ? stageTimer.measure('cache-read', loadCached)
       : loadCached();
@@ -1048,6 +1053,7 @@ export class UnitProducer {
         input,
         outdir,
         transformModule: this.memberRespell(dep),
+        onPackageRead: this.noteRead(dep),
         quiet: dep.transitive,
         stageTimer,
       });
@@ -1087,13 +1093,16 @@ export class UnitProducer {
         dep.version,
         fingerprint!,
         // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-record-portable
-        PortableCacheRecord.portable(
-          this.cacheManifest(
-            chunks,
-            entryChunks,
-            entrySet,
-            result.inputModuleIds,
-            this.respellLedger(dep)
+        this.withReads(
+          PortableCacheRecord.portable(
+            this.cacheManifest(
+              chunks,
+              entryChunks,
+              entrySet,
+              result.inputModuleIds,
+              this.respellLedger(dep)
+            ),
+            dep
           ),
           dep
         ),
@@ -1203,6 +1212,7 @@ export class UnitProducer {
           // bypass and keep their specifier.
           isShared: () => true,
           entryResolver: this.entryFileResolver,
+          onRead: this.noteRead(dep),
         }),
         ledger: this.respellLedger(dep),
       });
@@ -1301,6 +1311,39 @@ export class UnitProducer {
     } catch {
       return undefined;
     }
+  }
+
+  /** The recorder of the packages `dep`'s computation reads besides itself. */
+  private noteRead(dep: ResolvedSharedDep): (packageDir: string) => void {
+    let reads = this.packageReads.get(dep.name);
+    if (reads === undefined) {
+      reads = new Set();
+      this.packageReads.set(dep.name, reads);
+    }
+    const own = reads;
+    return (packageDir) => {
+      if (packageDir !== dep.packageDir && packageDir !== dep.installDir) own.add(packageDir);
+    };
+  }
+
+  /** `build` with the packages its computation read and their fingerprints. */
+  private withReads(build: CachedPackageBuild, dep: ResolvedSharedDep): CachedPackageBuild {
+    const dirs = [...(this.packageReads.get(dep.name) ?? [])];
+    const reads = dirs
+      .map((dir) => ({
+        dir: PortableCacheRecord.toPortable(dir, dep),
+        fingerprint: this.contentFingerprints.of(dir),
+      }))
+      .sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
+    return reads.length > 0 ? { ...build, reads } : build;
+  }
+
+  /** Whether every package a cached computation read still has the content it had. */
+  private readsAreCurrent(build: CachedPackageBuild, dep: ResolvedSharedDep): boolean {
+    return (build.reads ?? []).every((read) => {
+      const dir = PortableCacheRecord.toLocated(read.dir, dep);
+      return fs.existsSync(dir) && this.contentFingerprints.of(dir) === read.fingerprint;
+    });
   }
 
   /** The origins of the imports `dep`'s own builds respelled. */

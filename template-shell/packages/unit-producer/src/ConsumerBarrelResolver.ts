@@ -133,6 +133,8 @@ export interface ConsumerBarrelResolverOptions {
   exclude?: Iterable<string>;
   /** Entry-file resolver override (shared cache). */
   entryResolver?: PackageEntryFileResolver;
+  /** Called with the directory of every package the resolver reads. */
+  onRead?: (packageDir: string) => void;
 }
 
 export class ConsumerBarrelResolver {
@@ -140,6 +142,7 @@ export class ConsumerBarrelResolver {
   private readonly isShared: (packageName: string) => boolean;
   private readonly exclude: ReadonlySet<string>;
   private readonly entryResolver: PackageEntryFileResolver;
+  private readonly onRead: ((packageDir: string) => void) | undefined;
   private readonly scanner = new ModuleLinkageScanner();
   /** `fromDir \0 specifier` → classification. */
   private readonly infos = new Map<string, Promise<SpecifierInfo>>();
@@ -152,6 +155,7 @@ export class ConsumerBarrelResolver {
     this.isShared = options.isShared;
     this.exclude = new Set(options.exclude ?? []);
     this.entryResolver = options.entryResolver ?? new PackageEntryFileResolver();
+    this.onRead = options.onRead;
   }
 
   /**
@@ -345,6 +349,7 @@ export class ConsumerBarrelResolver {
       return { kind: 'bypass', packageName, reason: 'package cannot be located' };
     }
     const packageDir = path.dirname(pkgJsonPath);
+    this.onRead?.(packageDir);
     const installed = PackageJsonResolver.resolveInstalled(fromDir, packageName);
     const installDir = installed !== undefined ? path.dirname(installed) : packageDir;
     let sideEffects: boolean | string[] | undefined;

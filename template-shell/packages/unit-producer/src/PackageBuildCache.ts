@@ -67,6 +67,12 @@ export interface CachedPackageBuild {
    * other shared packages' barrels — what turning one back needs.
    */
   respells?: ConsumerBarrelOriginRecord[];
+  /**
+   * The packages the computation read beyond its own files — each a
+   * portable directory and the content fingerprint it had. An entry
+   * answers a load only while every one still has that fingerprint.
+   */
+  reads?: Array<{ dir: string; fingerprint: string }>;
 }
 
 export class PackageBuildCache {
@@ -119,11 +125,15 @@ export class PackageBuildCache {
     return parts.join('\n');
   }
 
-  /** Loads a cached build, or `undefined` on any miss. */
+  /**
+   * Loads a cached build, or `undefined` on any miss — including an
+   * entry `isCurrent` rejects (the packages it read have changed).
+   */
   load(
     name: string,
     version: string,
-    fingerprint: string
+    fingerprint: string,
+    isCurrent: (build: CachedPackageBuild) => boolean = () => true
   ): { build: CachedPackageBuild; chunkDir: string } | undefined {
     const dir = this.entryDir(name, version, fingerprint);
     try {
@@ -131,6 +141,7 @@ export class PackageBuildCache {
       const build = JSON.parse(
         fs.readFileSync(manifest, 'utf-8')
       ) as CachedPackageBuild;
+      if (!isCurrent(build)) return undefined;
       const chunkDir = path.join(dir, 'chunks');
       for (const chunk of build.chunks) {
         if (!fs.existsSync(path.join(chunkDir, chunk.id))) return undefined;
@@ -149,7 +160,9 @@ export class PackageBuildCache {
    * (manifest without its chunks or vice versa). Two producers racing
    * the same fingerprint compute identical bytes; the loser of the
    * rename simply discards its staging directory and keeps the
-   * winner's entry.
+   * winner's entry. An existing entry whose recorded reads differ from
+   * the stored build's is stale rather than a race winner: the stored
+   * build replaces it.
    */
   store(
     name: string,
@@ -198,7 +211,14 @@ export class PackageBuildCache {
           code === 'ENOTEMPTY' ||
           code === 'EPERM'
         ) {
-          fs.rmSync(tmp, { recursive: true, force: true });
+          if (PackageBuildCache.readsOf(dir) !== JSON.stringify(build.reads ?? [])) {
+            const stale = `${tmp}.stale`;
+            fs.renameSync(dir, stale);
+            fs.renameSync(tmp, dir);
+            fs.rmSync(stale, { recursive: true, force: true });
+          } else {
+            fs.rmSync(tmp, { recursive: true, force: true });
+          }
         } else {
           throw err;
         }
@@ -206,6 +226,18 @@ export class PackageBuildCache {
     } catch (err) {
       fs.rmSync(tmp, { recursive: true, force: true });
       throw err;
+    }
+  }
+
+  /** The recorded reads of the entry at `dir`, as JSON; `undefined` when unreadable. */
+  private static readsOf(dir: string): string | undefined {
+    try {
+      const build = JSON.parse(
+        fs.readFileSync(path.join(dir, 'manifest.json'), 'utf-8')
+      ) as CachedPackageBuild;
+      return JSON.stringify(build.reads ?? []);
+    } catch {
+      return undefined;
     }
   }
 
