@@ -1200,6 +1200,8 @@ const VARIABLES_KEY = /variables\s*:\s*(\{)?/y;
 const QUOTED_TAIL = /\s*:\s*(\{)?/y;
 /** A bare variables entry that is no key: a shorthand (variables, or variables }) or a method (variables() {...}). */
 const VARIABLES_OTHER = /variables\s*[,}(]/y;
+/** What may stand before a method name in an object entry: get, set, async, a generator's *. */
+const METHOD_MODIFIER = /^(?:(?:get|set|async)\s+\*?\s*|\*\s*|async\s*\*\s*)$/;
 const ID_KEY = /id\s*:\s*(?:(['"])([\w-]+)\1|([A-Za-z_$][\w$]*))/y;
 const APPEARANCE_KEY = /appearance\s*:\s*(['"])(light|dark)\1/y;
 /** A "{" at the top of the file that opens the literal of a (exported) const. */
@@ -1210,10 +1212,11 @@ const CONST_OPEN = /(?:^|[^\w$.])(?:export\s+)?const\s+[A-Za-z_$][\w$]*\s*(?::[^
  * taken only when it is unambiguous: exactly one such object, the literal of a const at the top of the file, and no
  * other object says default: true. Returns whether there is one, whether it has a variables key (bare or quoted), where
  * its variables object literal opens (-1 when it is not one), later: the form the survey does not read that sets or may
- * set variables after the last key it read (a shorthand or a method named variables, a computed key, a spread), and its
- * own id (a literal, or the name it is read from: idName) and appearance; otherwise why, the cases that make it
- * ambiguous (a type or interface, a nested object, an object that is no top-level const literal, several). The last
- * variables entry wins, as in JS. One pass; strings and template literals are skipped whole, as objectBody does.
+ * set variables after the last key it read (a shorthand or a method named variables, after get, set, async or * too, a
+ * computed key, a spread), and its own id (a literal, or the name it is read from: idName) and appearance; otherwise
+ * why, the cases that make it ambiguous (a type or interface, a nested object, an object that is no top-level const
+ * literal, several). A variables key counts only as an entry of the object, and the last variables entry wins, as in
+ * JS. One pass; strings and template literals are skipped whole, as objectBody does.
  */
 function themeObject(code) {
   const stack = [];
@@ -1223,10 +1226,15 @@ function themeObject(code) {
   // outside any ( or [ opened inside it (inner).
   let prev = '';
   const atEntry = () => stack.length > 0 && stack[stack.length - 1].inner === 0 && (prev === '{' || prev === ',');
+  // Where the current entry of the innermost object starts: a method name after get, set, async or * (METHOD_MODIFIER,
+  // looked for in the first 40 characters of the entry only, so each test costs a bounded time).
+  let entryAt = -1;
+  const afterModifier = (i) => stack[stack.length - 1].inner === 0 && entryAt >= 0 && i - entryAt <= 40 && METHOD_MODIFIER.test(code.slice(entryAt, i));
   const variablesAt = (top, open) => { top.hasVariables = true; top.open = open; top.later = null; };
   for (let i = 0; i < code.length; i += 1) {
     const c = code[i];
     const top = stack[stack.length - 1];
+    if (c !== ' ' && c !== '\n' && c !== '\t' && c !== '\r' && atEntry()) entryAt = i;
     if (c === '"' || c === "'" || c === '`') {
       const key = c !== '`' && atEntry();
       const start = i;
@@ -1235,6 +1243,7 @@ function themeObject(code) {
         QUOTED_TAIL.lastIndex = i + 1;
         const m = QUOTED_TAIL.exec(code);
         if (m) variablesAt(top, m[1] ? i + m[0].length : -1);
+        else top.later = 'a shorthand or a method';
       }
     } else if (c === '[' || c === '(') {
       if (c === '[' && atEntry()) top.later = 'a computed key';
@@ -1263,9 +1272,11 @@ function themeObject(code) {
         if (m) { top.id = m[2] ?? null; top.idName = m[3] ?? null; }
       } else if (c === 'a' && !top.appearance) top.appearance = APPEARANCE_KEY.exec(code)?.[2] ?? null;
       else if (c === 'v') {
-        const m = VARIABLES_KEY.exec(code);
+        // Only an entry of the object is a key: a typed parameter (variables: string) or a ternary (? variables :) is none.
+        const entry = atEntry();
+        const m = entry ? VARIABLES_KEY.exec(code) : null;
         if (m) variablesAt(top, m[1] ? i + m[0].length - 1 : -1);
-        else if (atEntry() && VARIABLES_OTHER.test(code)) top.later = 'a shorthand or a method';
+        else if ((entry || afterModifier(i)) && VARIABLES_OTHER.test(code)) top.later = 'a shorthand or a method';
       }
     }
     const last = code[i];

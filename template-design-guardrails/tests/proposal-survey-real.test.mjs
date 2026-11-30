@@ -261,6 +261,28 @@ describe('survey-app.mjs reads a quoted variables key and blocks a variables key
     expect(result.lookFrom.accent).toBe(notRead(form));
   });
 
+  /** The stock default theme with --primary #ff0000 in its variables object and `entry` after that object. */
+  const after = (entry) => edit(edit(realApp(), THEME_FILE, '  variables: {\n', "  variables: {\n    '--primary': '#ff0000',\n"), THEME_FILE, /\n  },\n};\s*$/, `\n  },\n${entry}\n};\n`);
+
+  it.each([
+    ['a typed arrow parameter named variables', "  toCss: (variables: Record<string, string>) => '',"],
+    ['a typed method parameter named variables', '  format(variables: string) { return variables; },'],
+    ['a variables word in a ternary', '  alt: flag ? variables : null,'],
+  ])('still reads the variables object before %s, a variables : that is no key of the theme', (what, entry) => {
+    expect(accentOf(after(entry))).toEqual(['#ff0000', `${THEME_FILE} --primary`]);
+  });
+
+  it.each([
+    ['a getter', '  get variables() { return {}; },'],
+    ['an async method', '  async variables() { return {}; },'],
+    ['a generator method', '  *variables() { yield 1; },'],
+    ['a quoted method', "  'variables'() { return {}; },"],
+  ])('leaves every colour key unresolved for %s named variables after the variables object', (what, entry) => {
+    const result = survey.survey(after(entry));
+    expect(COLOUR_ROLES.map((k) => result.look[k])).toEqual(COLOUR_ROLES.map(() => survey.UNRESOLVED));
+    expect(result.lookFrom.accent).toBe(notRead('a shorthand or a method'));
+  });
+
   it.each([
     ['a spread before the variables object', "  ...base,\n  variables: {\n"],
     ['a variables word inside an array or a call', "  tags: ['variables', variables],\n  make: f(variables, ...rest),\n  variables: {\n"],
@@ -412,6 +434,7 @@ describe('survey-app.mjs reads theme spreads in time linear in their number', { 
 
   it.each([
     ['theme entries the variables key reader tries and does not take', 1000, (n) => `${"'variables'          , variables          , ...s, [k]: 1, f(variables), ".repeat(n)}`],
+    ['method entries named variables after a modifier, and variables words that are no key', 1000, (n) => `${"get    variables() {}, async variables() {}, *variables() {}, x: a ? variables : b, f: (variables: T) => 1, ".repeat(n)}`],
     ['white space after a quoted variables key with no colon', 20000, (n) => `'variables'${' '.repeat(n)}, `],
     ['white space after a bare variables word with no colon', 20000, (n) => `variables${' '.repeat(n)}, `],
   ])('a theme object of %s', (what, size, grow) => {
