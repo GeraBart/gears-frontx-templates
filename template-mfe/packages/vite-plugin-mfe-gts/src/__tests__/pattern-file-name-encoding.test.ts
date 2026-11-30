@@ -4,8 +4,8 @@
  * need percent-encoding (`a b.js`, `é.js`). A list spells such a location
  * encoded and the file is written at the decoded path; everything that
  * joins the shared directory with a list location resolves it the same way:
- * the build report, the size gate's evaluation, and the list-completeness
- * gate's output check.
+ * the build report here, and the repo gates in
+ * `scripts/pattern-file-name-encoding.test.mjs`.
  *
  * The build runs `vite build` in a child process in a private copy of
  * `fixtures/lazy-shared-package`, as `lazy-shared-package.test.ts` does.
@@ -13,14 +13,11 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { copyFixture, installPackage, type FixtureRun } from './helpers/fixtureRun';
 import { readJson } from './helpers/files';
 import { outputOf, runViteBuild } from './helpers/vite';
-
-const scriptsDir = fileURLToPath(new URL('../../../../../scripts/', import.meta.url));
 
 let run: FixtureRun;
 let outDir = '';
@@ -78,14 +75,6 @@ describe('a pattern file whose name needs percent-encoding', () => {
       .map((f) => fs.statSync(path.join(walkDir(outDir, 'lazy-kit@1.0.0'), 'locales', f)).size)
       .reduce((a, b) => a + b, 0);
     expect(kit!.reachableBytes).toBeGreaterThanOrEqual(patternBytes);
-  });
-
-  it('is found by the size gate and passes the list-completeness output check', async () => {
-    const { fixtureEvaluationNew } = await import(path.join(scriptsDir, 'size-metric-check.mjs'));
-    const { checkOutputLists } = await import(path.join(scriptsDir, 'shared-unit-reach.mjs'));
-    const evaluation = fixtureEvaluationNew(outDir);
-    expect(evaluation.unitFiles.some((u: { path: string }) => u.path.endsWith('a b.js'))).toBe(true);
-    expect(checkOutputLists(evaluation.manifest, evaluation.base)).toEqual([]);
   });
 });
 
