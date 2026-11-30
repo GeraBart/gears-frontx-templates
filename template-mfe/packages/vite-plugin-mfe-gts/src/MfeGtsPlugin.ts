@@ -157,7 +157,9 @@ export class MfeGtsPlugin {
     // The empty-stylesheet recorder: placed before `vite:css-post` by
     // this plugin's own `configResolved`.
     const recorder = new EmptyCssRecorder(state.emptyCssModuleIds);
-    const plugin = this;
+    // The hooks below run with the bundler's own `this`, so the instance
+    // is reached through this accessor instead of a `this` alias.
+    const owner = (): MfeGtsPlugin => this;
 
     return {
       name: 'gears-frontx-vite-plugin-mfe-gts',
@@ -179,9 +181,9 @@ export class MfeGtsPlugin {
       // (`configResolved`), where it wraps whatever `external` the
       // config ended up with.
       config(config, env) {
-        plugin.assertFederationOwnership(config);
-        const enforced = plugin.enforceBuildSettings(config, env);
-        plugin.configureSharing(config, state);
+        owner().assertFederationOwnership(config);
+        const enforced = owner().enforceBuildSettings(config, env);
+        owner().configureSharing(config, state);
         return { build: enforced };
       },
 
@@ -195,13 +197,13 @@ export class MfeGtsPlugin {
       transform: {
         order: 'pre',
         handler(code, id) {
-          return plugin.transformModule(code, id, state);
+          return owner().transformModule(code, id, state);
         },
       },
 
       // ── Lazy-import AST transform ─────────────────────────────────
       renderChunk(code, chunk, _options, meta) {
-        return plugin.captureRenderedChunk(this, code, chunk, meta, state);
+        return owner().captureRenderedChunk(this, code, chunk, meta, state);
       },
 
       // Resolve relative `exposes` paths from the package root wherever
@@ -209,14 +211,14 @@ export class MfeGtsPlugin {
       resolveId: {
         order: 'pre',
         handler(source, importer, resolveOptions) {
-          return plugin.resolveExposeId(this, source, importer, resolveOptions, state);
+          return owner().resolveExposeId(this, source, importer, resolveOptions, state);
         },
       },
 
       configResolved(config) {
         recorder.place(config);
-        plugin.captureConfig(config, state);
-        plugin.applyResolvedBuildSettings(config, state);
+        owner().captureConfig(config, state);
+        owner().applyResolvedBuildSettings(config, state);
       },
 
       // A watch rebuild serves unchanged modules from Rollup's transform
@@ -239,16 +241,16 @@ export class MfeGtsPlugin {
       // here, in one order.
       async buildStart() {
         state.resetBuild();
-        await plugin.emitExposeEntries(this, state);
+        await owner().emitExposeEntries(this, state);
       },
 
       // Capture the chunk graph while it is still visible.
       generateBundle(_options, bundle) {
-        plugin.captureOutputGraph(this, bundle, state);
+        owner().captureOutputGraph(this, bundle, state);
       },
 
       async closeBundle(error?: unknown) {
-        await plugin.finishBuild(this, error, state);
+        await owner().finishBuild(this, error, state);
       },
     };
   }

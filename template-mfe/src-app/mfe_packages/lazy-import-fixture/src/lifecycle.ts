@@ -5,7 +5,7 @@
 //   lazy-leaf-kit, which nothing else reaches.
 import { open } from 'lazy-host-kit';
 
-function section(container, name, label) {
+function section(container: HTMLElement, name: string, label: string) {
   const root = document.createElement('section');
   const button = document.createElement('button');
   button.type = 'button';
@@ -18,8 +18,8 @@ function section(container, name, label) {
   return { button, output };
 }
 
-function report(output, run) {
-  run().catch((error) => {
+function report(output: HTMLElement, run: () => Promise<void>) {
+  run().catch((error: unknown) => {
     output.textContent = `failed: ${String(error)}`;
     // Surfaces in the console so the spec's error filter sees it.
     console.error(error);
@@ -27,7 +27,7 @@ function report(output, run) {
 }
 
 export default {
-  mount(container) {
+  mount(container: HTMLElement) {
     const own = section(container, 'lazy-own', 'Load own-code lazy kit');
     own.button.addEventListener('click', () =>
       report(own.output, async () => {
@@ -42,7 +42,7 @@ export default {
       })
     );
   },
-  unmount(container) {
+  unmount(container: HTMLElement) {
     container.replaceChildren();
   },
 };
