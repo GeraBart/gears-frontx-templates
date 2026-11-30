@@ -21,6 +21,9 @@
  *     BOTH the type system and the mfes runtime.
  *
  * Both classes must be represented; an unrepresented class fails closed.
+ * A build publishes only the units its own lists reference, so the
+ * heavy-module list is bound to the union of the mfes output the fixtures
+ * that reach mfes publish.
  *
  * The gate reads `dist/mfe-manifest.json` per fixture, so it runs after
  * the fixture builds (the CI job builds each fixture with the real
@@ -118,15 +121,27 @@ const HEAVY_SPECIFIERS = MFES_HEAVY_MODULES.map((m) => `${MFES_RUNTIME}/${m}`);
  * Binds `MFES_HEAVY_MODULES` to the emitted output by module path: returns
  * the set of mfes units — across the unit table the output's manifest
  * carries — that answer a heavy module specifier or are the chunk named for
- * a heavy module. Throws when a listed module is present as no unit and as
- * no emitted file — the list drifted from the shipped package and must be
- * updated, never silently dropped.
+ * a heavy module. Throws (`assertHeavyModulesPresent`) when a listed module
+ * is present as no unit and as no emitted file.
  *
  * @param {Array<{ location: string, contentHash?: string, answers?: string[] }>} mfesItems every mfes unit of the output
  * @param {string[]} [emittedFiles] the output's mfes files, relative to the shared directory
  * @returns {Set<string>} the content identities of the heavy items
  */
 export function resolveHeavyItems(mfesItems, emittedFiles = []) {
+  assertHeavyModulesPresent(mfesItems, emittedFiles);
+  return identifyHeavyItems(mfesItems);
+}
+
+/**
+ * Throws when a listed heavy module is present as no unit of `mfesItems`
+ * and as no file of `emittedFiles`: the list drifted from the shipped
+ * package and must be updated, never silently dropped.
+ *
+ * @param {Array<{ location: string, contentHash?: string, answers?: string[] }>} mfesItems
+ * @param {string[]} [emittedFiles]
+ */
+export function assertHeavyModulesPresent(mfesItems, emittedFiles = []) {
   const answered = new Set();
   for (const item of mfesItems) {
     for (const specifier of item.answers ?? []) answered.add(specifier);
@@ -150,6 +165,16 @@ export function resolveHeavyItems(mfesItems, emittedFiles = []) {
         `modules present as no unit and no file: ${missing.join(', ')}`,
     );
   }
+}
+
+/**
+ * The content identities of the heavy items among `mfesItems`: the units
+ * answering a heavy module specifier or named for a heavy module.
+ *
+ * @param {Array<{ location: string, contentHash?: string, answers?: string[] }>} mfesItems
+ * @returns {Set<string>}
+ */
+export function identifyHeavyItems(mfesItems) {
   const heavy = new Set(HEAVY_SPECIFIERS);
   const heavyStems = MFES_HEAVY_MODULES.map(heavyStem);
   const isHeavy = (item) =>
@@ -189,24 +214,37 @@ function mfesFiles(base) {
 }
 
 /**
- * The heavy mfes items of one fixture's output. The drift check of
- * `resolveHeavyItems` binds the heavy-module list to every mfes item the
- * OUTPUT emits — not just the slice the fixture's entries reach — so a
- * drifted list surfaces instead of silently disabling the check. It runs
- * only where the fixture's entry lists reach an mfes item: an output whose
- * entries reach none (a leaf) may still carry a partial mfes slice no load
- * evaluates, which says nothing about the shipped package, and with no
- * mfes item reached there is nothing heavy for the verdict to find.
+ * The mfes output of one fixture: every mfes unit its manifest's unit table
+ * holds and every mfes file its shared directory holds, or `null` when the
+ * fixture's entry lists reach no mfes item. A build publishes only the
+ * units its own lists reference, so one fixture's output carries only the
+ * slice of the mfes package its lists reach; the drift check binds the
+ * heavy-module list to the union of these slices over the fixtures that
+ * reach mfes (`assertHeavyModulesPresent`), never to a single slice. An
+ * output whose entries reach no mfes item says nothing about the shipped
+ * package, and has nothing heavy for the verdict to find.
  *
- * @param {{ manifest: { units?: object[] }, reachedUnits: Map<string, Set<object>> }} scope as `fixtureScope` returns it
+ * @param {{ manifest: { units?: object[] }, base: string, reachedUnits: Map<string, Set<object>> }} scope as `fixtureScope` returns it
+ * @returns {{ items: object[], files: string[] } | null}
+ */
+export function mfesOutputOf(scope) {
+  if ((scope.reachedUnits.get(MFES_RUNTIME)?.size ?? 0) === 0) return null;
+  const items = (scope.manifest.units ?? []).filter(
+    (item) => packageOfLocation(item.location) === MFES_RUNTIME,
+  );
+  return { items, files: mfesFiles(scope.base) };
+}
+
+/**
+ * The heavy mfes items of one fixture's output (no drift check; see
+ * `mfesOutputOf`).
+ *
+ * @param {{ manifest: { units?: object[] }, base: string, reachedUnits: Map<string, Set<object>> }} scope
  * @returns {Set<string>} the content identities of the heavy items
  */
 export function heavyItemsOf(scope) {
-  if ((scope.reachedUnits.get(MFES_RUNTIME)?.size ?? 0) === 0) return new Set();
-  const emitted = (scope.manifest.units ?? []).filter(
-    (item) => packageOfLocation(item.location) === MFES_RUNTIME,
-  );
-  return resolveHeavyItems(emitted, mfesFiles(scope.base));
+  const output = mfesOutputOf(scope);
+  return output === null ? new Set() : identifyHeavyItems(output.items);
 }
 
 /**
@@ -280,6 +318,7 @@ function check({ rootDir, log, logError }) {
 
   const failures = [];
   const covered = new Set();
+  const mfesOutputs = new Map();
   for (const dir of dirs) {
     const name = path.basename(dir);
     const pkg = readJson(path.join(dir, 'package.json'), `${name} package.json`);
@@ -307,6 +346,8 @@ function check({ rootDir, log, logError }) {
       failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
       continue;
     }
+    const mfesOutput = mfesOutputOf(scope);
+    if (mfesOutput !== null) mfesOutputs.set(name, mfesOutput);
     const reach = { reachedUnits: scope.reachedUnits, reachedPackages: scope.reachedPackages };
     const reachable = [...reach.reachedPackages].sort();
     for (const failure of judge(capability, reach, { heavyItems, hasCustomSchemas })) {
@@ -329,6 +370,17 @@ function check({ rootDir, log, logError }) {
         `${reachable.length} package(s) reached on the emitted entry lists; units ${runtimeUnits}; ` +
         `heavy mfes modules: ${heavy.join(', ') || 'none'}`,
     );
+  }
+
+  if (mfesOutputs.size > 0) {
+    try {
+      assertHeavyModulesPresent(
+        [...mfesOutputs.values()].flatMap((o) => o.items),
+        [...mfesOutputs.values()].flatMap((o) => o.files),
+      );
+    } catch (error) {
+      failures.push(`${[...mfesOutputs.keys()].join(', ')}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   for (const capability of CAPABILITIES) {

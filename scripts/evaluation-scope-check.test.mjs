@@ -278,6 +278,20 @@ describe('runCli', () => {
     expect(output).toMatch(/MfeHandlerMF\.js/);
   });
 
+  it('binds the heavy list to the union of the mfes slices the hosts publish, not to one host', async () => {
+    const root = await makeRoot();
+    const gtsItem = li(`${GTS}@0.7.0/index.${'0'.repeat(8)}.js`, [GTS]);
+    const [reg, handler, med, act] = MFES_ITEMS;
+    // Each host publishes only the units its own lists reference: one host
+    // holds the registry and mediator without the loader, the other the loader.
+    await writeFixture(root, 'kid', { deps: { react: '19' }, items: [] });
+    await writeFixture(root, 'hosta', { deps: { [MFES]: '0.4.0', [GTS]: '0.4.0' }, items: [gtsItem, reg, med, act] });
+    await writeFixture(root, 'hostb', { deps: { [MFES]: '0.4.0', [GTS]: '0.4.0' }, items: [gtsItem, handler, act] });
+    const { exitCode, output } = run(root);
+    expect(output).not.toMatch(/heavy-module list out of sync/);
+    expect(exitCode).toBe(0);
+  });
+
   it('still fails a leaf whose entry lists reach a heavy mfes item', async () => {
     const root = await makeRoot();
     const gtsItem = li(`${GTS}@0.7.0/index.${'0'.repeat(8)}.js`, [GTS]);
