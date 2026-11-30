@@ -1300,9 +1300,19 @@ function readActiveTheme(root) {
   if (!names) return null;
   const files = names.sort().filter((n) => /\.ts$/.test(n) && !/\.test\.ts$/.test(n)).map((n) => path.join(dir, n));
   // Comments stripped, as themeObject reads the file: a default: true only in a comment passes on to the next file.
+  // The stripping is not string-aware (a // or /* inside a string hides what follows), so when no file says it outside
+  // comments but one says it in its raw text, that file is taken and themeObject blocks its colours: never the kit's.
+  // Each file is read once (a skipped file is listed once).
+  const SAYS_DEFAULT = /\bdefault:\s*true\b/;
+  const texts = new Map();
+  const textOf = (f) => { if (!texts.has(f)) texts.set(f, read(f)); return texts.get(f); };
   let code = '';
-  const file = files.find((f) => /\bdefault:\s*true\b/.test(code = stripComments(read(f))));
-  if (!file) return null;
+  let file = files.find((f) => SAYS_DEFAULT.test(code = stripComments(textOf(f))));
+  if (!file) {
+    file = files.find((f) => SAYS_DEFAULT.test(textOf(f)));
+    if (!file) return null;
+    code = stripComments(textOf(file));
+  }
   const variables = new Map();
   const from = new Map();
   const unread = new Map();

@@ -293,6 +293,18 @@ describe('survey-app.mjs reads a quoted variables key and blocks a variables key
 });
 
 describe('survey-app.mjs picks the theme file by a default: true outside comments', () => {
+  // The comment stripping is not string-aware: a // or /* inside a string can hide the default: true after it. The
+  // file that says it in its raw text is then taken, and its colours are blocked, never the kit's.
+  it.each([
+    ['a // inside a string on its line', "  note: 'a // b', default: true,\n"],
+    ['a /* inside a string above it', "  icons: 'icons/*.svg',\n  default: true,\n"],
+  ])('blocks the theme colours, never falls back to the kit, when %s hides default: true from the stripped text', (what, line) => {
+    const root = edit(realApp(), 'src-app/app/themes/default.ts', '  default: true,\n', line);
+    const result = survey.survey(root);
+    expect(COLOUR_ROLES.map((k) => result.look[k])).toEqual(COLOUR_ROLES.map(() => survey.UNRESOLVED));
+    expect([result.lookSources.theme, result.lookFrom.accent]).toEqual(['src-app/app/themes/default.ts', 'src-app/app/themes/default.ts holds no theme object that says default: true the survey can read: the colours of the theme are not known']);
+  });
+
   it.each([
     ['a line comment', "// Not the default: true theme lives in default.ts\nexport const aTheme = { id: 'a', appearance: 'light', variables: { '--primary': '#00ff00' } };\n"],
     ['a block comment', "/* default: true */\nexport const aTheme = { id: 'a', appearance: 'light', variables: { '--primary': '#00ff00' } };\n"],
