@@ -13,9 +13,8 @@ import {
   measurePage,
   fixtureEvaluationNew,
   measureOwnChunks,
-  normalizeBaseline,
   runCli,
-  captureBaseline,
+  measureTree,
 } from './size-metric-check.mjs';
 
 /** @type {string | undefined} */
@@ -170,14 +169,6 @@ describe('measurePage', () => {
   });
 });
 
-const BASELINE = (over = {}) => ({
-  page: { totalUniqueBytes: 1000, items: { react: 400, fw: 300, [SHELL_ITEM]: 200, 'f1 (own chunks)': 100 } },
-  fixtures: {
-    f1: { evalBytes: 900, ownChunkBytes: 100, sharedBytes: 800, packages: { react: 400, fw: 400 } },
-  },
-  ...over,
-});
-
 describe('measurePage unitsBase shapes', () => {
   for (const unitsBase of ['./shared/', '/shared/', '/app/shared/', 'https://cdn.example/x/shared/']) {
     it(`finds the units directory for unitsBase ${unitsBase}`, async () => {
@@ -191,139 +182,174 @@ describe('measurePage unitsBase shapes', () => {
   }
 });
 
-describe('normalizeBaseline', () => {
-  it('requires page + fixtures and a consistent page total', () => {
-    expect(() => normalizeBaseline({})).toThrow(/page/);
-    expect(() => normalizeBaseline({ page: { totalUniqueBytes: 5, items: { a: 3 } }, fixtures: {} })).toThrow(/add up/);
-    const ok = normalizeBaseline(BASELINE());
-    expect(ok.page.totalUniqueBytes).toBe(1000);
-    expect(ok.fixtures.get('f1').evalBytes).toBe(900);
-  });
+// One tree: items summing to 1000 bytes, one fixture.
+const TREE = (items = { react: 400, fw: 300, [SHELL_ITEM]: 200, 'f1 (own chunks)': 100 }, evalBytes = 900) => ({
+  page: { totalUniqueBytes: Object.values(items).reduce((a, b) => a + b, 0), items },
+  fixtures: new Map([['f1', { evalBytes }]]),
 });
 
-describe('evaluate', () => {
-  const cur = (total, items) => ({ totalUniqueBytes: total, items: new Map(Object.entries(items)) });
-
-  it('passes on shrink or equal download bytes', () => {
-    const { failures } = evaluate({
-      baseline: normalizeBaseline(BASELINE()),
-      exceptions: {},
-      page: cur(900, { react: 400, fw: 300, [SHELL_ITEM]: 100, 'f1 (own chunks)': 100 }),
-      fixtures: new Map([['f1', { evalBytes: 800 }]]),
-    });
-    expect(failures).toEqual([]);
+describe('evaluate — head against the merge base at the noise margin', () => {
+  it('passes on shrink, equal and growth within the margin', () => {
+    const base = TREE();
+    expect(evaluate({ base, exceptions: {}, head: TREE({ react: 300, fw: 300, [SHELL_ITEM]: 100, 'f1 (own chunks)': 100 }) }).failures).toEqual([]);
+    expect(evaluate({ base, exceptions: {}, head: TREE() }).failures).toEqual([]);
+    const grown = evaluate({ base, exceptions: {}, head: TREE({ react: 460, fw: 300, [SHELL_ITEM]: 200, 'f1 (own chunks)': 100 }) });
+    expect(grown.failures).toEqual([]); // react +15% exactly, total +6%
+    expect(grown.rows.page.status).toMatch(/within the 15% noise margin/);
   });
 
-  it('fails download growth when no exception names the grown item', () => {
-    const { failures } = evaluate({
-      baseline: normalizeBaseline(BASELINE()),
-      exceptions: {},
-      page: cur(1100, { react: 500, fw: 300, [SHELL_ITEM]: 200, 'f1 (own chunks)': 100 }),
-      fixtures: new Map([['f1', { evalBytes: 800 }]]),
-    });
-    expect(failures.join('\n')).toMatch(/react.*400.*500|react \(400 -> 500\)/);
-  });
-
-  it('passes growth when every grown item carries a reason', () => {
+  it('fails an item that exceeds the base by more than the margin when no exception names it', () => {
     const { failures, rows } = evaluate({
-      baseline: normalizeBaseline(BASELINE()),
+      base: TREE(),
+      exceptions: {},
+      head: TREE({ react: 461, fw: 300, [SHELL_ITEM]: 200, 'f1 (own chunks)': 100 }),
+    });
+    expect(failures.join('\n')).toMatch(/react \(400 -> 461, allowed 460\)/);
+    expect(rows.page.status).toMatch(/FAIL/);
+  });
+
+  it('fails a new item (base 0) with no exception, and passes it with a reason', () => {
+    const head = TREE({ react: 400, fw: 300, [SHELL_ITEM]: 200, 'f1 (own chunks)': 100, extra: 10 });
+    expect(evaluate({ base: TREE(), exceptions: {}, head }).failures.join('\n')).toMatch(/extra \(0 -> 10/);
+    const ok = evaluate({ base: TREE(), exceptions: { extra: 'new dependency' }, head });
+    expect(ok.failures).toEqual([]);
+    expect(ok.rows.page.status).toMatch(/exempted/);
+  });
+
+  it('passes growth beyond the margin when every item over it carries a reason', () => {
+    const { failures, rows } = evaluate({
+      base: TREE(),
       exceptions: { react: 'bigger jsx runtime' },
-      page: cur(1100, { react: 500, fw: 300, [SHELL_ITEM]: 200, 'f1 (own chunks)': 100 }),
-      fixtures: new Map([['f1', { evalBytes: 800 }]]),
+      head: TREE({ react: 800, fw: 300, [SHELL_ITEM]: 200, 'f1 (own chunks)': 100 }),
     });
     expect(failures).toEqual([]);
     expect(rows.page.status).toMatch(/exempted/);
   });
 
-  it('reports evaluation per extension with no pass/fail', () => {
-    const { rows } = evaluate({
-      baseline: normalizeBaseline(BASELINE()),
-      exceptions: {},
-      page: cur(900, { react: 400, fw: 300, [SHELL_ITEM]: 100, 'f1 (own chunks)': 100 }),
-      fixtures: new Map([['f1', { evalBytes: 600 }]]),
+  it('an exception with an empty reason covers nothing', () => {
+    const { failures } = evaluate({
+      base: TREE(),
+      exceptions: { react: '  ' },
+      head: TREE({ react: 800, fw: 300, [SHELL_ITEM]: 200, 'f1 (own chunks)': 100 }),
     });
-    expect(rows.fixtures[0]).toMatchObject({ name: 'f1', baseline: 900, current: 600 });
+    expect(failures).toHaveLength(1);
   });
 
-  it('fails closed when a baselined fixture was not measured', () => {
-    const { failures } = evaluate({
-      baseline: normalizeBaseline(BASELINE()),
-      exceptions: {},
-      page: cur(900, { react: 400, fw: 300, [SHELL_ITEM]: 200 }),
-      fixtures: new Map(),
-      errors: new Map([['f1', 'no build output']]),
-    });
-    expect(failures.join('\n')).toMatch(/f1.*not measured/);
+  it('reports evaluation per extension with no pass/fail', () => {
+    const { failures, rows } = evaluate({ base: TREE(), exceptions: {}, head: TREE(undefined, 3000) });
+    expect(failures).toEqual([]);
+    expect(rows.fixtures[0]).toMatchObject({ name: 'f1', base: 900, head: 3000 });
   });
 });
 
 describe('runCli', () => {
-  it('takes the baseline through --capture-baseline and prints it as JSON', async () => {
-    const root = await makeRoot();
+  /** Writes one built tree (shell + fixture f1) under `root`; `unit` changes the shared unit's bytes. */
+  async function writeTree(root, { own = 'own-chunk-code', extraShell } = {}) {
     const mfeBase = path.join(root, 'template-mfe', 'src-app', 'mfe_packages');
     await write(path.join(mfeBase, 'f1', 'mfe.json'), '{}');
-    await writeFixtureDist(path.join(mfeBase, 'f1', 'dist'));
-    await writeShellDist(path.join(root, 'template-shell', 'dist'));
-    const out = run(root, ['--capture-baseline', root]);
-    expect(out.exitCode).toBe(0);
-    expect(() => normalizeBaseline(JSON.parse(out.output))).not.toThrow();
+    await writeFixtureDist(path.join(mfeBase, 'f1', 'dist'), { own });
+    const shellDist = path.join(root, 'template-shell', 'dist');
+    await writeShellDist(shellDist);
+    if (extraShell !== undefined) await write(path.join(shellDist, 'assets', 'more-CCC.js'), extraShell);
+  }
+
+  it('measures a tree: page incl. shell, items and per-fixture evaluation', async () => {
+    const root = await makeRoot();
+    await writeTree(root);
+    const measured = measureTree(root);
+    expect(measured.page.totalUniqueBytes).toBeGreaterThan(0);
+    expect(measured.page.items[SHELL_ITEM]).toBeGreaterThan(0);
+    expect(measured.page.items.react).toBeGreaterThan(0);
+    expect(measured.fixtures.get('f1').evalBytes).toBeGreaterThan(0);
+    expect(Object.values(measured.page.items).reduce((a, b) => a + b, 0)).toBe(measured.page.totalUniqueBytes);
   });
 
   it('fails when the shell build carries no inline boot data', async () => {
     const root = await makeRoot();
     await write(path.join(root, 'template-shell', 'dist', 'assets', 'index-BBB.js'), 'shell app chunk');
-    const out = run(root, ['--capture-baseline', root]);
-    expect(out.exitCode).toBe(1);
-    expect(out.output).toMatch(/no inline boot data/);
+    const base = await mkdtemp(path.join(tmpdir(), 'frontx-sizemetric-base-'));
+    try {
+      const out = run(root, ['--base-root', base]);
+      expect(out.exitCode).toBe(1);
+      expect(out.output).toMatch(/no inline boot data/);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 
-  it('captures the baseline shape (page incl. shell + per-fixture evaluation)', async () => {
+  it('passes when base and head are the same build (ratio 1), and prints both trees', async () => {
     const root = await makeRoot();
-    const mfeBase = path.join(root, 'template-mfe', 'src-app', 'mfe_packages');
-    await write(path.join(mfeBase, 'f1', 'mfe.json'), '{}');
-    await writeFixtureDist(path.join(mfeBase, 'f1', 'dist'));
-    await writeShellDist(path.join(root, 'template-shell', 'dist'));
-    const captured = captureBaseline(root, { shellDistRel: path.join('template-shell', 'dist') });
-    expect(captured.page.totalUniqueBytes).toBeGreaterThan(0);
-    expect(captured.page.items[SHELL_ITEM]).toBeGreaterThan(0);
-    expect(captured.page.items.react).toBeGreaterThan(0);
-    expect(captured.fixtures.f1.evalBytes).toBeGreaterThan(0);
-    // normalize round-trips the capture.
-    expect(() => normalizeBaseline(captured)).not.toThrow();
+    await writeTree(root);
+    const out = run(root, ['--base-root', root]);
+    expect(out.exitCode).toBe(0);
+    expect(out.output).toMatch(/PASS/);
+    expect(out.output).toMatch(/head: page download/);
+    expect(out.output).toMatch(/base: page download/);
+    expect(out.output).toMatch(/eval f1/i);
   });
 
-  it('runs the gate: PASS within baseline, FAIL on uncovered growth', async () => {
+  describe('growth against a separate base tree', () => {
+    /** @type {string} */
+    let base;
+    afterEach(async () => {
+      if (base) await rm(base, { recursive: true, force: true });
+    });
+    const growthRun = async (extra, argv = [], exceptions) => {
+      const root = await makeRoot();
+      base = await mkdtemp(path.join(tmpdir(), 'frontx-sizemetric-base-'));
+      await writeTree(base);
+      await writeTree(root, { extraShell: extra });
+      if (exceptions) await write(path.join(root, 'template-mfe', 'size-gate-exceptions.json'), JSON.stringify(exceptions));
+      return run(root, ['--base-root', base, ...argv]);
+    };
+
+    it('fails growth beyond the margin that no exception names', async () => {
+      const out = await growthRun('x'.repeat(5000));
+      expect(out.exitCode).toBe(1);
+      expect(out.output).toMatch(/FAIL/);
+      expect(out.output).toMatch(new RegExp(SHELL_ITEM));
+    });
+
+    it('passes growth within the margin', async () => {
+      const out = await growthRun('x');
+      expect(out.exitCode).toBe(0);
+    });
+
+    it('passes growth beyond the margin that an exception names with a reason', async () => {
+      const out = await growthRun('x'.repeat(5000), [], { [SHELL_ITEM]: 'new shell feature' });
+      expect(out.exitCode).toBe(0);
+      expect(out.output).toMatch(/exempted/i);
+    });
+
+    it('report-only reports the growth and exits 0', async () => {
+      const out = await growthRun('x'.repeat(5000), ['--report-only']);
+      expect(out.exitCode).toBe(0);
+      expect(out.output).toMatch(/EXCEEDS \(report only\)/);
+    });
+  });
+
+  it('fails closed with a message naming the override when no base tree is given, and reports head alone under report-only', async () => {
     const root = await makeRoot();
-    const mfeBase = path.join(root, 'template-mfe', 'src-app', 'mfe_packages');
-    await write(path.join(mfeBase, 'f1', 'mfe.json'), '{}');
-    await writeFixtureDist(path.join(mfeBase, 'f1', 'dist'));
-    const shellDist = path.join(root, 'template-shell', 'dist');
-    await writeShellDist(shellDist);
-    const captured = captureBaseline(root, { shellDistRel: path.join('template-shell', 'dist') });
-    // A baseline captured from the very build under test passes with no exceptions.
-    const baseline = JSON.parse(JSON.stringify(captured));
-    await write(path.join(root, 'template-mfe', 'size-baseline.json'), JSON.stringify(baseline));
+    await writeTree(root);
+    const failed = run(root, []);
+    expect(failed.exitCode).toBe(1);
+    expect(failed.output).toMatch(/no merge base tree.*loading-model-change/s);
+    const reported = run(root, ['--report-only']);
+    expect(reported.exitCode).toBe(0);
+    expect(reported.output).toMatch(/head alone is reported/);
+  });
 
-    const pass = run(root, []);
-    expect(pass.output).not.toMatch(/FAIL/);
-    expect(pass.output).toMatch(/\[size-metric\]/);
-    expect(pass.exitCode).toBe(0);
-    expect(pass.output).toMatch(/PASS/);
-    expect(pass.output).toMatch(/eval f1/i);
-
-    // Now shrink the baseline page total to force growth: set an item low.
-    baseline.page.items.react = 1;
-    baseline.page.totalUniqueBytes = Object.values(baseline.page.items).reduce((a, b) => a + b, 0);
-    await write(path.join(root, 'template-mfe', 'size-baseline.json'), JSON.stringify(baseline));
-    const fail = run(root, []);
-    expect(fail.exitCode).toBe(1);
-    expect(fail.output).toMatch(/FAIL/);
-    expect(fail.output).toMatch(/react/);
-
-    // Exception covering the grown item passes again.
-    await write(path.join(root, 'template-mfe', 'size-gate-exceptions.json'), JSON.stringify({ react: 'test growth' }));
-    const exempted = run(root, []);
-    expect(exempted.exitCode).toBe(0);
-    expect(exempted.output).toMatch(/exempted/i);
+  it('fails naming the override when the base tree cannot be measured, and reports head alone under report-only', async () => {
+    const root = await makeRoot();
+    await writeTree(root);
+    const base = await mkdtemp(path.join(tmpdir(), 'frontx-sizemetric-base-'));
+    try {
+      const failed = run(root, ['--base-root', base]);
+      expect(failed.exitCode).toBe(1);
+      expect(failed.output).toMatch(/cannot be measured.*loading-model-change/s);
+      expect(run(root, ['--base-root', base, '--report-only']).exitCode).toBe(0);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
   });
 });

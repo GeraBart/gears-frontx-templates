@@ -11,6 +11,9 @@
  * one record per step
  * `{status, steps: [{step, command, exitCode, durationMs, log}], summary, ...}`
  * under `e2e/results/load-full-matrix-<ISO>.json` and a markdown summary.
+ * It measures the tree under test and reports; it judges nothing, so it takes
+ * no merge base (the gate cells, `scripts/load-gate-cells.mjs`, compare head
+ * with the merge base). The measurements land in `e2e/results/head/`.
  *
  * CLI: `node scripts/load-full-matrix.mjs [--runs N] [--dry-run]`
  *

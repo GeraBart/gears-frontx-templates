@@ -42,10 +42,12 @@ const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
  * run; warm keeps the HTTP cache across runs (repeat visit, same build);
  * upgrade keeps the HTTP cache from the first build (the rebuild and
  * revert are driver responsibilities). Results written to
- * e2e/results/<cell>-measurements.json. The runner
- * (scripts/load-matrix/LoadMatrixRunner.mjs) judges those medians against
- * the stored baselines, the contract being
- * `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`
+ * <E2E_RESULTS_DIR>/<cell>-measurements.json (default e2e/results). The
+ * server serves E2E_SERVE_ROOT (default: this repository). The runner
+ * (scripts/load-matrix/LoadMatrixRunner.mjs) measures the merge base and
+ * the tree under test one after the other and judges head against base, the
+ * contract being
+ * `cpt-frontx-workspace-templates-constraint-merge-base-gates`
  * (architecture/workspace-templates/DESIGN.md).
  */
 
@@ -78,7 +80,7 @@ const CELL_NAME = [
   CACHE_STATE,
   SESSION,
 ].join('-');
-const RESULTS_FILE = path.resolve('e2e', 'results', `${CELL_NAME}-measurements.json`);
+const RESULTS_FILE = path.resolve(process.env.E2E_RESULTS_DIR ?? path.join('e2e', 'results'), `${CELL_NAME}-measurements.json`);
 
 /**
  * The per-run cache policy for the selected cache state. cold
