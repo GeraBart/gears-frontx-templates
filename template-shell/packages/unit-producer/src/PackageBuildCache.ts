@@ -14,8 +14,13 @@
  * settings — the cache can never smuggle in stale interop decisions.
  * A fingerprint miss simply rebuilds.
  *
- * Layout: `<cacheDir>/<name>@<version>/<fingerprint>/` holding
- * `chunks/` (raw outputs by chunk id) and `manifest.json` (records).
+ * Layout: `<cacheDir>/<name>@<version>/<fingerprint>/<reads-key>/` holding
+ * `chunks/` (raw outputs by chunk id) and `manifest.json` (records). The
+ * reads key is a hash of the entry's recorded reads, so an entry answers
+ * a load only through its own key and is never overwritten in place: a
+ * build that read other packages' bytes stores beside the entries of
+ * earlier reads, and no directory a concurrent reader may be copying from
+ * is ever replaced or removed.
  */
 
 import * as fs from 'node:fs';
@@ -67,12 +72,14 @@ export interface CachedPackageBuild {
    * other shared packages' barrels — what turning one back needs.
    */
   respells?: ConsumerBarrelOriginRecord[];
+  // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
   /**
    * The packages the computation read beyond its own files — each a
    * portable directory and the content fingerprint it had. An entry
    * answers a load only while every one still has that fingerprint.
    */
   reads?: Array<{ dir: string; fingerprint: string }>;
+  // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
 }
 
 export class PackageBuildCache {
@@ -135,21 +142,28 @@ export class PackageBuildCache {
     fingerprint: string,
     isCurrent: (build: CachedPackageBuild) => boolean = () => true
   ): { build: CachedPackageBuild; chunkDir: string } | undefined {
-    const dir = this.entryDir(name, version, fingerprint);
+    const parent = this.fingerprintDir(name, version, fingerprint);
+    let keys: string[];
     try {
-      const manifest = path.join(dir, 'manifest.json');
-      const build = JSON.parse(
-        fs.readFileSync(manifest, 'utf-8')
-      ) as CachedPackageBuild;
-      if (!isCurrent(build)) return undefined;
-      const chunkDir = path.join(dir, 'chunks');
-      for (const chunk of build.chunks) {
-        if (!fs.existsSync(path.join(chunkDir, chunk.id))) return undefined;
-      }
-      return { build, chunkDir };
+      keys = fs.readdirSync(parent).filter((key) => !key.startsWith('.')).sort();
     } catch {
       return undefined;
     }
+    for (const key of keys) {
+      const dir = path.join(parent, key);
+      try {
+        const build = JSON.parse(
+          fs.readFileSync(path.join(dir, 'manifest.json'), 'utf-8')
+        ) as CachedPackageBuild;
+        if (!isCurrent(build)) continue;
+        const chunkDir = path.join(dir, 'chunks');
+        if (!build.chunks.every((chunk) => fs.existsSync(path.join(chunkDir, chunk.id)))) continue;
+        return { build, chunkDir };
+      } catch {
+        // An unreadable entry is a miss; the next one may answer.
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -158,11 +172,10 @@ export class PackageBuildCache {
    * sibling staging directory and moved into place with one
    * `renameSync`, so a concurrent `load` never observes a torn entry
    * (manifest without its chunks or vice versa). Two producers racing
-   * the same fingerprint compute identical bytes; the loser of the
-   * rename simply discards its staging directory and keeps the
-   * winner's entry. An existing entry whose recorded reads differ from
-   * the stored build's is stale rather than a race winner: the stored
-   * build replaces it.
+   * the same fingerprint and reads compute identical bytes; the loser of
+   * the rename simply discards its staging directory and keeps the
+   * winner's entry. An entry with other recorded reads sits under another
+   * key and is left alone.
    */
   store(
     name: string,
@@ -171,10 +184,11 @@ export class PackageBuildCache {
     build: CachedPackageBuild,
     chunkSourceDir: string
   ): void {
-    const dir = this.entryDir(name, version, fingerprint);
-    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    const parent = this.fingerprintDir(name, version, fingerprint);
+    const dir = path.join(parent, PackageBuildCache.readsKey(build));
+    fs.mkdirSync(parent, { recursive: true });
     const tmp =
-      `${dir}.tmp-${process.pid}-` +
+      path.join(parent, `.tmp-${process.pid}-`) +
       `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
     const chunkDir = path.join(tmp, 'chunks');
     try {
@@ -211,14 +225,7 @@ export class PackageBuildCache {
           code === 'ENOTEMPTY' ||
           code === 'EPERM'
         ) {
-          if (PackageBuildCache.readsOf(dir) !== JSON.stringify(build.reads ?? [])) {
-            const stale = `${tmp}.stale`;
-            fs.renameSync(dir, stale);
-            fs.renameSync(tmp, dir);
-            fs.rmSync(stale, { recursive: true, force: true });
-          } else {
-            fs.rmSync(tmp, { recursive: true, force: true });
-          }
+          fs.rmSync(tmp, { recursive: true, force: true });
         } else {
           throw err;
         }
@@ -229,19 +236,14 @@ export class PackageBuildCache {
     }
   }
 
-  /** The recorded reads of the entry at `dir`, as JSON; `undefined` when unreadable. */
-  private static readsOf(dir: string): string | undefined {
-    try {
-      const build = JSON.parse(
-        fs.readFileSync(path.join(dir, 'manifest.json'), 'utf-8')
-      ) as CachedPackageBuild;
-      return JSON.stringify(build.reads ?? []);
-    } catch {
-      return undefined;
-    }
+  // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
+  /** The key of an entry: a hash of its recorded reads. */
+  private static readsKey(build: CachedPackageBuild): string {
+    return ContentHasher.ofText(JSON.stringify(build.reads ?? [])).slice(0, 16);
   }
+  // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
 
-  private entryDir(name: string, version: string, fingerprint: string): string {
+  private fingerprintDir(name: string, version: string, fingerprint: string): string {
     return path.join(this.cacheDir, `${name}@${version}`, fingerprint);
   }
 }

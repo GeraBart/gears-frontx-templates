@@ -20,6 +20,7 @@ import { EsmSourceParser } from './EsmSourceParser';
 import { ModuleLinkageScanner } from './ModuleLinkageScanner';
 import type { ProducedFetchList } from './ProducedFetchList';
 import { UnitFileNaming } from './UnitFileNaming';
+import { UnitLocationPath } from './UnitLocationPath';
 
 /** The package a pattern import is made in. */
 export interface PatternImportPackage {
@@ -63,12 +64,27 @@ export class PatternImportMatcher {
     const memoized = this.matches.get(memoKey);
     if (memoized !== undefined) return memoized;
     const out = new Map<string, MatchedPatternList>();
+    /** location → the file published there. */
+    const sources = new Map<string, string>();
     const problems: string[] = [];
     for (const sourceDir of this.sourceDirs(dep, caller, prefix, onError)) {
       const found = this.filesIn(dep, sourceDir, prefix, suffix, problems);
       for (const file of found) {
-        const matched = this.publish(dep, caller, sourceDir, file, problems, onError);
-        if (matched !== undefined && !out.has(matched.location)) out.set(matched.location, matched);
+        const location = this.locationOf(dep, caller, sourceDir, file, problems);
+        if (location === undefined) continue;
+        const earlier = sources.get(location);
+        if (earlier !== undefined && earlier !== file) {
+          // Two files at one location cannot both be what the runtime fetches.
+          onError(
+            `[unit-producer] pattern import of "${dep.name}" in "${caller.location}" ` +
+              `matches "${path.relative(dep.packageDir, earlier).split(path.sep).join('/')}" and ` +
+              `"${path.relative(dep.packageDir, file).split(path.sep).join('/')}", ` +
+              `which both resolve to "${location}"`
+          );
+        }
+        if (earlier !== undefined) continue;
+        sources.set(location, file);
+        out.set(location, this.publish(dep, location, file, onError));
       }
     }
     if (out.size === 0) {
@@ -156,22 +172,18 @@ export class PatternImportMatcher {
   }
 
   /**
-   * Publishes one matching file at the location the runtime resolves
-   * the call's computed path to. The list keeps the location as a URL
-   * spells it (percent-encoded); the file is written at the decoded
-   * path, which the runtime's request reaches. A file whose location
-   * leaves the package's own locations is no match.
+   * The location the runtime resolves the call's computed path to for one
+   * matching file, as a URL spells it (percent-encoded). A file whose
+   * location leaves the package's own locations is no match.
    */
-  private publish(
+  private locationOf(
     dep: PatternImportPackage,
     caller: PatternImportCaller,
     sourceDir: string,
     file: string,
-    problems: string[],
-    onError: (message: string) => never
-  ): MatchedPatternList | undefined {
+    problems: string[]
+  ): string | undefined {
     const key = UnitFileNaming.packageKey(dep.name, dep.version);
-    const name = path.basename(file);
     const fileRel = path.relative(dep.packageDir, file).split(path.sep).join('/');
     const computed = path.posix.relative(sourceDir, fileRel);
     const location = new URL(
@@ -182,6 +194,23 @@ export class PatternImportMatcher {
       problems.push(`"${fileRel}" resolves to "${location}" outside "${key}/"`);
       return undefined;
     }
+    return location;
+  }
+
+  /**
+   * Publishes one matching file at its location. The list keeps the
+   * location as a URL spells it (percent-encoded); the file is written at
+   * the decoded path, which the runtime's request reaches.
+   */
+  private publish(
+    dep: PatternImportPackage,
+    location: string,
+    file: string,
+    onError: (message: string) => never
+  ): MatchedPatternList {
+    const key = UnitFileNaming.packageKey(dep.name, dep.version);
+    const name = path.basename(file);
+    const fileRel = path.relative(dep.packageDir, file).split(path.sep).join('/');
     const destRel = this.decodedLocation(dep, fileRel, location, onError);
     this.requireInsidePackage(dep, fileRel, file, onError);
     const dest = path.join(this.outputDir, destRel);
@@ -220,10 +249,8 @@ export class PatternImportMatcher {
     location: string,
     onError: (message: string) => never
   ): string {
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(location);
-    } catch {
+    const decoded = UnitLocationPath.decode(location);
+    if (decoded === undefined) {
       return onError(
         `[unit-producer] pattern import of "${dep.name}" matches "${fileRel}", ` +
           `whose name is not a valid percent-encoded path`

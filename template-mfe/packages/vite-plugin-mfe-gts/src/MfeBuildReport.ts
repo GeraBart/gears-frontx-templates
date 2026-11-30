@@ -48,6 +48,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { UnitLocationPath } from '@gears-frontx/unit-producer';
 import type {
   BuildStageTimings,
   ConsumerBarrelPackageRecord,
@@ -126,7 +127,7 @@ export class MfeBuildReport {
         // failure — surface the fs error rather than reporting 0
         // bytes silently.
         reachableBytes += fs.statSync(
-          path.join(params.sharedDir, location)
+          UnitLocationPath.resolve(params.sharedDir, location)
         ).size;
       }
       return {

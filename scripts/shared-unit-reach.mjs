@@ -73,6 +73,25 @@ export function sharedDir(distDir, manifest) {
 }
 
 /**
+ * The path, relative to the shared directory, a list location's file is
+ * written at. A list spells a location as a URL does (a pattern file named
+ * `a b.js` is listed at `a%20b.js`) and the file sits at the decoded path;
+ * a location that cannot be decoded names the file as spelled. The gate
+ * scripts run on their own in the composed workspace, so this is the same
+ * rule as `UnitLocationPath` of `@gears-frontx/unit-producer`.
+ *
+ * @param {string} location
+ * @returns {string}
+ */
+export function locationOnDisk(location) {
+  try {
+    return decodeURIComponent(location);
+  } catch {
+    return location;
+  }
+}
+
+/**
  * The package an item location belongs to: the `<pkg>@<version>` path
  * head, two segments for scoped packages (`@scope/name@ver`).
  *
@@ -323,7 +342,7 @@ export function checkOutputLists(manifest, base) {
       if (perChain.every((c) => c.ancestorHashes.has(item.contentHash))) {
         violations.push(`${rel}: carries chunk ${item.contentHash} ("${item.location}") every parent chain already delivers — lazy/pattern lists hold only the delta`);
       }
-      const chunkPath = path.join(base, item.location);
+      const chunkPath = path.join(base, locationOnDisk(item.location));
       let text;
       if (!fs.existsSync(chunkPath)) {
         violations.push(`${rel}: item names chunk "${item.location}" but no such file exists`);

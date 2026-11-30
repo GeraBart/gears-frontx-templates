@@ -21,7 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { checkOutputLists, distPathOfUrl, resolveList, sharedDir, unitsByHash, unitsDirOf } from './shared-unit-reach.mjs';
+import { checkOutputLists, distPathOfUrl, locationOnDisk, resolveList, sharedDir, unitsByHash, unitsDirOf } from './shared-unit-reach.mjs';
 import { findMfePackageDirs } from './evaluation-scope-check.mjs';
 
 const MFE_PACKAGES_REL = path.join('template-mfe', 'src-app', 'mfe_packages');
@@ -119,7 +119,7 @@ export function checkBootLists(shellDist) {
       if (isLazy && bootHashes.has(item.contentHash)) {
         violations.push(`${rel}: carries chunk ${item.contentHash} ("${item.location}") the boot list already delivers — lazy lists hold only the delta`);
       }
-      const file = path.join(base, item.location);
+      const file = path.join(base, locationOnDisk(item.location));
       if (!fs.existsSync(file)) {
         violations.push(`${rel}: item names chunk "${item.location}" but no such file exists`);
       } else {

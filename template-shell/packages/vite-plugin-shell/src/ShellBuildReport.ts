@@ -16,6 +16,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { UnitLocationPath } from '@gears-frontx/unit-producer';
 import type {
   BuildStageTimings,
   PackageCacheSummary,
@@ -68,7 +69,7 @@ export class ShellBuildReport {
       // Each listed unit's size, read from the directory it was written
       // to, so the report does not depend on the working directory.
       for (const location of locations) {
-        const file = path.join(params.sharedDir, location);
+        const file = UnitLocationPath.resolve(params.sharedDir, location);
         try {
           reachableBytes += fs.statSync(file).size;
         } catch (cause) {

@@ -48,6 +48,7 @@ import { ExportClauseMembers } from './ExportClauseMembers';
 import { LazyListSeeds } from './LazyListSeeds';
 import { UnitExportNames } from './UnitExportNames';
 import { UnitFileNaming } from './UnitFileNaming';
+import { UnitLocationPath } from './UnitLocationPath';
 import { ForeignPackageInliningGuard } from './ForeignPackageInliningGuard';
 import { ModuleLinkageScanner } from './ModuleLinkageScanner';
 import { OrderedParallelMap } from './OrderedParallelMap';
@@ -935,7 +936,9 @@ export class UnitProducer {
     // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-key-build-cache
     const loadCached = () =>
       cache?.load(dep.name, dep.version, fingerprint!, (build) =>
+        // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
         this.readsAreCurrent(build, dep)
+        // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
       );
     const cached = stageTimer !== undefined
       ? stageTimer.measure('cache-read', loadCached)
@@ -1056,7 +1059,9 @@ export class UnitProducer {
         input,
         outdir,
         transformModule: this.memberRespell(dep),
+        // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
         onPackageRead: this.noteRead(dep),
+        // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
         quiet: dep.transitive,
         stageTimer,
       });
@@ -1215,7 +1220,9 @@ export class UnitProducer {
           // bypass and keep their specifier.
           isShared: () => true,
           entryResolver: this.entryFileResolver,
+          // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
           onRead: this.noteRead(dep),
+          // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
         }),
         ledger: this.respellLedger(dep),
       });
@@ -1316,6 +1323,7 @@ export class UnitProducer {
     }
   }
 
+  // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
   /** The recorder of the packages `dep`'s computation reads besides itself. */
   private noteRead(dep: ResolvedSharedDep): (packageDir: string) => void {
     let reads = this.packageReads.get(dep.name);
@@ -1328,7 +1336,9 @@ export class UnitProducer {
       if (packageDir !== dep.packageDir && packageDir !== dep.installDir) own.add(packageDir);
     };
   }
+  // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
 
+  // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
   /** `build` with the packages its computation read and their fingerprints. */
   private withReads(build: CachedPackageBuild, dep: ResolvedSharedDep): CachedPackageBuild {
     const dirs = [...(this.packageReads.get(dep.name) ?? [])];
@@ -1340,7 +1350,9 @@ export class UnitProducer {
       .sort((a, b) => (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
     return reads.length > 0 ? { ...build, reads } : build;
   }
+  // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
 
+  // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
   /** Whether every package a cached computation read still has the content it had. */
   private readsAreCurrent(build: CachedPackageBuild, dep: ResolvedSharedDep): boolean {
     return (build.reads ?? []).every((read) => {
@@ -1348,6 +1360,7 @@ export class UnitProducer {
       return fs.existsSync(dir) && this.contentFingerprints.of(dir) === read.fingerprint;
     });
   }
+  // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-cache-key-inputs
 
   /** The origins of the imports `dep`'s own builds respelled. */
   private respellLedger(dep: ResolvedSharedDep): ConsumerBarrelRewriteLedger {
@@ -1988,7 +2001,7 @@ export class UnitProducer {
       // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-emit-content-addressed
       // The location carries the content hash (UnitFileNaming), and the file
       // is published under it.
-      const dest = path.join(this.outputDir, location);
+      const dest = UnitLocationPath.resolve(this.outputDir, location);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       // Copy, never move: another list's emit may still read the
       // staged file (classify), and the build-machine cache owns its
@@ -2520,7 +2533,7 @@ export class UnitProducer {
     // record is the same whichever consumer asked.
     // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-return-export-names
     const exportsOf = (chunk: ChunkRecord): string[] | undefined =>
-      fs.existsSync(path.join(this.outputDir, chunk.location))
+      fs.existsSync(UnitLocationPath.resolve(this.outputDir, chunk.location))
         ? this.syntaxOf(() => this.chunkSyntax.exportNames(chunk.file, chunk.location), onError)
         : undefined;
     const units: ProducedChunk[] = build.chunks
@@ -2563,8 +2576,8 @@ export class UnitProducer {
       entryUnits[rootSpec] ??
       (build.chunks.length > 0 ? build.chunks[0].location : '');
     const chunkBytes = units
-      .filter((u) => fs.existsSync(path.join(this.outputDir, u.location)))
-      .reduce((n, u) => n + fs.statSync(path.join(this.outputDir, u.location)).size, 0);
+      .filter((u) => fs.existsSync(UnitLocationPath.resolve(this.outputDir, u.location)))
+      .reduce((n, u) => n + fs.statSync(UnitLocationPath.resolve(this.outputDir, u.location)).size, 0);
 
     const barrelMode =
       build.barrelNotes.length > 0

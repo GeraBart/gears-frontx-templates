@@ -23,6 +23,7 @@ export { WorkspaceRoot } from './WorkspaceRoot';
 export { PackageBuildCache } from './PackageBuildCache';
 export type { CachedPackageBuild, CachedChunkRecord } from './PackageBuildCache';
 export { UnitFileNaming } from './UnitFileNaming';
+export { UnitLocationPath } from './UnitLocationPath';
 export type { OpaqueImportReport, ProducedFetchList } from './ProducedFetchList';
 export { ManifestListBuilder } from './ManifestListBuilder';
 export { DynamicImportClassifier } from './DynamicImportClassifier';

@@ -23,7 +23,7 @@
  *    reported against the evaluation recorded in the baseline.
  *    No pass/fail.
  *
- * Byte attribution: files under a `shared/` (or legacy `frontx-shared/`)
+ * Byte attribution: files under a `shared/`
  * directory belong to the package the first path segments name
  * (`<pkg>@<ver>/<file>`; `@scope/name@<ver>` for scoped packages);
  * everything else under the shell dist belongs to `template-shell`, and a
@@ -48,7 +48,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { packageOfLocation, readEntryLists, sharedDir, unitsDirOf } from './shared-unit-reach.mjs';
+import { locationOnDisk, packageOfLocation, readEntryLists, sharedDir, unitsDirOf } from './shared-unit-reach.mjs';
 
 const BASELINE_REL = path.join('template-mfe', 'size-baseline.json');
 const EXCEPTIONS_REL = path.join('template-mfe', 'size-gate-exceptions.json');
@@ -136,7 +136,7 @@ export function fixtureEvaluationNew(distDir) {
   };
   for (const { doc } of entries.flatMap((e) => e.docs)) {
     for (const item of doc.items) {
-      const file = path.join(base, item.location);
+      const file = path.join(base, locationOnDisk(item.location));
       if (counted.has(file)) continue;
       counted.add(file);
       const name = packageOfLocation(item.location) ?? UNATTRIBUTED;
@@ -232,7 +232,7 @@ export function measurePage({ shellDist, fixtures }) {
         const item = byHash.get(hash);
         if (item === undefined) continue;
         files.push({
-          path: path.join(sharedAbs, item.location),
+          path: path.join(sharedAbs, locationOnDisk(item.location)),
           owner: packageOfLocation(item.location) ?? UNATTRIBUTED,
         });
       }
