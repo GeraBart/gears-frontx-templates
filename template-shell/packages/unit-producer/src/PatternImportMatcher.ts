@@ -182,9 +182,18 @@ export class PatternImportMatcher {
       problems.push(`"${fileRel}" resolves to "${location}" outside "${key}/"`);
       return undefined;
     }
+    const destRel = this.decodedLocation(dep, fileRel, location, onError);
+    this.requireInsidePackage(dep, fileRel, file, onError);
+    const dest = path.join(this.outputDir, destRel);
+    const keyDir = path.join(this.outputDir, key);
+    if (!path.resolve(dest).startsWith(`${path.resolve(keyDir)}${path.sep}`)) {
+      return onError(
+        `[unit-producer] pattern import of "${dep.name}" matches "${fileRel}", ` +
+          `whose published path leaves "${key}/"`
+      );
+    }
     const bytes = fs.readFileSync(file);
     if (/\.[cm]?[jt]sx?$/.test(name)) this.requireImportFree(dep, name, fileRel, bytes, onError);
-    const dest = path.join(this.outputDir, decodeURIComponent(location));
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const tmp = `${dest}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
     fs.writeFileSync(tmp, bytes);
@@ -198,6 +207,52 @@ export class PatternImportMatcher {
         ownChunks: [],
       },
     };
+  }
+
+  /**
+   * The location as the file is written: percent-decoded. A location
+   * that decodes to a path separator, to NUL, or cannot be decoded at
+   * all names no file the package can publish.
+   */
+  private decodedLocation(
+    dep: PatternImportPackage,
+    fileRel: string,
+    location: string,
+    onError: (message: string) => never
+  ): string {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(location);
+    } catch {
+      return onError(
+        `[unit-producer] pattern import of "${dep.name}" matches "${fileRel}", ` +
+          `whose name is not a valid percent-encoded path`
+      );
+    }
+    if (/%2f|%5c/i.test(location) || decoded.includes('\\') || decoded.includes('\0')) {
+      return onError(
+        `[unit-producer] pattern import of "${dep.name}" matches "${fileRel}", ` +
+          `whose name spells a path separator or NUL`
+      );
+    }
+    return decoded;
+  }
+
+  /** A matching file resolves, symlinks followed, inside the package. */
+  private requireInsidePackage(
+    dep: PatternImportPackage,
+    fileRel: string,
+    file: string,
+    onError: (message: string) => never
+  ): void {
+    const root = fs.realpathSync(dep.packageDir);
+    const real = fs.realpathSync(file);
+    if (!real.startsWith(`${root}${path.sep}`)) {
+      onError(
+        `[unit-producer] pattern import of "${dep.name}" matches "${fileRel}", ` +
+          `which resolves outside the package`
+      );
+    }
   }
 
   private requireImportFree(
