@@ -441,20 +441,18 @@ export function CellFrame({
               {description}
             </CardDescription>
           ) : null}
-          {withBadge || hostActions ? (
-            <CardAction className={hostActions ? `${styles.actions} ${styles.withHostActions}` : styles.actions}>
+          {withBadge || hostActions || larger ? (
+            <CardAction className={hostActions ? `${styles.actions} ${styles.withHostActions}` : withBadge ? styles.actions : undefined}>
               {withBadge ? <DescriptionBadge text={withBadge} title={title} name={texts.description?.trim() ? texts.description : DEFAULT_FRAME_TEXTS.description} container={inHeader} /> : null}
-              {hostActions ? (
+              {/* The larger view keeps one tree position with or without the host's actions, so an open one does not close when the list empties or fills. */}
+              {hostActions || larger ? (
                 <span className={styles.buttons}>
-                  <GuardedActions actions={hostActions} container={inHeader} />
+                  {hostActions ? <GuardedActions actions={hostActions} container={inHeader} /> : null}
                   {larger}
                 </span>
-              ) : (
-                larger
-              )}
+              ) : null}
             </CardAction>
           ) : null}
-          {!withBadge && !hostActions && larger ? <CardAction>{larger}</CardAction> : null}
         </CardHeader>
       ) : null}
       <CardContent className={styles.body}>

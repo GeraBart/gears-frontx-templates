@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { CellFrame, DEFAULT_FRAME_TEXTS, type CellAction, type CellState } from './CellFrame';
+import { CellFrame, DEFAULT_FRAME_TEXTS, type CellAction, type CellState, type LargerView } from './CellFrame';
 
 describe('CellFrame', () => {
   it('announces the loader as a status and marks the cell busy', () => {
@@ -137,8 +137,9 @@ describe('CellFrame', () => {
       expect(badge.className).toContain('description');
       // The badge and the larger-view button stand in one group after the title, so the description takes no line of its own.
       const larger = screen.getByRole('button', { name: 'Open Orders larger' });
-      expect(badge.parentElement).toBe(larger.parentElement);
-      expect(badge.nextElementSibling).toBe(larger);
+      // The button keeps its own group after the badge: one tree position, also when the host's actions empty.
+      expect(badge.nextElementSibling).toBe(larger.parentElement);
+      expect(larger.parentElement!.parentElement).toBe(badge.parentElement);
       expect(badge.parentElement!.previousElementSibling?.textContent).toBe('Orders');
       expect(badge.parentElement!.parentElement!.children).toHaveLength(2);
     });
@@ -587,6 +588,23 @@ describe('CellFrame', () => {
       // The kit's generated ids differ between two renders; the markup is otherwise the same.
       const markup = (element: HTMLElement) => element.innerHTML.replace(/base-ui-[\w-]+/g, 'id');
       expect(markup(container)).toBe(markup(plain.container));
+    });
+
+    it('keeps the open larger view open when the host actions empty and fill again', async () => {
+      const user = userEvent.setup();
+      const rows = vi.fn();
+      const actions: CellAction[] = [{ id: 'rows', label: 'Rows', onSelect: rows }];
+      const largerView: LargerView = { title: 'Orders by day', state: 'shown', content: <p>large chart</p> };
+      const { rerender } = render(<CellFrame title="Orders" state="shown" actions={actions} largerView={largerView} />);
+      await user.click(screen.getByRole('button', { name: 'Open Orders larger' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Orders by day' });
+      // The dialog must keep its tree position across an emptied list, or React would unmount it and it would close.
+      rerender(<CellFrame title="Orders" state="shown" actions={[]} largerView={largerView} />);
+      expect(screen.getByRole('dialog', { name: 'Orders by day' })).toBe(dialog);
+      expect(within(dialog).getByText('large chart')).toBeTruthy();
+      rerender(<CellFrame title="Orders" state="shown" actions={actions} largerView={largerView} />);
+      expect(screen.getByRole('dialog', { name: 'Orders by day' })).toBe(dialog);
+      expect(rows).not.toHaveBeenCalled();
     });
 
     it('opens the tooltip of an icon action in the open larger view inside the larger view\'s container', async () => {
