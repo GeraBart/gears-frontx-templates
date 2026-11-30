@@ -236,6 +236,8 @@ export function hashBuildReport(file) {
   if (report === null || typeof report !== 'object' || Array.isArray(report)) return hashFile(file);
   for (const field of REPORT_MEASUREMENTS) delete report[field];
   if (Array.isArray(report.sharedSet?.packages)) {
+    // `reachedAs` records the install layout (link, install, closure member),
+    // which differs between a linked and an installed checkout by definition.
     report.sharedSet.packages = report.sharedSet.packages.map(({ reachedAs: _layout, ...rest }) => rest);
   }
   return createHash('sha256').update(JSON.stringify(report)).digest('hex');
@@ -362,8 +364,11 @@ function resolveDependencyDir(from, name) {
  * (`dependencies` and `optionalDependencies`) placed in the copy's
  * `node_modules`, each linked to the folder it resolves to from the
  * linked package, so the copy loads what an install of the package
- * would. A link to a template root — the consumer itself or its sibling
- * template — stays: it is not a package an install would place.
+ * would. A dependency that is itself a workspace link is linked to its
+ * installed copy, not to the workspace folder: every target and dependency
+ * is resolved first and the links are replaced in a second pass. A link to
+ * a template root — the consumer itself or its sibling template — stays: it
+ * is not a package an install would place.
  *
  * @param {string} root
  * @returns {string[]} the replaced link paths, relative to `root`.
@@ -371,6 +376,8 @@ function resolveDependencyDir(from, name) {
 export function installLinkedPackages(root) {
   /** @type {string[]} */
   const replaced = [];
+  /** @type {Array<{ link: string, target: string, realTarget: string, installedAt: string, template: string, entries: string[], dependencies: Array<{ name: string, resolved: string }> }>} */
+  const planned = [];
   for (const dir of [SHELL_DIR, MFE_TEMPLATE_DIR]) {
     const nm = path.join(root, dir, 'node_modules');
     if (!existsSync(nm)) continue;
@@ -395,26 +402,45 @@ export function installLinkedPackages(root) {
       const entries = Array.isArray(pkg.files)
         ? pkg.files
         : readdirSync(target).filter((n) => n !== 'node_modules' && n !== 'package.json');
-      unlinkSync(link);
-      mkdirSync(link, { recursive: true });
-      cpSync(path.join(target, 'package.json'), path.join(link, 'package.json'));
-      for (const entry of entries) {
-        const src = path.join(target, entry);
-        if (existsSync(src)) cpSync(src, path.join(link, entry), { recursive: true, verbatimSymlinks: true });
-      }
       const ownDependencies = [
         ...Object.keys(pkg.dependencies ?? {}),
         ...Object.keys(pkg.optionalDependencies ?? {}),
       ];
-      for (const dependency of ownDependencies) {
-        const resolved = resolveDependencyDir(target, dependency);
-        if (!resolved) continue;
-        const place = path.join(link, 'node_modules', dependency);
-        mkdirSync(path.dirname(place), { recursive: true });
-        symlinkSync(path.relative(realpathSync(path.dirname(place)), resolved), place, 'dir');
-      }
-      replaced.push(path.relative(root, link));
+      // Every dependency is resolved before any link is replaced, so what a
+      // dependency resolves to does not depend on the order of replacement.
+      const dependencies = ownDependencies.flatMap((name) => {
+        const resolved = resolveDependencyDir(target, name);
+        return resolved ? [{ name, resolved }] : [];
+      });
+      planned.push({
+        link,
+        target,
+        realTarget: realpathSync(target),
+        installedAt: path.join(realpathSync(path.dirname(link)), path.basename(link)),
+        template: dir,
+        entries,
+        dependencies,
+      });
     }
+  }
+  for (const { link, target, entries, dependencies, template } of planned) {
+    unlinkSync(link);
+    mkdirSync(link, { recursive: true });
+    cpSync(path.join(target, 'package.json'), path.join(link, 'package.json'));
+    for (const entry of entries) {
+      const src = path.join(target, entry);
+      if (existsSync(src)) cpSync(src, path.join(link, entry), { recursive: true, verbatimSymlinks: true });
+    }
+    for (const { name, resolved } of dependencies) {
+      // A dependency that is itself a workspace link maps to its installed
+      // copy in the same template (any template's when that one has none).
+      const copies = planned.filter((p) => p.realTarget === resolved);
+      const copy = copies.find((p) => p.template === template) ?? copies[0];
+      const place = path.join(link, 'node_modules', name);
+      mkdirSync(path.dirname(place), { recursive: true });
+      symlinkSync(path.relative(realpathSync(path.dirname(place)), copy ? copy.installedAt : resolved), place, 'dir');
+    }
+    replaced.push(path.relative(root, link));
   }
   return replaced;
 }

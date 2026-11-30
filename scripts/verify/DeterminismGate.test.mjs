@@ -586,6 +586,33 @@ describe('DeterminismGate — checkout helpers', () => {
     expect(existsSync(path.join(realpathSync(path.join(installed, 'hoisted')), '..', 'beside', 'index.js'))).toBe(true);
   });
 
+  it.each([
+    ['the dependent sorts first', 'a', 'b'],
+    ['the dependent sorts last', 'z', 'b'],
+  ])('installLinkedPackages links a dependency that is itself a workspace link to its installed copy (%s)', (_name, dependent, dependency) => {
+    const root = makeRoot();
+    const shell = path.join(root, 'template-shell');
+    const nm = path.join(shell, 'node_modules', '@s');
+    mkdirSync(nm, { recursive: true });
+    writeFileSync(path.join(shell, 'package.json'), '{}');
+    writeFileSync(path.join(shell, 'frontx-template.json'), '{}');
+    for (const name of [dependent, dependency]) {
+      const pkg = path.join(shell, 'packages', name);
+      mkdirSync(path.join(pkg, 'dist'), { recursive: true });
+      const dependencies = name === dependent ? { [`@s/${dependency}`]: '1.0.0' } : {};
+      writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: `@s/${name}`, files: ['dist'], dependencies }));
+      writeFileSync(path.join(pkg, 'dist', 'index.js'), name);
+      symlinkSync(`../../packages/${name}`, path.join(nm, name));
+    }
+
+    installLinkedPackages(root);
+
+    const viaDependent = path.join(nm, dependent, 'node_modules', '@s', dependency);
+    expect(lstatSync(path.join(nm, dependency)).isSymbolicLink()).toBe(false);
+    expect(realpathSync(viaDependent)).toBe(realpathSync(path.join(nm, dependency)));
+    expect(readFileSync(path.join(viaDependent, 'dist', 'index.js'), 'utf-8')).toBe(dependency);
+  });
+
   it('setupSteps builds the shell packages and each template-mfe package with a build script', () => {
     const root = makeRoot();
     mkdirSync(path.join(root, 'template-mfe', 'packages', 'plugin'), { recursive: true });
