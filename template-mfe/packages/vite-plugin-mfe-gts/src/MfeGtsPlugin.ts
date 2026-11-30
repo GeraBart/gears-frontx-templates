@@ -64,6 +64,7 @@ import { LineEditSourceMap, type LineEditMap } from './LineEditSourceMap';
 import { MfeBuildReport } from './MfeBuildReport';
 import { MfeGtsBuildState } from './MfeGtsBuildState';
 import { MfeManifestEnricher } from './MfeManifestEnricher';
+import { MfeShareConfig } from './MfeShareConfig';
 import { OwnChunkContentHash } from './OwnChunkContentHash';
 import { SharedImportCheck } from './SharedImportCheck';
 import { ExposeListComposer } from './ExposeListComposer';
@@ -262,25 +263,27 @@ export class MfeGtsPlugin {
     // One effective selection feeds the resolver, the `external`
     // decision and the producer: the `exclude` option and `mfe.json`'s
     // `share.exclude` union into it; `include` with either fails.
-    const optedOut = [
-      ...(this.options.exclude ?? []),
-      ...MfeGtsPlugin.readShareExclude(root),
-    ];
+    const shareConfig = MfeShareConfig.read(root);
+    const optedOut = [...(this.options.exclude ?? []), ...shareConfig.exclude];
     // A declared package with no runtime JavaScript entry (a webfont or
     // stylesheet package) has nothing a shared unit could carry: it is
     // never shared, so its files stay assets this build handles itself.
-    // An explicit `include` list is the whole declaration of intent.
+    // It is not an author's opt-out: a shared package that peers on it
+    // does not fail the dependent check. An explicit `include` list is
+    // the whole declaration of intent.
     const nonRuntime =
       this.options.include === undefined
         ? MfeGtsPlugin.nonRuntimeDeclaredDeps(root, optedOut)
         : [];
     state.selection = new SharedSetSelection({
       include: this.options.include,
-      exclude: [...new Set([...optedOut, ...nonRuntime])],
+      exclude: optedOut,
+      neverShared: nonRuntime,
     });
     const resolver = new SharedSetResolver(root, {
       exclude: state.selection.exclude,
       include: state.selection.include,
+      neverShared: state.selection.neverShared,
     });
     const resolved = resolver.resolve();
     if (!resolved.ok) throw new Error(resolved.message);
@@ -306,7 +309,7 @@ export class MfeGtsPlugin {
         isShared: (name) => sharing.sharesRoot(name),
         exclude: [
           ...(this.options.barrelRewriteExclude ?? []),
-          ...MfeGtsPlugin.readBarrelRewriteExclude(root),
+          ...shareConfig.barrelRewriteExclude,
         ],
       }),
       ledger: state.barrelLedger,
@@ -1277,6 +1280,7 @@ export class MfeGtsPlugin {
             outputDir: sharedDir,
             exclude: state.selection?.exclude,
             include: state.selection?.include,
+            neverShared: state.selection?.neverShared,
             consumerSpecifiers,
             stageTimer: state.stageTimer,
             cacheDir:
@@ -1353,7 +1357,6 @@ export class MfeGtsPlugin {
     return enriched;
   }
 
-  /** `share.exclude` from the MFE's `mfe.json`, if any. */
   /**
    * The declared dependencies (`exclude` aside) that are installed but
    * have no runtime JavaScript entry (`RuntimeEntryDetector`). An
@@ -1387,28 +1390,5 @@ export class MfeGtsPlugin {
       }
     }
     return out;
-  }
-
-  private static readShareExclude(root: string): string[] {
-    const file = path.join(root, 'mfe.json');
-    if (!fs.existsSync(file)) return [];
-    try {
-      const json = JSON.parse(fs.readFileSync(file, 'utf-8')) as MfeJson;
-      return json.share?.exclude ?? [];
-    } catch {
-      return [];
-    }
-  }
-
-  /** `share.barrelRewrite.exclude` from the MFE's `mfe.json`, if any. */
-  private static readBarrelRewriteExclude(root: string): string[] {
-    const file = path.join(root, 'mfe.json');
-    if (!fs.existsSync(file)) return [];
-    try {
-      const json = JSON.parse(fs.readFileSync(file, 'utf-8')) as MfeJson;
-      return json.share?.barrelRewrite?.exclude ?? [];
-    } catch {
-      return [];
-    }
   }
 }

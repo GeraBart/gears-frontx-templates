@@ -139,7 +139,10 @@ function disablingOnFailure(
     // or domain another package registered. A package that registers the id
     // after this one failed takes it over (`claim`), so the manifests' order
     // never decides whether its extensions run.
-    const declared = [...(config?.entries ?? []), ...(config?.domains ?? [])].map((item) => item.id);
+    const declared = [config?.entries, config?.domains]
+      .flatMap((items): unknown[] => (Array.isArray(items) ? items : []))
+      .map((item) => (item as { id?: unknown } | null)?.id)
+      .filter((id): id is string => typeof id === 'string');
     for (const id of declared) {
       const owner = run.registeredBy.get(id);
       if (hostOwnsDomain(registry, id) || (owner !== undefined && owner !== packageId)) continue;

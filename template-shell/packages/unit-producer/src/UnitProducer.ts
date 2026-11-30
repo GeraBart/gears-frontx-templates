@@ -146,6 +146,8 @@ export interface UnitProducerOptions {
   exclude?: readonly string[];
   /** The `include` option (mutually exclusive with `exclude`). */
   include?: readonly string[];
+  /** Packages that are never shared (no runtime JavaScript entry). */
+  neverShared?: readonly string[];
   declaredVersions?: ReadonlyMap<string, string>;
   consumerSpecifiers?: readonly string[];
   /**
@@ -384,6 +386,7 @@ export class UnitProducer {
     const resolver = new SharedSetResolver(this.packageRoot, {
       exclude: this.options.exclude,
       include: this.options.include,
+      neverShared: this.options.neverShared,
       declaredVersions: this.options.declaredVersions,
     });
     const resolveSharedSet = () => resolver.resolve();

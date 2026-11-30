@@ -7,10 +7,10 @@
  * when nothing exists). Prints each removed path; prints a one-line "none
  * found" note when the walk removed nothing.
  *
- * Invoked as `npm run cache:clear` (templates root), `node ../scripts/clear-unit-cache.mjs --dir=.`
- * (template-shell, scoped to `template-shell`), and
- * `node ../../../../scripts/clear-unit-cache.mjs --dir=.` inside each
- * `template-mfe/src-app/mfe_packages/*` fixture's `build:clean` script.
+ * Invoked as `npm run cache:clear` (templates root). The producer keeps one
+ * cache per workspace, at the workspace root, so a `--dir` inside a workspace
+ * also clears the cache of the workspace that encloses it. Each MFE package
+ * and the shell carry their own `cache:clear` script for their workspace.
  *
  * It changes no package version and deletes only build caches, never git
  * state.
@@ -45,7 +45,7 @@ if (isEntryPoint) {
   const root = opts.dir
     ? path.resolve(opts.dir)
     : path.resolve(fileURLToPath(import.meta.url), '..', '..');
-  const clear = new ClearUnitCache({ root });
+  const clear = new ClearUnitCache({ root, includeWorkspaceRoot: true });
   clear
     .run()
     .then((count) => {

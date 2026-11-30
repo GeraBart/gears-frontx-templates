@@ -137,4 +137,58 @@ describe('vitePluginMfeGts shared-set options', () => {
       configure(makeMfe(), { include: ['declared-lib'], exclude: ['ws-lib'] })
     ).toThrow(/"include" and "exclude" are mutually exclusive/);
   });
+
+  it('shares a package whose dependent peers on a CSS-only package, without naming an exclude', () => {
+    const root = makeMfe();
+    writePkg(root, {
+      name: 'mfe',
+      dependencies: { 'declared-lib': '1.0.0', 'kit2-fx': '1.0.0', '@acme-fx/tokens': '1.0.0' },
+    });
+    const kit = join(root, 'node_modules', 'kit2-fx');
+    writePkg(kit, {
+      name: 'kit2-fx',
+      version: '1.0.0',
+      peerDependencies: { '@acme-fx/tokens': '^1.0.0' },
+    });
+    writeFileSync(join(kit, 'index.js'), 'export {};\n');
+    const tokens = join(root, 'node_modules', '@acme-fx', 'tokens');
+    writePkg(tokens, { name: '@acme-fx/tokens', version: '1.0.0', main: 'tokens.css' });
+    writeFileSync(join(tokens, 'tokens.css'), ':root{}\n');
+    const { external } = configure(root);
+    expect(external!('kit2-fx', SOURCE, false)).toBe(true);
+    expect(external!('@acme-fx/tokens', SOURCE, false)).toBe(false);
+  });
+
+  it('still rejects an author-written exclude that a shared package depends on', () => {
+    const root = makeMfe();
+    writePkg(root, {
+      name: 'mfe',
+      dependencies: { 'declared-lib': '1.0.0', 'kit2-fx': '1.0.0' },
+    });
+    const kit = join(root, 'node_modules', 'kit2-fx');
+    writePkg(kit, { name: 'kit2-fx', version: '1.0.0', dependencies: { 'declared-lib': '1.0.0' } });
+    writeFileSync(join(kit, 'index.js'), 'export {};\n');
+    expect(() => configure(root, { exclude: ['declared-lib'] })).toThrow(/cannot be excluded/);
+  });
+
+  it('rejects a mfe.json share.exclude that is not a list of names, naming the file', () => {
+    const root = makeMfe();
+    writeFileSync(join(root, 'mfe.json'), JSON.stringify({ share: { exclude: 'react' } }));
+    expect(() => configure(root)).toThrow(/mfe\.json.*share\.exclude/s);
+  });
+
+  it('rejects a mfe.json share.barrelRewrite.exclude that is not a list of names', () => {
+    const root = makeMfe();
+    writeFileSync(
+      join(root, 'mfe.json'),
+      JSON.stringify({ share: { barrelRewrite: { exclude: [1] } } })
+    );
+    expect(() => configure(root)).toThrow(/mfe\.json.*share\.barrelRewrite\.exclude/s);
+  });
+
+  it('rejects a mfe.json that is not valid JSON, naming the file', () => {
+    const root = makeMfe();
+    writeFileSync(join(root, 'mfe.json'), '{ not json');
+    expect(() => configure(root)).toThrow(/mfe\.json/);
+  });
 });

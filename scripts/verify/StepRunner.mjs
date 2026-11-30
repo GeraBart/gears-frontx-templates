@@ -102,6 +102,9 @@ export class StepRunner {
       cwd: desc.cwd,
       env: { ...process.env, ...(desc.env ?? {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
+      // Its own process group, so a timeout or hang takes down every
+      // process the step started, not only the direct child.
+      detached: true,
     });
     child.stdout.pipe(out);
     child.stderr.pipe(out);
@@ -132,7 +135,11 @@ export class StepRunner {
 
       const killChild = () => {
         try {
-          child.kill('SIGKILL');
+          if (process.platform !== 'win32' && child.pid !== undefined) {
+            process.kill(-child.pid, 'SIGKILL');
+          } else {
+            child.kill('SIGKILL');
+          }
         } catch {
           /* already dead */
         }

@@ -10,7 +10,7 @@ import {
   WIDGETS_HOST_EXTENSION_ID,
   menuItemTestId,
 } from './extensionIds.mjs';
-import { SHELL_PORT, fixturePorts } from './ports.mjs';
+import { SHELL_PORT } from './ports.mjs';
 import { waitForMountedScreen } from './mountedScreen';
 
 const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
@@ -35,8 +35,14 @@ declare global {
 
 const SHELL = `${scheme}://localhost:${SHELL_PORT}`;
 const MFE_PACKAGES = path.resolve('template-mfe', 'src-app', 'mfe_packages');
-/** The origins the fixture MFEs are served from, read from their own manifests. */
-const FIXTURE_PORTS = new RegExp(`localhost:(${fixturePorts(MFE_PACKAGES).join('|')})`);
+
+/** The port a fixture MFE is served from, read from its own manifest. */
+function fixturePort(packageName: string): number {
+  const authored = JSON.parse(
+    fs.readFileSync(path.join(MFE_PACKAGES, packageName, 'mfe.json'), 'utf-8'),
+  );
+  return Number(new URL(authored.manifest.remoteEntry).port);
+}
 
 /** The blank home screen is served by the `_blank-mfe` fixture. */
 const BLANK_MFE_MANIFEST = path.resolve(
@@ -243,23 +249,31 @@ test('a shared unit containing a literal dynamic import() resolves it on demand'
   // The @gears-frontx/mfes units carry a literal `import(` (the dynamic
   // module ops the lazy-chunk path runs through). Mounting a nested-host
   // screen (demo-mfe widgets host drives the widgets domain) exercises
-  // that unit's on-demand import in the browser.
+  // that unit's on-demand import in the browser: the widgets host loads
+  // each widget MFE's units from its own origin. The host logs a nested
+  // failure with `console.error`, so console errors and failed responses
+  // are collected beside page errors.
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  page.on('response', (r) => {
+    if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`);
+  });
   const { requests } = await instrument(page);
   await bootShell(page);
   const before = requests.length;
 
   await mount(page, WIDGETS_HOST_EXTENSION_ID);
-  // On-demand work happened after mount: lazy chunks or widget MFE units.
-  await expect
-    .poll(
-      () =>
-        requests
-          .slice(before)
-          .filter((u) => FIXTURE_PORTS.test(u) || /Elements-|lifecycle/.test(u)).length,
-      { timeout: 30_000 },
-    )
-    .toBeGreaterThan(0);
-  expect(errors.filter((e) => /resolve module specifier|dynamically imported/i.test(e))).toEqual([]);
+  // Both widget MFEs rendered: their units were fetched and ran.
+  await expect(page.getByTestId('widget-a-instance').first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-fixture-id="widgets-fixture-b"]').first()).toBeVisible({
+    timeout: 30_000,
+  });
+  for (const fixture of ['widgets-fixture-a', 'widgets-fixture-b']) {
+    const origin = new RegExp(`localhost:${fixturePort(fixture)}/`);
+    expect(requests.slice(before).filter((u) => origin.test(u)).length).toBeGreaterThan(0);
+  }
+  expect(errors).toEqual([]);
 });

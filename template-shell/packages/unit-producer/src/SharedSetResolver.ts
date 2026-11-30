@@ -59,6 +59,12 @@ export interface SharedSetResolverOptions {
    */
   exclude?: readonly string[];
   /**
+   * Packages that are never shared (no runtime JavaScript entry). They
+   * leave the derived set like an `exclude`, but a shared package that
+   * declares one is not an error.
+   */
+  neverShared?: readonly string[];
+  /**
    * The manifest's declared version per shared package name. When a name
    * is absent the bundled-vs-declared check is skipped for it (there is
    * no declaration to disagree with); the multiple-version check still
@@ -103,12 +109,14 @@ export type SharedSetResolution =
 export class SharedSetResolver {
   private readonly packageRoot: string;
   private readonly exclude: readonly string[];
+  private readonly neverShared: readonly string[];
   private readonly include?: readonly string[];
   private readonly declaredVersions?: ReadonlyMap<string, string>;
 
   constructor(packageRoot: string, options?: SharedSetResolverOptions) {
     this.packageRoot = packageRoot;
     this.exclude = options?.exclude ?? [];
+    this.neverShared = options?.neverShared ?? [];
     this.include = options?.include;
     this.declaredVersions = options?.declaredVersions;
   }
@@ -156,7 +164,7 @@ export class SharedSetResolver {
   /** Whether `name` (root or subpath) is removed by the `exclude` opt-out. */
   isExcluded(name: string): boolean {
     const root = SharedSetResolver.extractRootPackageName(name);
-    return this.exclude.some(
+    return [...this.exclude, ...this.neverShared].some(
       (e) => SharedSetResolver.extractRootPackageName(e) === root
     );
   }

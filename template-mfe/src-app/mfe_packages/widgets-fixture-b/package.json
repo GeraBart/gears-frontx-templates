@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite build && vite preview --port 3202",
     "build": "vite build",
-    "cache:clear": "node -e \"require('node:fs').rmSync('node_modules/.cache/frontx-unit-producer',{recursive:true,force:true})\"",
+    "cache:clear": "node -e \"const fs=require('node:fs'),path=require('node:path');const has=(d)=>fs.existsSync(path.join(d,'pnpm-workspace.yaml'))||(()=>{try{return JSON.parse(fs.readFileSync(path.join(d,'package.json'),'utf8')).workspaces!=null}catch{return false}})();let r=process.cwd();for(let d=r;;d=path.dirname(d)){if(has(d)){r=d;break}if(path.dirname(d)===d)break}fs.rmSync(path.join(r,'node_modules/.cache/frontx-unit-producer'),{recursive:true,force:true})\"",
     "build:clean": "npm run cache:clear && vite build",
     "type-check": "tsc --noEmit",
     "preview": "vite preview --port 3202",

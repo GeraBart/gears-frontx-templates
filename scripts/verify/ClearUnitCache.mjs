@@ -14,6 +14,7 @@
  * Core logic is exported for unit tests; only the thin CLI wrapper in
  * `scripts/clear-unit-cache.mjs` touches the process.
  */
+import { existsSync, readFileSync } from 'node:fs';
 import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -25,19 +26,56 @@ export const GRANDPARENT_SEGMENT = 'node_modules';
 
 export class ClearUnitCache {
   /**
+   * The workspace root enclosing `dir`, resolved as the producer's cache
+   * location is: the nearest ancestor (`dir` included) whose `package.json`
+   * declares `workspaces`, or that carries a `pnpm-workspace.yaml`; `dir`
+   * itself when there is none.
+   *
+   * @param {string} dir
+   * @returns {string}
+   */
+  static workspaceRootOf(dir) {
+    const start = path.resolve(dir);
+    for (let current = start; ; current = path.dirname(current)) {
+      if (ClearUnitCache.#declaresWorkspaces(current)) return current;
+      if (path.dirname(current) === current) return start;
+    }
+  }
+
+  /** @param {string} dir */
+  static #declaresWorkspaces(dir) {
+    if (existsSync(path.join(dir, 'pnpm-workspace.yaml'))) return true;
+    try {
+      const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf-8'));
+      return pkg.workspaces !== undefined && pkg.workspaces !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * @param {{
    *   root: string;
    *   log?: (line: string) => void;
    *   readdirFn?: typeof readdir;
    *   rmFn?: typeof rm;
-   * }} opts
+   *   includeWorkspaceRoot?: boolean;
+   * }} opts `includeWorkspaceRoot` also clears the cache at the root of the
+   * workspace enclosing `root`, where the plugins keep it.
    */
-  constructor({ root, log = (line) => console.log(line), readdirFn = readdir, rmFn = rm } = {}) {
+  constructor({
+    root,
+    log = (line) => console.log(line),
+    readdirFn = readdir,
+    rmFn = rm,
+    includeWorkspaceRoot = false,
+  } = {}) {
     if (!root) throw new Error('ClearUnitCache: root is required');
     this.root = root;
     this.log = log;
     this.readdirFn = readdirFn;
     this.rmFn = rmFn;
+    this.includeWorkspaceRoot = includeWorkspaceRoot;
   }
 
   /**
@@ -51,6 +89,13 @@ export class ClearUnitCache {
     /** @type {string[]} */
     const targets = [];
     await this.#collect(this.root, targets);
+    if (this.includeWorkspaceRoot) {
+      const workspace = ClearUnitCache.workspaceRootOf(this.root);
+      if (workspace !== path.resolve(this.root)) {
+        const cache = path.join(workspace, GRANDPARENT_SEGMENT, PARENT_SEGMENT, CACHE_SEGMENT);
+        if (existsSync(cache)) targets.push(cache);
+      }
+    }
     for (const target of targets) {
       await this.rmFn(target, { recursive: true, force: true });
       this.log(target);
