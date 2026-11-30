@@ -549,7 +549,8 @@ function LargerView({
   const { state, slot, retryable } = useWidget(root, dashboardId, widget, 'larger_view', failure, shared, values, runs, slotId, report);
   const shown = state === 'placing' ? 'shown' : state;
   const asked = targetStateOf(state);
-  useEffect(() => onState(asked), [asked, onState]);
+  // A layout effect, so the relay lands before paint: the header's actions must not describe a body that is no longer displayed.
+  useLayoutEffect(() => onState(asked), [asked, onState]);
   // Inside the dialog too, a retry keeps focus in place: on this wrapper while it loads, then on the new button or here.
   const focus = useRetryFocus(shown, retryable ? () => retry(slotId) : undefined);
   return (

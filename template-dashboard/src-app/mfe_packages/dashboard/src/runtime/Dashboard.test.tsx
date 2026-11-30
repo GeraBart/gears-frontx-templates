@@ -3400,6 +3400,7 @@ describe('actions from the host', () => {
     const dialog = await screen.findByRole('dialog');
     // The larger view's widget shows (it draws inside the dashboard's element, where the overlay mounts).
     await waitFor(() => expect(shownCount(container)).toBe(3), { timeout: 5000 });
+    // The relay is a layout effect, so it lands before paint; jsdom has no paint, and the asked sequence is all a test can pin.
     await waitFor(() => expect(asked.filter((target) => target.role === 'larger_view').at(-1)?.state).toBe('shown'), { timeout: 5000 });
     const action = within(dialog).getByRole('button', { name: 'Rows of the larger view' });
     const ofLarger = asked.filter((target) => target.role === 'larger_view');
