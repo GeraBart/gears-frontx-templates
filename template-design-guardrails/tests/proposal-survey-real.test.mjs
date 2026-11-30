@@ -270,6 +270,18 @@ describe('survey-app.mjs reads a quoted variables key and blocks a variables key
   });
 });
 
+describe('survey-app.mjs picks the theme file by a default: true outside comments', () => {
+  it.each([
+    ['a line comment', "// Not the default: true theme lives in default.ts\nexport const aTheme = { id: 'a', appearance: 'light', variables: { '--primary': '#00ff00' } };\n"],
+    ['a block comment', "/* default: true */\nexport const aTheme = { id: 'a', appearance: 'light', variables: { '--primary': '#00ff00' } };\n"],
+  ])('passes over a file sorted first that says default: true only in %s and reads the real default file', (what, source) => {
+    const root = edit(realApp(), 'src-app/app/themes/default.ts', '  variables: {\n', "  variables: {\n    '--primary': '#ff0000',\n");
+    writeFileSync(path.join(root, 'src-app/app/themes/a-theme.ts'), source);
+    const result = survey.survey(root);
+    expect([result.lookSources.theme, result.look.accent, result.lookFrom.accent]).toEqual(['src-app/app/themes/default.ts', '#ff0000', 'src-app/app/themes/default.ts --primary']);
+  });
+});
+
 const BLOCKED = 'src-app/app/themes/default.ts spreads brand from @acme/palette, which the survey does not read: the colours of the theme are not known';
 /** A theme whose colours are not known: it spreads an object from a package. */
 const blockedTheme = (root, more = '') => themeWith(root, `...brand${more}`, "import { brand } from '@acme/palette';\n");

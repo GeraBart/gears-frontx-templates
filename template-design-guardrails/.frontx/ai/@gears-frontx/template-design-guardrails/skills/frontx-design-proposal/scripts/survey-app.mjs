@@ -1277,21 +1277,21 @@ function themeObject(code) {
 }
 
 /**
- * The active theme: the first file (by name) under src-app/app/themes whose text says default: true, read from the
- * variables object of its theme object (themeObject, readVariables), comments stripped: from names the file each value
- * comes from, unread the names built in code, blocked why the colours are not known when a spread cannot be followed,
- * the variables are not an object literal, the file holds no theme object that says default: true, or which object is
- * the theme is ambiguous (themeObject).
+ * The active theme: the first file (by name) under src-app/app/themes whose text outside comments says default: true,
+ * read from the variables object of its theme object (themeObject, readVariables), comments stripped: from names the
+ * file each value comes from, unread the names built in code, blocked why the colours are not known when a spread cannot
+ * be followed, the variables are not an object literal or are set in a form the survey does not read, the file holds no
+ * theme object that says default: true, or which object is the theme is ambiguous (themeObject).
  */
 function readActiveTheme(root) {
   const dir = path.join(root, 'src-app/app/themes');
   const names = list(dir)?.map((e) => e.name);
   if (!names) return null;
   const files = names.sort().filter((n) => /\.ts$/.test(n) && !/\.test\.ts$/.test(n)).map((n) => path.join(dir, n));
-  const file = files.find((f) => /\bdefault:\s*true\b/.test(read(f)));
+  // Comments stripped, as themeObject reads the file: a default: true only in a comment passes on to the next file.
+  let code = '';
+  const file = files.find((f) => /\bdefault:\s*true\b/.test(code = stripComments(read(f))));
   if (!file) return null;
-  const text = read(file);
-  const code = stripComments(text);
   const variables = new Map();
   const from = new Map();
   const unread = new Map();
