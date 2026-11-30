@@ -1484,6 +1484,18 @@ describe('check-proposal.mjs refuses what would load or run anything', () => {
     expect(findings(html)).toEqual([`[mark] the logo definition (svg.brand-defs) carries id="${id}", which points outside the page or runs code`]);
   });
 
+  // Each <use> a browser expands into its target's subtree, so uses of uses across nested levels draw a number of shapes
+  // that grows as a power of the depth. The survey refuses a logo of more than 16; the check holds the same cap itself,
+  // also with no survey.json beside the page.
+  it('refuses a logo definition of more than 16 <use> elements across nested levels, with no survey.json', () => {
+    const logoPage = readFileSync(path.join(skill, 'assets/proposals/docs-redesign/r1/proposal.html'), 'utf8');
+    // Eight levels of symbols, each drawing the next twice: 16 uses, and one more in the last row.
+    const levels = (extra) => Array.from({ length: 8 }, (_, k) => `<symbol id="s${k}">${`<use href="#s${k + 1}"/>`.repeat(k === 7 ? 2 + extra : 2)}</symbol>`).join('');
+    const defs = (extra) => logoPage.replaceOrFail('<path d="M10 10h12v12H10z"/></symbol>', `<use href="#s0"/></symbol>${levels(extra)}<symbol id="s8"><path d="M10 10h12v12H10z"/></symbol>`);
+    expect(findings(defs(-1))).toEqual([]);
+    expect(findings(defs(0))).toEqual(['[mark] the logo definition (svg.brand-defs) holds 17 <use> elements, more than the 16 the survey allows: a browser draws the target of each use, so uses of uses draw shapes without bound']);
+  });
+
   it('accepts an https link to the tracker issue in the top bar\'s page facts only', () => {
     const facts = swap('revision <code>r1</code>, 2026-11-20</span>', 'revision <code>r1</code>, 2026-11-20, <a href="https://tracker.example/issues/1">issue 1</a></span>');
     expect(findings(facts)).toEqual([]);

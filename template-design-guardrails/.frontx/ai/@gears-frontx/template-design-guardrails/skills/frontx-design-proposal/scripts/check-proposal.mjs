@@ -1493,9 +1493,18 @@ function checkClean(mark, at, add) {
   }
 }
 
-/** The logo defined once: clean, and with survey.json beside the page the survey's own (brandDefs). */
+/**
+ * The most <use> elements the logo definition may hold: the same cap as SVG_USE_CAP in survey-app.mjs (sanitizeSvg),
+ * which refuses a logo of more. A browser draws the target of each use, so uses of uses across nested levels grow as a
+ * power of the depth; the check holds the cap itself, also when no survey.json lies beside the page.
+ */
+const BRAND_USE_CAP = 16;
+
+/** The logo defined once: clean, within the survey's cap of <use> elements, and with survey.json beside the page the survey's own (brandDefs). */
 function checkBrandSymbol(symbol, survey, add) {
   checkClean(symbol.parent, 'the logo definition (svg.brand-defs)', add);
+  const uses = find(symbol.parent, (n) => n.tag === 'use').length;
+  if (uses > BRAND_USE_CAP) add('mark', `the logo definition (svg.brand-defs) holds ${uses} <use> elements, more than the ${BRAND_USE_CAP} the survey allows: a browser draws the target of each use, so uses of uses draw shapes without bound`);
   if (survey && 'brandDefs' in survey) {
     const theirs = survey.brandDefs ? find(parseHtml(survey.brandDefs), (n) => n.tag === 'symbol')[0] : null;
     if (!theirs) add('mark', 'survey.json defines no logo (brandDefs is null); remove svg.brand-defs and paste brandHtml');

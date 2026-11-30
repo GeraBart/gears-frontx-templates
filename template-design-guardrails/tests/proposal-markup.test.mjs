@@ -389,6 +389,7 @@ describe('check-proposal.mjs reads a page in time linear in its length', { timeo
     ['answer group inputs that are no radio', 1000, before(tasks, '<label class="pick"><input type="radio" name="q1" value="Anyone on the team"', (i) => `<input type="checkbox" name="q1" value="x${i}">`)],
     ['answer group radios of a coded type', 1000, before(tasks, '<label class="pick"><input type="radio" name="q1" value="Anyone on the team"', (i) => `<input type="RADI&#79;" name="q1" value="x${i}" data-say="One more ready answer in a coded type.">`)],
     ['an input type of many coded letters in an answer group', 40000, (n) => tasks.replaceOrFail('<label class="pick"><input type="radio" name="q1"', `<input type="${'&#82;'.repeat(n)}" name="q1"><label class="pick"><input type="radio" name="q1"`)],
+    ['uses in the logo definition', 1000, before(readFileSync(path.join(skill, 'assets/proposals/docs-redesign/r1/proposal.html'), 'utf8'), '</symbol></svg>', () => '<use href="#brand-mark"/>')],
     ['pin references into a drawing of many pins', 1000, (n) => atEnd(`<figure class="drawing" id="zz"><div class="canvas"><div class="d-app"><div class="d-side"></div>${'<span data-note="1"></span>'.repeat(n)}</div></div></figure>${'<a class="pinref" href="#zz" data-n="1">1</a>'.repeat(n)}`)],
   ])('%s', (what, n, build) => {
     expectLinear((size) => check.checkPage(build(size)), n, what);
