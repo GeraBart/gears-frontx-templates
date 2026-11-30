@@ -22,6 +22,17 @@
  *   writes nothing further to stdout — so every build was killed. CPU-based
  *   hang detection lets that work run as long as the process tree is busy.
  *
+ * A third path covers the runner's own interruption. Each step runs in its
+ * own process group, so a Ctrl-C or SIGTERM aimed at the runner would not
+ * reach it and would leave the step's processes (a Playwright run's
+ * webServer and browsers among them) behind. While a step runs, the runner
+ * forwards SIGINT and SIGTERM to the step's process group as SIGTERM, which
+ * lets the step tear down its own children (Playwright does), and sends
+ * SIGKILL to the group after `killGraceMs`. It resolves with `exitCode: null`,
+ * `reason: 'interrupted'`, sweeps what is left of the group with SIGKILL, and
+ * re-raises the signal on itself once its handlers are removed, so the
+ * interrupted runner ends the way the signal ends it.
+ *
  * The result's `exitCode` is the process exit status when it exited on its
  * own, or `null` when the runner killed it. `reason` is set only on kill
  * paths. The orchestrator treats any `exitCode !== 0` (including `null`) as
@@ -41,6 +52,10 @@ export const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 export const DEFAULT_HANG_MS = 5 * 60 * 1000;
 /** How often the hang watcher re-samples log size and CPU time. */
 export const DEFAULT_POLL_MS = 1000;
+/** How long an interrupted step has to tear down after SIGTERM before SIGKILL. */
+export const DEFAULT_KILL_GRACE_MS = 10 * 1000;
+/** The signals that interrupt the runner and are forwarded to a running step. */
+const FORWARDED_SIGNALS = Object.freeze(['SIGINT', 'SIGTERM']);
 
 export class StepRunner {
   /**
@@ -54,6 +69,9 @@ export class StepRunner {
    *   mkdirFn?: (dir: string) => void;
    *   cpuSampler?: (pid: number) => Promise<number>;
    *   logSizeFn?: (logPath: string) => number;
+   *   killGraceMs?: number;
+   *   signalSource?: Pick<NodeJS.Process, 'on' | 'off'>;
+   *   reRaise?: (signal: NodeJS.Signals) => void;
    * }} opts
    */
   constructor({
@@ -66,6 +84,9 @@ export class StepRunner {
     mkdirFn = (dir) => mkdirSync(dir, { recursive: true }),
     cpuSampler = defaultCpuSampler,
     logSizeFn = defaultLogSize,
+    killGraceMs = DEFAULT_KILL_GRACE_MS,
+    signalSource = process,
+    reRaise = (signal) => process.kill(process.pid, signal),
   } = {}) {
     if (!logDir) throw new Error('StepRunner: logDir is required');
     this.logDir = logDir;
@@ -77,6 +98,9 @@ export class StepRunner {
     this.mkdirFn = mkdirFn;
     this.cpuSampler = cpuSampler;
     this.logSizeFn = logSizeFn;
+    this.killGraceMs = killGraceMs;
+    this.signalSource = signalSource;
+    this.reRaise = reRaise;
   }
 
   /**
@@ -119,18 +143,54 @@ export class StepRunner {
       let pollTimer;
       let lastLogSize = -1;
       let lastCpu = -1;
+      /** @type {NodeJS.Signals | undefined} */
+      let interruptedBy;
+      /** @type {NodeJS.Timeout | undefined} */
+      let graceTimer;
 
       const finish = (exitCode, reason) => {
         if (settled) return;
         settled = true;
+        for (const signal of FORWARDED_SIGNALS) this.signalSource.off(signal, onSignal);
+        if (graceTimer) clearTimeout(graceTimer);
         if (timeoutTimer) clearTimeout(timeoutTimer);
         if (hangTimer) clearTimeout(hangTimer);
         if (pollTimer) clearTimeout(pollTimer);
-        out.end();
         result.exitCode = exitCode;
         result.durationMs = this.now() - startedAt;
         if (reason) result.reason = reason;
+        if (interruptedBy !== undefined) {
+          const signal = interruptedBy;
+          out.end(() => {
+            resolve(result);
+            this.reRaise(signal);
+          });
+          return;
+        }
+        out.end();
         resolve(result);
+      };
+
+      // Interruption of the runner: SIGTERM to the step's process group so
+      // the step tears down its own children, SIGKILL after the grace.
+      const onSignal = (signal) => {
+        if (settled || interruptedBy !== undefined) return;
+        interruptedBy = signal;
+        signalGroup('SIGTERM');
+        graceTimer = setTimeout(() => signalGroup('SIGKILL'), this.killGraceMs);
+      };
+      for (const signal of FORWARDED_SIGNALS) this.signalSource.on(signal, onSignal);
+
+      const signalGroup = (signal) => {
+        try {
+          if (process.platform !== 'win32' && child.pid !== undefined) {
+            process.kill(-child.pid, signal);
+          } else {
+            child.kill(signal);
+          }
+        } catch {
+          /* already dead */
+        }
       };
 
       const killChild = () => {
@@ -191,6 +251,12 @@ export class StepRunner {
 
       child.on('exit', (code, signal) => {
         if (settled) return;
+        if (interruptedBy !== undefined) {
+          // The step is down; sweep whatever is left of its group.
+          signalGroup('SIGKILL');
+          finish(null, 'interrupted');
+          return;
+        }
         // signal set ⇒ we killed it (timeout/hung). Resolve null in that case.
         finish(signal ? null : code);
       });

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
+import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { StepRunner, defaultCpuSampler } from './StepRunner.mjs';
 
@@ -80,6 +81,75 @@ describe('StepRunner', () => {
     const survived = await alive();
     if (survived) process.kill(pid, 'SIGKILL');
     expect(survived).toBe(false);
+  });
+
+  describe('an interrupted runner', () => {
+    const grandchildSource =
+      "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)";
+    const parentSource = (pidFile, ignoreSigterm) =>
+      "const { spawn } = require('child_process');" +
+      (ignoreSigterm ? "process.on('SIGTERM', () => {});" : '') +
+      `spawn(process.execPath, ['-e', ${JSON.stringify(grandchildSource)}, ${JSON.stringify(pidFile)}], { stdio: 'ignore' });` +
+      "console.log('ready'); setInterval(() => {}, 1000)";
+
+    async function waitFor(condition) {
+      for (let i = 0; i < 200; i++) {
+        if (condition()) return;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      throw new Error('condition not reached');
+    }
+
+    const gone = async (pid) => {
+      for (let i = 0; i < 60; i++) {
+        try {
+          process.kill(pid, 0);
+        } catch {
+          return true;
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      process.kill(pid, 'SIGKILL');
+      return false;
+    };
+
+    it.each([
+      ['SIGINT', false],
+      ['SIGTERM', false],
+      ['SIGTERM', true],
+    ])('forwards %s to the step process group (step ignores SIGTERM: %s) and takes the whole group down', async (signal, ignoreSigterm) => {
+      const root = makeRoot();
+      const pidFile = path.join(root, 'grandchild.pid');
+      const source = new EventEmitter();
+      const raised = [];
+      const runner = new StepRunner({
+        logDir: path.join(root, 'logs'),
+        timeoutMs: 60000,
+        hangMs: 60000,
+        pollMs: 50,
+        killGraceMs: 300,
+        signalSource: source,
+        reRaise: (sig) => raised.push(sig),
+      });
+      const pending = runner.run({ step: 'interrupted', command: ['node', '-e', parentSource(pidFile, ignoreSigterm)] });
+      await waitFor(() => existsSync(pidFile) && readFileSync(pidFile, 'utf-8') !== '');
+      const grandchildPid = Number(readFileSync(pidFile, 'utf-8'));
+      source.emit(signal, signal);
+      const result = await pending;
+      expect(result.exitCode).toBeNull();
+      expect(result.reason).toBe('interrupted');
+      expect(await gone(grandchildPid)).toBe(true);
+      expect(raised).toEqual([signal]);
+      expect(source.listenerCount('SIGINT') + source.listenerCount('SIGTERM')).toBe(0);
+    });
+
+    it('leaves no handler behind after a step that ends on its own', async () => {
+      const root = makeRoot();
+      const source = new EventEmitter();
+      const runner = new StepRunner({ logDir: path.join(root, 'logs'), signalSource: source });
+      await runner.run({ step: 'plain', command: ['node', '-e', 'process.exit(0)'] });
+      expect(source.listenerCount('SIGINT') + source.listenerCount('SIGTERM')).toBe(0);
+    });
   });
 
   it('a step that prints "✓ built in 1s" then keeps producing output for longer than the old 5s grace window is NOT killed and reports its real exit code', async () => {
