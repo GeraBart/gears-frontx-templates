@@ -15,7 +15,7 @@
  *   startup extensions = navigation start → the startup extensions of the parallel-startup
  *                        session have loaded (boot plus the session's startup load)
  *   load guards        = ≤ stored baseline × (1 + noise margin), every guard; the
- *                        the load baselines live in `load-baseline.json` (`StoredBaselines`),
+ *                        load baselines live in `load-baseline.json` (`StoredBaselines`),
  *                        the HTTP/1.1 boot baseline in `HTTP1_BOOT_BASELINE`; the
  *                        contract is `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`
  */
