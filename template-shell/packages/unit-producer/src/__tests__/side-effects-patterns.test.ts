@@ -27,4 +27,29 @@ describe('sideEffects patterns follow the bundler glob semantics', () => {
     expect(free(['dist/**/polyfill.js'], 'dist/polyfill.js')).toBe(false);
     expect(free(['dist/**/polyfill.js'], 'dist/x/y/polyfill.js')).toBe(false);
   });
+
+  it('`{a,b}` matches either alternative', () => {
+    expect(free(['*.{css,scss}'], 'dist/index.css')).toBe(false);
+    expect(free(['*.{css,scss}'], 'dist/index.scss')).toBe(false);
+    expect(free(['*.{css,scss}'], 'dist/index.js')).toBe(true);
+    expect(free(['dist/{a,b}.js'], 'dist/b.js')).toBe(false);
+    expect(free(['dist/{a,b}.js'], 'dist/c.js')).toBe(true);
+    expect(free(['dist/{a,b}.js'], 'dist/{a,b}.js')).toBe(true);
+  });
+
+  it('`?` matches exactly one character within a segment', () => {
+    expect(free(['setup?.js'], 'dist/setup1.js')).toBe(false);
+    expect(free(['setup?.js'], 'dist/setup.js')).toBe(true);
+    expect(free(['setup?.js'], 'dist/setup12.js')).toBe(true);
+    expect(free(['dist/?.js'], 'dist/a/b.js')).toBe(true);
+  });
+
+  it('asset-only declarations read brace and `?` extensions as the glob does', () => {
+    const only = (sideEffects: string[]): boolean =>
+      BarrelRewritePolicy.declaresOnlyAssetSideEffects(sideEffects);
+    expect(only(['*.{css,scss}'])).toBe(true);
+    expect(only(['*.{css,js}'])).toBe(false);
+    expect(only(['setup.?s'])).toBe(false);
+    expect(only(['*.css'])).toBe(true);
+  });
 });

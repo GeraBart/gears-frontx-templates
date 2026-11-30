@@ -632,6 +632,60 @@ describe('vitePluginShell (synthetic minimal host, native boot model)', () => {
     expect(code).toMatch(/from\s*["']fs["']/);
   });
 
+  describe('a bare import the project externalizes itself', () => {
+    const buildWithExternal = async (
+      root: string,
+      external: string[],
+      options?: VitePluginShellOptions
+    ): Promise<void> => {
+      await build({
+        root,
+        logLevel: 'silent',
+        plugins: [vitePluginShell(options)],
+        build: { outDir: 'dist', emptyOutDir: true, rollupOptions: { external } },
+      });
+    };
+
+    it('an external that is not installed stays a native import and is not produced', async () => {
+      const root = path.join(tmp, 'host');
+      makeFixtureHost(root, [{ name: 'fixture-esm', version: '1.0.0' }]);
+      fs.appendFileSync(path.join(root, 'src', 'main.js'), `import 'cdn-lib';\n`);
+      await buildWithExternal(root, ['cdn-lib']);
+
+      const { importMap, chunkSources } = readDist(root);
+      expect(importMap['fixture-esm']).toBeDefined();
+      expect(importMap['cdn-lib']).toBeUndefined();
+      expect(Object.values(chunkSources).join('\n')).toMatch(/["']cdn-lib["']/);
+    });
+
+    it('an installed external that is also excluded builds', async () => {
+      const root = path.join(tmp, 'host');
+      makeFixtureHost(root, [
+        { name: 'fixture-esm', version: '1.0.0' },
+        { name: 'ext-lib', version: '1.0.0' },
+      ]);
+      await buildWithExternal(root, ['ext-lib'], { exclude: ['ext-lib'] });
+
+      const { importMap } = readDist(root);
+      expect(importMap['fixture-esm']).toBeDefined();
+      expect(importMap['ext-lib']).toBeUndefined();
+    });
+
+    it('an installed external outside the include list deploys no units', async () => {
+      const root = path.join(tmp, 'host');
+      makeFixtureHost(root, [
+        { name: 'fixture-esm', version: '1.0.0' },
+        { name: 'ext-lib', version: '1.0.0' },
+      ]);
+      await buildWithExternal(root, ['ext-lib'], { include: ['fixture-esm'] });
+
+      const { importMap } = readDist(root);
+      expect(Object.keys(importMap)).toEqual(['fixture-esm']);
+      const produced = fs.readdirSync(path.join(root, 'dist', 'shared'));
+      expect(produced.filter((n) => n.startsWith('ext-lib@'))).toEqual([]);
+    });
+  });
+
   it('keeps document-relative URLs for the default base', async () => {
     const root = path.join(tmp, 'host');
     makeFixtureHost(root, [{ name: 'fixture-esm', version: '1.0.0' }]);
