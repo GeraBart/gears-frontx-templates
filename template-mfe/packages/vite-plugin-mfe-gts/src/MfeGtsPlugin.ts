@@ -49,6 +49,7 @@ import {
   SharedSetSummary,
   SharedStylesheetImports,
   UnitProducer,
+  UnreferencedUnitPruner,
   type ProducedSharedPackage,
   type ResolvablePackageJson,
   type RuntimeEntryFields,
@@ -966,6 +967,7 @@ export class MfeGtsPlugin {
       distDir,
       state.capturedChunks.keys()
     );
+    const sharedBefore = UnreferencedUnitPruner.snapshot(sharedDir);
     const { produced, barrelFallback } = await this.produceSharedUnits(
       ctx,
       state,
@@ -1123,6 +1125,14 @@ export class MfeGtsPlugin {
       distDir
     );
     // @cpt-end:cpt-template-mfe-flow-mfe-fetch-list-assembly-assemble:p1:inst-return-manifest
+    // The shared directory keeps the units the manifest's lists name: the
+    // producer wrote a unit for every package edge its chunks carry, and
+    // the expose and lazy lists reach only part of them.
+    UnreferencedUnitPruner.prune({
+      outputDir: sharedDir,
+      before: sharedBefore,
+      units: composed.units,
+    });
   }
 
   /**
