@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { LoadMatrixRunner } from './LoadMatrixRunner.mjs';
 import { StoredBaselines } from './StoredBaselines.mjs';
 
-/** The stored HTTP/2 baseline the tests judge against (a fixture, never the real file). */
-const FIXTURE_FILE = fileURLToPath(new URL('./__fixtures__/h2-baseline.json', import.meta.url));
-const loadH2Baseline = () => StoredBaselines.readH2({ file: FIXTURE_FILE });
+/** The stored load baseline the tests judge against (a fixture, never the real file). */
+const FIXTURE_FILE = fileURLToPath(new URL('./__fixtures__/load-baseline.json', import.meta.url));
+const loadBaseline = () => StoredBaselines.read({ file: FIXTURE_FILE });
 
 /**
  * The JSON result carries one record per step. `scripts/load-gate-cells.mjs` and
@@ -95,7 +95,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
-        loadH2Baseline,
+        loadBaseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => fixedDate,
@@ -155,7 +155,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
         now: () => fixedDate,
         writeFile,
         readFile: () => JSON.stringify({ medianBoot: 100, sessionMedians: [100] }),
-        loadH2Baseline,
+        loadBaseline,
       });
       const out = await r.run({});
       const cells = r.cells();
@@ -205,7 +205,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:02:00.000Z'),
         writeFile,
-        loadH2Baseline,
+        loadBaseline,
       });
       const out = await r.run({});
       expect(sr.calls()).toHaveLength(cellsCount); // no retries
@@ -229,7 +229,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
         now: () => new Date('2026-11-12T05:03:00.000Z'),
         writeFile: vi.fn(),
         readFile: () => JSON.stringify({ medianBoot: 100, sessionMedians: [100] }),
-        loadH2Baseline,
+        loadBaseline,
       });
       await r.run({});
       expect(sr.calls()).toHaveLength(r.cells().length);
@@ -250,7 +250,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
-        loadH2Baseline,
+        loadBaseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:04:00.000Z'),
@@ -275,7 +275,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
       const r = new LoadMatrixRunner({
         mode: 'full-matrix',
         stepRunner: sr,
-        loadH2Baseline,
+        loadBaseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => fixedDate,
@@ -305,7 +305,7 @@ describe('LoadMatrixRunner — JSON step records', () => {
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
-        loadH2Baseline,
+        loadBaseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:06:00.000Z'),
@@ -351,7 +351,7 @@ describe('LoadMatrixRunner — --runs precedence (--runs > LOAD_GATE_RUNS env > 
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
-        loadH2Baseline,
+        loadBaseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:07:00.000Z'),
@@ -373,7 +373,7 @@ describe('LoadMatrixRunner — --runs precedence (--runs > LOAD_GATE_RUNS env > 
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
-        loadH2Baseline,
+        loadBaseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:08:00.000Z'),
@@ -398,7 +398,7 @@ describe('LoadMatrixRunner — the chunk-grouping option is removed (no grouping
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
-        loadH2Baseline,
+        loadBaseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:09:00.000Z'),
@@ -431,7 +431,7 @@ describe('LoadMatrixRunner — dry-run planned list', () => {
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:12:00.000Z'),
         writeFile,
-        loadH2Baseline: loadMissing,
+        loadBaseline: loadMissing,
       });
       const out = await r.run({ dryRun: true });
       expect(sr.calls()).toHaveLength(0);
@@ -458,7 +458,7 @@ describe('LoadMatrixRunner — dry-run planned list', () => {
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
-        loadH2Baseline,
+        loadBaseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:14:00.000Z'),
@@ -483,7 +483,7 @@ describe('LoadMatrixRunner — a result with zero executed steps is never "pass"
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
-        loadH2Baseline,
+        loadBaseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:20:00.000Z'),
@@ -515,7 +515,7 @@ describe('LoadMatrixRunner — a result with zero executed steps is never "pass"
       const r = new LoadMatrixRunner({
         mode: 'gate-cells',
         stepRunner: sr,
-        loadH2Baseline,
+        loadBaseline,
         resultsDir,
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:21:00.000Z'),
@@ -557,7 +557,7 @@ describe('LoadMatrixRunner — stored-baseline verdicts', () => {
     [H2('shell+5-sequential')]: { medianBoot: 2000, sessionMedians: [800, 800, 800, 800, 800] },
     [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2000] },
   };
-  const run = async (measurements, loader = loadH2Baseline) => {
+  const run = async (measurements, loader = loadBaseline) => {
     const dir = makeTmpResultsDir();
     const readFile = (file) => {
       const name = path.basename(file).replace('-measurements.json', '');
@@ -570,7 +570,7 @@ describe('LoadMatrixRunner — stored-baseline verdicts', () => {
       stepRunner: fakeStepRunner(),
       resultsDir: dir,
       readFile,
-      loadH2Baseline: loader,
+      loadBaseline: loader,
       writeFile: vi.fn(),
     });
     try {
@@ -601,7 +601,7 @@ describe('LoadMatrixRunner — stored-baseline verdicts', () => {
 
   it('judges boot, the session and the startup-extensions guard on the HTTP/2 cells, and passes within the noise margin', async () => {
     const { json, status } = await run(within);
-    const guards = json.h2GuardVerdicts.map((v) => `${v.step} ${v.guard}`);
+    const guards = json.guardVerdicts.map((v) => `${v.step} ${v.guard}`);
     expect(guards).toEqual([
       `${H2('shell+1')} shell boot`,
       `${H2('shell+1')} session shell+1`,
@@ -611,13 +611,13 @@ describe('LoadMatrixRunner — stored-baseline verdicts', () => {
       `${H2('shell+5-parallel-startup')} session shell+5-parallel-startup`,
       `${H2('shell+5-parallel-startup')} shell + startup extensions`,
     ]);
-    expect(json.h2GuardVerdicts.every((v) => v.pass)).toBe(true);
+    expect(json.guardVerdicts.every((v) => v.pass)).toBe(true);
     expect(status).toBe('pass');
   });
 
   it('the startup-extensions verdict is produced for the parallel-startup cell only, from boot plus the startup load', async () => {
     const { json } = await run(within);
-    const startup = json.h2GuardVerdicts.filter((v) => v.guard === 'shell + startup extensions');
+    const startup = json.guardVerdicts.filter((v) => v.guard === 'shell + startup extensions');
     expect(startup).toHaveLength(1);
     expect(startup[0].step).toBe(H2('shell+5-parallel-startup'));
     expect(startup[0].newMs).toBe(4000);
@@ -630,7 +630,7 @@ describe('LoadMatrixRunner — stored-baseline verdicts', () => {
       ...within,
       [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2700] },
     });
-    const startup = json.h2GuardVerdicts.find((v) => v.guard === 'shell + startup extensions');
+    const startup = json.guardVerdicts.find((v) => v.guard === 'shell + startup extensions');
     expect(startup.newMs).toBe(4700);
     expect(startup.pass).toBe(false); // 4700 > ceil(4000 * 1.15)
     expect(status).toBe('fail');
@@ -641,7 +641,7 @@ describe('LoadMatrixRunner — stored-baseline verdicts', () => {
       ...within,
       [H2('shell+1')]: { medianBoot: 2301, sessionMedians: [0.0001] },
     });
-    expect(json.h2GuardVerdicts.filter((v) => !v.pass && v.guard === 'shell boot').map((v) => v.step)).toEqual([H2('shell+1')]);
+    expect(json.guardVerdicts.filter((v) => !v.pass && v.guard === 'shell boot').map((v) => v.step)).toEqual([H2('shell+1')]);
     expect(status).toBe('fail');
   });
 
@@ -650,14 +650,14 @@ describe('LoadMatrixRunner — stored-baseline verdicts', () => {
       ...within,
       [H2('shell+5-sequential')]: { medianBoot: 2000, sessionMedians: [1000, 1000, 1000, 1000, 1000] },
     });
-    expect(json.h2GuardVerdicts.filter((v) => !v.pass && v.guard.startsWith('session')).map((v) => v.guard)).toEqual(['session shell+5-sequential']);
+    expect(json.guardVerdicts.filter((v) => !v.pass && v.guard.startsWith('session')).map((v) => v.guard)).toEqual(['session shell+5-sequential']);
     expect(status).toBe('fail');
   });
 
   it('fails the run when an HTTP/2 cell has no readable measurement', async () => {
     const { [H2('shell+1')]: _gone, ...rest } = within;
     const { json, status } = await run(rest);
-    expect(json.h2GuardVerdicts.find((v) => !v.pass).finding).toMatch(/no readable measurement for h2-fast-4g-gzip-cold-shell\+1/);
+    expect(json.guardVerdicts.find((v) => !v.pass).finding).toMatch(/no readable measurement for h2-fast-4g-gzip-cold-shell\+1/);
     expect(status).toBe('fail');
   });
 
@@ -668,7 +668,7 @@ describe('LoadMatrixRunner — stored-baseline verdicts', () => {
       stepRunner: sr,
       resultsDir: makeTmpResultsDir(),
       writeFile: vi.fn(),
-      loadH2Baseline: () => {
+      loadBaseline: () => {
         throw new Error('[load-matrix] stored baseline "bootMs" is a placeholder');
       },
     });

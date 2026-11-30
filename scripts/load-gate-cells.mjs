@@ -10,7 +10,7 @@
  * `{status, steps: [{step, command, exitCode, durationMs, log}], summary, ...}`
  * under `e2e/results/load-gate-cells-<ISO>.json` and a markdown summary.
  * It is a local report, not a CI gate. The cells are judged against the
- * stored baselines (`scripts/load-matrix/h2-baseline.json` and
+ * stored baselines (`scripts/load-matrix/load-baseline.json` and
  * `http1-boot-baseline.json`, contract
  * `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`); a
  * missing baseline file or a placeholder value fails the run (exit 1).

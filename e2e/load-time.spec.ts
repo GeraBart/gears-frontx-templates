@@ -22,7 +22,7 @@ import { waitForMountedScreen } from './mountedScreen';
  *   `HTTP1_BOOT_BASELINE` (`scripts/load-matrix/http1-boot-baseline.json`).
  * - MFE load-to-mount on the default cell (Fast 4G + 4x CPU over
  *   HTTP/1.1) is judged against `mfeLoadToMountMs` of
- *   `scripts/load-matrix/h2-baseline.json`.
+ *   `scripts/load-matrix/load-baseline.json`.
  * - HTTP/2 cells are judged by the load matrix (`load-matrix.spec.ts`).
  *
  * A baseline file that is missing, or holds a placeholder, fails the gate
@@ -279,7 +279,7 @@ test('timing gate: HTTP/1.1 boot and MFE load-to-mount vs the stored baselines',
   // baseline. The baseline is mandatory: a missing file or a placeholder
   // value throws (fail closed).
   if (PROFILE_NAME !== 'fast-4g') return;
-  const stored = StoredBaselines.readH2();
+  const stored = StoredBaselines.read();
   const mfe = guards.judgeMfeLoadToMount({
     newMs: result.medianMfe,
     baselineMs: stored.mfeLoadToMountMs,

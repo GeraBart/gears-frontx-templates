@@ -1,5 +1,5 @@
 {
-  "description": "Fixture for the stored-baseline loader and guard tests; the real baseline is h2-baseline.json.",
+  "description": "Fixture for the stored-baseline loader and guard tests; the real baseline is load-baseline.json.",
   "origin": {
     "commit": "fixture",
     "workingTree": "fixture",
