@@ -103,4 +103,19 @@ describe('ClearUnitCache', () => {
     expect(existsSync(path.join(root, 'a/node_modules/.cache/frontx-unit-producer'))).toBe(false);
     expect(existsSync(path.join(root, 'a/node_modules/some-pkg/node_modules/.cache/frontx-unit-producer'))).toBe(false);
   });
+
+  it('with includeWorkspaceRoot, also clears the cache of the workspace enclosing the root', async () => {
+    const base = await makeRoot();
+    await writeTree(base, {
+      'package.json': JSON.stringify({ workspaces: ['pkgs/*'] }),
+      'node_modules/.cache/frontx-unit-producer/a.js': '// a',
+      'pkgs/app/package.json': '{}',
+    });
+    const root = path.join(base, 'pkgs', 'app');
+    expect(await new ClearUnitCache({ root, log: () => {} }).run()).toBe(0);
+    expect(existsSync(path.join(base, 'node_modules/.cache/frontx-unit-producer'))).toBe(true);
+    const count = await new ClearUnitCache({ root, log: () => {}, includeWorkspaceRoot: true }).run();
+    expect(count).toBe(1);
+    expect(existsSync(path.join(base, 'node_modules/.cache/frontx-unit-producer'))).toBe(false);
+  });
 });

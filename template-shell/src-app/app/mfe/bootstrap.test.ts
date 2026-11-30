@@ -568,6 +568,28 @@ describe('bootstrapMFE (host-app)', () => {
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('manifest.broken'), expect.any(Error));
   });
 
+  it.each([
+    ['an entry that is null', { entries: [null] }],
+    ['entries that are not a list', { entries: {} }],
+    ['domains that are not a list', { entries: [], domains: {} }],
+  ])('disables only a package with %s, and registers every other package', async (_label, malformed) => {
+    getDomain.mockImplementation((id: string) => (id === 'screen-domain' ? { id } : undefined));
+    const goodExt = { id: 'ext.good', domain: 'screen-domain', entry: 'entry.good' };
+    serve(
+      JSON.stringify([
+        { manifest: { id: 'manifest.malformed' }, extensions: [], ...malformed },
+        { manifest: { id: 'manifest.good' }, entries: [{ id: 'entry.good' }], extensions: [goodExt] },
+      ]),
+      { status: 200 },
+    );
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const { bootstrapMFE } = await loadBootstrap();
+    await expect(bootstrapMFE(app)).resolves.toBeUndefined();
+
+    expect(registerExtension).toHaveBeenCalledWith(goodExt);
+  });
+
   it('disables only the package whose entry the type system rejects', async () => {
     getDomain.mockImplementation((id: string) => (id === 'screen-domain' ? { id } : undefined));
     registerInstance.mockImplementation((instance: { id: string }) => {

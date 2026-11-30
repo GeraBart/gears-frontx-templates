@@ -7,9 +7,9 @@ export default defineConfig({
     react(),
     // vitePluginMfeGts owns Module Federation and the build settings:
     // the federation name comes from package.json, remoteEntry.js is
-    // fixed, `shared` is always {} (MF 2.0 sharing is bypassed — shared
-    // deps are derived from this package's declared dependencies and
-    // provided at runtime by the handler), mf-manifest.json is always
+    // fixed, `shared` is always {} (MF 2.0 sharing is bypassed — the
+    // shared set is every bare package the build graph imports, provided
+    // at runtime by the handler), mf-manifest.json is always
     // emitted for expose chunk discovery, and target/modulePreload/
     // minify/cssCodeSplit are enforced. The MFE's own declarations are
     // just the exposes map below (or `exposes` in mfe.json).

@@ -110,7 +110,7 @@ export class BuildGraphSharing {
   private selects(root: string): boolean {
     const { selection } = this.options;
     if (selection.mode === 'include') return false;
-    return !selection.exclude.some(
+    return ![...selection.exclude, ...selection.neverShared].some(
       (name) => SharedSetResolver.extractRootPackageName(name) === root
     );
   }

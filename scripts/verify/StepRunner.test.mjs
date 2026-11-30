@@ -54,6 +54,34 @@ describe('StepRunner', () => {
     expect(result.durationMs).toBeGreaterThanOrEqual(100);
   });
 
+  it('a timed-out step takes its grandchild process down with it', async () => {
+    const root = makeRoot();
+    const pidFile = path.join(root, 'grandchild.pid');
+    const grandchild = "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)";
+    const parent =
+      "const { spawn } = require('child_process');" +
+      `spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}, ${JSON.stringify(pidFile)}], { stdio: 'ignore' });` +
+      'setInterval(() => {}, 1000)';
+    const runner = new StepRunner({ logDir: path.join(root, 'logs'), timeoutMs: 1500, hangMs: 60000, pollMs: 50 });
+    const result = await runner.run({ step: 'grandchild', command: ['node', '-e', parent] });
+    expect(result.reason).toBe('timeout');
+    const pid = Number(readFileSync(pidFile, 'utf-8'));
+    const alive = async () => {
+      for (let i = 0; i < 40; i++) {
+        try {
+          process.kill(pid, 0);
+        } catch {
+          return false;
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return true;
+    };
+    const survived = await alive();
+    if (survived) process.kill(pid, 'SIGKILL');
+    expect(survived).toBe(false);
+  });
+
   it('a step that prints "✓ built in 1s" then keeps producing output for longer than the old 5s grace window is NOT killed and reports its real exit code', async () => {
     const root = makeRoot();
     const logDir = path.join(root, 'logs');
