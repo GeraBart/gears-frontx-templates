@@ -298,6 +298,12 @@ describe('a page in a language written without spaces', () => {
     ['ja', 'a decimal', 'バージョン3.5で保存できます。'],
     ['ja', 'an abbreviation glued to a word', 'e.g.xのように保存できます。'],
     ['km', 'one sentence ended in ។', 'ទំព័រនេះមិនបន្ថែមផ្នែកថ្មីទេ។'],
+    // A glued ASCII ! or ? breaks only between two letters of the unspaced script: a product name or code is no end.
+    ['ja', 'an ASCII ! in a product name before katakana', 'Yahoo!ショッピングと同じ並びで保存できます。'],
+    ['ja', 'an ASCII ! in a product name before kana', 'これはYahoo!の並びと同じです。'],
+    ['zh', 'an ASCII ! in a product name before Han', '这个页面和Yahoo!购物一样保存。'],
+    ['ja', 'an ASCII ? in code', '<code>/list?page=2</code>を開くと保存できます。'],
+    ['ja', 'an ASCII ! in code', '<code>a!==b</code>のとき保存します。'],
     ['en', 'an ASCII ! with no space on a page written with spaces', 'It saves at once!Then it stops.'],
     ['hi', 'a Hindi । with no space on a page written with spaces', 'हम केवल दो कार्ड दिखाते हैं।सहेजना वही है।'],
   ])('reads, on a page in %s, %s as one sentence', (lang, _, takeaway) => {
@@ -307,6 +313,7 @@ describe('a page in a language written without spaces', () => {
   it('reads a long run of ! and of ។ in time linear in its length', { timeout: 600_000 }, () => {
     expectLinear((n) => builtIn('ja', `（${'!'.repeat(n)}`), 5000, 'ASCII ! inside a bracket never closed on a page in ja');
     expectLinear((n) => builtIn('km', `ក${'។'.repeat(n)}`), 5000, 'a run of Khmer ។ on a page in km');
+    expectLinear((n) => builtIn('ja', `（${'あ!'.repeat(n)}`), 5000, 'ASCII ! glued between kana inside a bracket never closed on a page in ja');
   });
 
   it('reads the Burmese comma ၊ as no sentence end, and still finds two sentences ended in ။', () => {

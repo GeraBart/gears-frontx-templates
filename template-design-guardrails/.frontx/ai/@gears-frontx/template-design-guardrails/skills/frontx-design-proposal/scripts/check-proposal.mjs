@@ -1968,25 +1968,33 @@ const WIDE_ENDING = new RegExp(`[${WIDE_END}][${WIDE_CLOSE}]*$`);
 const OTHER_TERMINAL = `(?![.!?${WIDE_BREAK}\u104A])\\p{Sentence_Terminal}`;
 const OTHER_ENDING = new RegExp(`${OTHER_TERMINAL}[${WIDE_CLOSE}]*$`, 'u');
 const OTHER_BREAK = new RegExp(`${OTHER_TERMINAL}[${WIDE_CLOSE}]*\\s+\\S`, 'u');
-/** One character that is "!", "?" or another script's end (OTHER_TERMINAL): a wide break on a page written without spaces. */
+/** One character that is "!", "?" or another script's end (OTHER_TERMINAL): an end mark on a page written without spaces. */
 const UNSPACED_BREAK = new RegExp(`^(?:[!?]|${OTHER_TERMINAL})$`, 'u');
+/** A letter or mark outside ASCII: the letters an ASCII "!" or "?" must stand between to break a text with no space. */
+const WIDE_LETTER = /^(?![\0-\x7f])[\p{L}\p{M}]$/u;
 /**
  * Whether a wide end mark breaks the text in two, in one pass: an end mark outside every open bracket or quote, then
  * the run of end marks and of the closing brackets and quotes after it, then more text, with or without a space
  * between, as such text puts none. The open marks are a stack: a closer ends the part only when it is the closer of
  * the mark on top; a mark never closed hides nothing, so a break inside it counts at the end of the text. An ellipsis
- * is no wide break: sentenceFindings reads it. On a page in a language written without spaces (spaceless), "!", "?"
- * and the other scripts' ends (UNSPACED_BREAK) are wide end marks too; "." is not, so 3.5 and e.g.x stay whole.
+ * is no wide break: sentenceFindings reads it. On a page in a language written without spaces (spaceless), the other
+ * scripts' ends (OTHER_TERMINAL) are wide end marks too, and so is an ASCII "!" or "?" glued between two letters outside
+ * ASCII (ありません!保存); one beside an ASCII character (Yahoo!ショッピング, /list?page=2, a!==b) ends nothing. "." is
+ * never one, so 3.5 and e.g.x stay whole.
  */
 const wideBreak = (t, spaceless = false) => {
-  const isBreak = (c) => WIDE_BREAK.includes(c) || (spaceless && UNSPACED_BREAK.test(c));
+  const letterAt = (j) => j >= 0 && j < t.length && WIDE_LETTER.test(String.fromCodePoint(t.codePointAt(j)));
+  // The character before i: one code unit back, or two for a letter outside the BMP.
+  const before = (i) => letterAt(i - 1) || (i >= 2 && /[\udc00-\udfff]/.test(t[i - 1]) && letterAt(i - 2));
+  const isBreak = (c, i) => WIDE_BREAK.includes(c) || (spaceless && (c === '!' || c === '?' ? before(i) && letterAt(i + 1) : UNSPACED_BREAK.test(c)));
+  const isMark = (c) => WIDE_END.includes(c) || WIDE_CLOSE.includes(c) || (spaceless && UNSPACED_BREAK.test(c));
   const open = [];
   // Every end mark of one run ends where the first does: the run is walked once, inside a bracket too.
   let run = { j: -1 };
   const breakAfter = (i) => {
     if (i < run.j) return run;
     let j = i + 1;
-    while (j < t.length && (WIDE_END.includes(t[j]) || WIDE_CLOSE.includes(t[j]) || isBreak(t[j]))) j += 1;
+    while (j < t.length && isMark(t[j])) j += 1;
     while (j < t.length && /\s/.test(t[j])) j += 1;
     run = { j, breaks: j < t.length };
     return run;
@@ -1996,7 +2004,7 @@ const wideBreak = (t, spaceless = false) => {
     const top = open[open.length - 1];
     if (WIDE_PAIRS.has(c)) open.push({ closer: WIDE_PAIRS.get(c), broken: false });
     else if (top && c === top.closer) open.pop();
-    else if (isBreak(c)) {
+    else if (isBreak(c, i)) {
       const { j, breaks } = breakAfter(i);
       if (!top) {
         if (breaks) return true;
@@ -2014,8 +2022,8 @@ const wideBreak = (t, spaceless = false) => {
  * break only before a capital: "counts... then" is one sentence, "counts... Then" two; "…" breaks as "..." does on a
  * page in a language written with spaces, and never by itself on a page in one written without (spaceless). A wide
  * end breaks as wideBreak reads it: an end mark inside 「...」 or (...) is no break, and a closing bracket or quote right
- * after an end mark belongs to its sentence; on a spaceless page "!", "?" and the other scripts' ends break as a wide
- * end does, with no space after them.
+ * after an end mark belongs to its sentence; on a spaceless page the other scripts' ends, and an ASCII "!" or "?"
+ * between two letters outside ASCII, break as a wide end does, with no space after them.
  */
 const sentenceFindings = (t, spaceless, lang = '') => {
   const plain = t.replace(ABBREVIATIONS, (m) => m.slice(0, -1));
