@@ -642,6 +642,7 @@ export function CartesianChart({
               <ScatterChart margin={{ top: 8, right: 8, bottom: 0, left: firstOverhang }}>
                 <CartesianGrid />
                 <XAxis type="number" dataKey="x" name={xLabel} domain={['dataMin', 'dataMax']} padding={bubblePadding.x} tickLine={false} axisLine={false} tickFormatter={(value: number) => tickText(value)} height={xAxisHeight(table.rows.reduce((max, row) => Math.max(max, tickText(row[1]).length), 0))} label={titleOf(render.x_axis?.label, 'x')} {...xTick} />
+                {/* A log axis keeps the ticks of its own scale, which can be fractional: exempt from the whole-tick promise, so no explicit ticks are built for it. */}
                 <YAxis
                   yAxisId="primary"
                   tick={TICK}
@@ -854,6 +855,7 @@ export function CartesianChart({
     const whole = wholeTicks && side === 'primary' && !percentAxis(side);
     const common = {
       allowDecimals: !whole,
+      // A log axis keeps the ticks of its own scale, which can be fractional: exempt from the whole-tick promise, so no explicit ticks are built for it.
       ...(whole && !log ? { tickCount: wholeTickCountOf(primaryValues(rows), render.reference_lines) } : {}),
       tick: TICK,
       tickLine: false,
