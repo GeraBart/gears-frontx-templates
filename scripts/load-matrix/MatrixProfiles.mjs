@@ -12,17 +12,17 @@
  *   LOAD_GATE_RUNS     = 30    gate cells; 10 for full-matrix cells
  *   PROFILES           = fast-4g, office-lan  (exactly as in load-time.spec.ts)
  *   first-render       = navigation start → #root has ≥ 1 child element (measureBoot)
- *   startup completion = visual: waitForMountedScreen (mounted screen container)
- *   boot guards   = ≤ old-rule median × 1.25 (HTTP/2 + gzip, Fast 4G + 4x CPU, cold)
- *   session guards     = ≤ old-rule median × 1.15 (noise margin)
- *   HTTP/1.1 boot      = reported every run, no regression from the stored baseline
- *                        (`HTTP1_BOOT_BASELINE`) beyond the noise margin; not gated
- *                        against the old rule
+ *   startup extensions = navigation start → the startup extensions of the parallel-startup
+ *                        session have loaded (boot plus the session's startup load)
+ *   load guards        = ≤ stored baseline × (1 + noise margin), every guard; the
+ *                        HTTP/2 baselines live in `h2-baseline.json` (`StoredBaselines`),
+ *                        the HTTP/1.1 boot baseline in `HTTP1_BOOT_BASELINE`; the
+ *                        contract is `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`
  */
 
 import http1BootBaseline from './http1-boot-baseline.json' with { type: 'json' };
 
-/** Noise margin: a measured median "within the noise margin" means ≤ reference median × 1.15. */
+/** Noise margin: a measured median "within the noise margin" means ≤ stored baseline × (1 + margin). */
 export const NOISE_MARGIN = 0.15;
 
 /** Default runs per gate cell (median over the runs). Full-matrix cells may use 10. */
@@ -53,8 +53,8 @@ export const PROFILES = Object.freeze({
 
 /**
  * HTTP/1.1 shell boot baseline: median boot ms per profile, stored as data
- * in `http1-boot-baseline.json` — the numbers HTTP/1.1 boot must not
- * regress from (within the noise margin).
+ * in `http1-boot-baseline.json` — the numbers HTTP/1.1 boot is judged
+ * against (within the noise margin).
  */
 export const HTTP1_BOOT_BASELINE = Object.freeze({ ...http1BootBaseline.bootMs });
 
@@ -73,12 +73,6 @@ export const SESSION_KINDS = Object.freeze([
   'shell+5-sequential',
   'shell+5-parallel-startup',
 ]);
-
-/** Boot-guard ratio: ≤ old-rule median × 1.25. */
-export const BOOT_GUARD_RATIO = 1.25;
-
-/** Session guard ratio (noise margin): ≤ old-rule median × 1.15. */
-export const SESSION_GUARD_RATIO = 1 + NOISE_MARGIN;
 
 /**
  * First-render metric (shell boot): navigation start → `#root` has
@@ -145,8 +139,6 @@ export const SHARED_CONSTANTS = Object.freeze({
   COMPRESSIONS,
   CACHE_STATES,
   SESSION_KINDS,
-  BOOT_GUARD_RATIO,
-  SESSION_GUARD_RATIO,
   FIRST_RENDER_METRIC,
   VISUAL_COMPLETION_SIGNAL,
   GATE_CELLS_SCRIPT,

@@ -7,8 +7,8 @@
  * that run serves the same compression; the pin overrides the
  * client's `Accept-Encoding` (the measurement harness controls the
  * client and sends a matching Accept-Encoding; the pin forces the
- * server's choice). The old rule MUST be measured with identical
- * server settings in every cell.
+ * server's choice). Every cell of a run is served with identical
+ * server settings.
  *
  * Encoding priority (when no dimension is pinned): the coding with the
  * highest q-value wins; ties broken by server preference `brotli` >

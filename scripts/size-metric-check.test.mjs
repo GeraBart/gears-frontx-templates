@@ -12,11 +12,10 @@ import {
   evaluate,
   measurePage,
   fixtureEvaluationNew,
-  fixtureEvaluationOld,
   measureOwnChunks,
   normalizeBaseline,
   runCli,
-  captureOldRuleBaseline,
+  captureBaseline,
 } from './size-metric-check.mjs';
 
 /** @type {string | undefined} */
@@ -66,23 +65,18 @@ const item = (location, bytes) => ({
 
 // The one entry list the fixture's lifecycle entry names: it lists react's
 // unit and fw's index unit — fw's extra unit is emitted but NOT on the
-// list, so the new rule never fetches it.
+// list, so no page load fetches it.
 const ENTRY_UNITS = [item(REACT_LOC, REACT_UNIT), item(FW_LOC, FW_UNIT)];
 
 /**
  * One fixture dist: a manifest holding the unit table and the entry list,
  * own chunks, and a shared dir holding the two listed units and the
- * unlisted fw extra unit (which only the old rule counts).
- * `shared` entries with `chunkPath` keep the old-rule attribution leg.
+ * unlisted fw extra unit (which no page load fetches).
  */
 async function writeFixtureDist(dir, { own = 'own-chunk-code', extraUnit = true } = {}) {
   const manifest = {
     id: path.basename(dir),
     metaData: { sharedBase: './shared/' },
-    shared: [
-      { name: 'react', version: '19.0.0', chunkPath: REACT_LOC },
-      { name: 'fw', version: '1.0.0', chunkPath: FW_LOC },
-    ],
     units: ENTRY_UNITS,
     lists: { './lifecycle': { units: ENTRY_UNITS.map((unit) => unit.contentHash), ownChunks: [] } },
   };
@@ -124,7 +118,7 @@ describe('measureOwnChunks', () => {
 });
 
 describe('fixtureEvaluation', () => {
-  it('new rule counts own chunks + the listed units only', async () => {
+  it('counts own chunks + the listed units only', async () => {
     const root = await makeRoot();
     const dist = path.join(root, 'dist');
     await writeFixtureDist(dist);
@@ -137,19 +131,6 @@ describe('fixtureEvaluation', () => {
     expect(m.totalBytes).toBe(m.ownChunkBytes + m.manifestBytes + m.sharedBytes);
     expect(m.packages.get('react')).toBe(Buffer.byteLength(REACT_UNIT));
     expect(m.packages.get('fw')).toBe(Buffer.byteLength(FW_UNIT));
-  });
-
-  it('old rule counts own chunks + every shared file', async () => {
-    const root = await makeRoot();
-    const dist = path.join(root, 'dist');
-    await writeFixtureDist(dist);
-    const m = fixtureEvaluationOld(dist);
-    const sharedAll =
-      Buffer.byteLength(REACT_UNIT) +
-      Buffer.byteLength(FW_UNIT) +
-      Buffer.byteLength(FW_EXTRA_UNIT);
-    expect(m.sharedBytes).toBe(sharedAll);
-    expect(m.packages.get('react')).toBe(Buffer.byteLength(REACT_UNIT));
   });
 });
 
@@ -168,10 +149,9 @@ describe('measurePage', () => {
         { name: 'f1', distDir: f1 },
         { name: 'f2', distDir: f2 },
       ],
-      rule: 'new',
     });
     // The react unit is byte-identical across shell and both fixtures:
-    // counted once. fw's unlisted extra unit is not in the new-rule set.
+    // counted once. fw's unlisted extra unit is not in the set.
     const expected =
       Buffer.byteLength(boot) +
       Buffer.byteLength('shell app chunk') +
@@ -204,7 +184,7 @@ describe('measurePage unitsBase shapes', () => {
       const root = await makeRoot();
       const shell = path.join(root, 'shell-dist');
       const boot = await writeShellDist(shell, { unitsBase });
-      const page = measurePage({ shellDist: shell, fixtures: [], rule: 'new' });
+      const page = measurePage({ shellDist: shell, fixtures: [] });
       expect(page.items.get(SHELL_ITEM)).toBe(Buffer.byteLength(boot) + Buffer.byteLength('shell app chunk'));
       expect(page.items.get('react')).toBe(Buffer.byteLength(REACT_UNIT));
     });
@@ -278,13 +258,32 @@ describe('evaluate', () => {
 });
 
 describe('runCli', () => {
-  it('captures the old-rule baseline shape (page incl. shell + per-fixture evaluation)', async () => {
+  it('takes the baseline through --capture-baseline and prints it as JSON', async () => {
     const root = await makeRoot();
     const mfeBase = path.join(root, 'template-mfe', 'src-app', 'mfe_packages');
     await write(path.join(mfeBase, 'f1', 'mfe.json'), '{}');
     await writeFixtureDist(path.join(mfeBase, 'f1', 'dist'));
     await writeShellDist(path.join(root, 'template-shell', 'dist'));
-    const captured = captureOldRuleBaseline(root, { shellDistRel: path.join('template-shell', 'dist') });
+    const out = run(root, ['--capture-baseline', root]);
+    expect(out.exitCode).toBe(0);
+    expect(() => normalizeBaseline(JSON.parse(out.output))).not.toThrow();
+  });
+
+  it('fails when the shell build carries no inline boot data', async () => {
+    const root = await makeRoot();
+    await write(path.join(root, 'template-shell', 'dist', 'assets', 'index-BBB.js'), 'shell app chunk');
+    const out = run(root, ['--capture-baseline', root]);
+    expect(out.exitCode).toBe(1);
+    expect(out.output).toMatch(/no inline boot data/);
+  });
+
+  it('captures the baseline shape (page incl. shell + per-fixture evaluation)', async () => {
+    const root = await makeRoot();
+    const mfeBase = path.join(root, 'template-mfe', 'src-app', 'mfe_packages');
+    await write(path.join(mfeBase, 'f1', 'mfe.json'), '{}');
+    await writeFixtureDist(path.join(mfeBase, 'f1', 'dist'));
+    await writeShellDist(path.join(root, 'template-shell', 'dist'));
+    const captured = captureBaseline(root, { shellDistRel: path.join('template-shell', 'dist') });
     expect(captured.page.totalUniqueBytes).toBeGreaterThan(0);
     expect(captured.page.items[SHELL_ITEM]).toBeGreaterThan(0);
     expect(captured.page.items.react).toBeGreaterThan(0);
@@ -300,21 +299,14 @@ describe('runCli', () => {
     await writeFixtureDist(path.join(mfeBase, 'f1', 'dist'));
     const shellDist = path.join(root, 'template-shell', 'dist');
     await writeShellDist(shellDist);
-    const captured = captureOldRuleBaseline(root, { shellDistRel: path.join('template-shell', 'dist') });
-    // Write baseline slightly larger than the new-rule measure so it passes.
+    const captured = captureBaseline(root, { shellDistRel: path.join('template-shell', 'dist') });
+    // A baseline captured from the very build under test passes with no exceptions.
     const baseline = JSON.parse(JSON.stringify(captured));
     await write(path.join(root, 'template-mfe', 'size-baseline.json'), JSON.stringify(baseline));
-    // The old-rule baseline holds no manifest bytes; the new rule counts them in the fixture's own item.
-    await write(
-      path.join(root, 'template-mfe', 'size-gate-exceptions.json'),
-      JSON.stringify({ 'f1 (own chunks)': 'the manifest holds the unit table and the lists' }),
-    );
 
     const pass = run(root, []);
     expect(pass.output).not.toMatch(/FAIL/);
     expect(pass.output).toMatch(/\[size-metric\]/);
-    // The new-rule page can only be <= the old-rule baseline here (same files,
-    // narrower reach); exceptions empty.
     expect(pass.exitCode).toBe(0);
     expect(pass.output).toMatch(/PASS/);
     expect(pass.output).toMatch(/eval f1/i);
@@ -323,14 +315,13 @@ describe('runCli', () => {
     baseline.page.items.react = 1;
     baseline.page.totalUniqueBytes = Object.values(baseline.page.items).reduce((a, b) => a + b, 0);
     await write(path.join(root, 'template-mfe', 'size-baseline.json'), JSON.stringify(baseline));
-    // The manifest growth stays exempted, so only the react growth is uncovered.
     const fail = run(root, []);
     expect(fail.exitCode).toBe(1);
     expect(fail.output).toMatch(/FAIL/);
     expect(fail.output).toMatch(/react/);
 
     // Exception covering the grown item passes again.
-    await write(path.join(root, 'template-mfe', 'size-gate-exceptions.json'), JSON.stringify({ react: 'test growth', 'f1 (own chunks)': 'the manifest holds the unit table and the lists' }));
+    await write(path.join(root, 'template-mfe', 'size-gate-exceptions.json'), JSON.stringify({ react: 'test growth' }));
     const exempted = run(root, []);
     expect(exempted.exitCode).toBe(0);
     expect(exempted.output).toMatch(/exempted/i);

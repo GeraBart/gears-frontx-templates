@@ -10,7 +10,7 @@ const EXTENSIONS = [
 ];
 
 describe('SessionFixtures — session-fixture selection', () => {
-  it('records a fixed extension sequence at construction (the old rule runs the same sequence)', () => {
+  it('records a fixed extension sequence at construction', () => {
     const sf = new SessionFixtures({ extensions: EXTENSIONS, singleExtensionId: 'ext.blank' });
     const seq = sf.recordedSequence();
     expect(seq).toEqual(EXTENSIONS.map((e) => e.id));

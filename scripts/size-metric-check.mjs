@@ -1,16 +1,18 @@
 /**
  * MFE size metric. Two numbers:
  *
+ * The gate judges the build against the stored baseline
+ * `template-mfe/size-baseline.json`, taken from a build of the current
+ * loading model with the same method (contract:
+ * `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`,
+ * architecture/workspace-templates/DESIGN.md).
+ *
  * 1. **Download per page (GATING)** — the unique bytes a page fetch costs (each fixture's manifest, which holds the unit table and the lists, included):
  *    the shell build's loaded files plus every fixture MFE's fetched bytes,
  *    deduplicated by content identity (SHA-256): a unit the shell and three
- *    MFEs all ship identical bytes for counts once. Measured under the new
- *    rule (each fixture fetches its own chunks plus every item on its
- *    manifest's entry lists) and compared
- *    against the committed old-rule
- *    baseline in `template-mfe/size-baseline.json` — the same method and
- *    inputs captured from an old-rule build (a worktree of `main`,
- *    including the old shell bundle). Growth fails unless
+ *    MFEs all ship identical bytes for counts once. Each fixture fetches its
+ *    own chunks plus every item on its manifest's entry lists. Growth over
+ *    the stored baseline fails unless
  *    `template-mfe/size-gate-exceptions.json` names EVERY grown item —
  *    `{ "<item>": "<reason>" }`, where an item is a package name,
  *    `template-shell`, or `<fixture> (own chunks)` — with a non-empty
@@ -18,13 +20,12 @@
  *
  * 2. **Evaluation per extension (REPORT ONLY)** — the bytes each MFE load
  *    evaluates: its own chunks plus its reached shared units, per fixture,
- *    reported against the old-rule evaluation recorded in the baseline.
+ *    reported against the evaluation recorded in the baseline.
  *    No pass/fail.
  *
  * Byte attribution: files under a `shared/` (or legacy `frontx-shared/`)
  * directory belong to the package the first path segments name
- * (`<pkg>@<ver>/<file>`, and the old rule's `<pkg>@<ver>.graph.<hash>.json`
- * and `<pkg>@<ver>.pack.<hash>.js`; `@scope/name@<ver>` for scoped packages);
+ * (`<pkg>@<ver>/<file>`; `@scope/name@<ver>` for scoped packages);
  * everything else under the shell dist belongs to `template-shell`, and a
  * fixture's own chunks belong to `<fixture> (own chunks)`. Identical
  * content claimed by several owners is attributed to the first package
@@ -33,7 +34,10 @@
  *
  * CLI:
  *   node scripts/size-metric-check.mjs [--shell-dist <dir>]
- *   node scripts/size-metric-check.mjs --capture-old-rule <root> [--shell-dist <dir>]
+ *   node scripts/size-metric-check.mjs --capture-baseline <root> [--shell-dist <dir>]
+ *
+ * `--capture-baseline` prints the baseline JSON measured over the build at
+ * `<root>`; it is the content of `template-mfe/size-baseline.json`.
  *
  * `--shell-dist` is relative to the measured root (default
  * `template-shell/dist`); pass `--shell-dist dist` in the composed CI copy
@@ -60,7 +64,6 @@ const UNATTRIBUTED = '(unattributed shared)';
 const LOADED_CODE = /\.(m?js|css)$/;
 const FETCHED_PAGE_FILES = /\.(m?js|css|json)$/;
 const SOURCE_MAP = /\.map$/;
-const SHARED_DIRS = /^(?:frontx-)?shared$/;
 
 function readJson(filePath, what) {
   let source;
@@ -111,29 +114,7 @@ export function measureOwnChunks(distDir, sharedDirRel) {
 }
 
 /**
- * The package a shared-territory file belongs to, from the first path
- * segments under the shared dir: `use-sidecar@1.1.3/dist-x.js`, and the
- * old rule's `react@19.2.4.pack.<hash>.js` and
- * `@scope/name@1.0.0.graph.<hash>.json`.
- * `null` when the path names no package.
- *
- * @param {string} rel path relative to the shared directory
- */
-export function ownerOfSharedPath(rel) {
-  const segments = rel.split(path.sep);
-  let name = segments[0];
-  if (name === undefined) return null;
-  if (name.startsWith('@')) {
-    if (segments.length < 2) return null;
-    name = `${name}/${segments[1]}`;
-  }
-  const match = /^(.*?)@[^@]*$/.exec(name);
-  const owner = match?.[1];
-  return owner !== undefined && owner !== '' ? owner : null;
-}
-
-/**
- * New-rule evaluation of one built fixture: own chunks plus every unit
+ * Evaluation of one built fixture: own chunks plus every unit
  * on the manifest's per-entry lists (the nested `lazy`/`patterns` lists
  * included) — the bytes a load of that fixture can evaluate.
  *
@@ -167,7 +148,7 @@ export function fixtureEvaluationNew(distDir) {
   }
   const ownChunkBytes = measureOwnChunks(distDir, path.relative(distDir, base));
   // The manifest holds the unit table and every list, so its bytes — the
-  // compact JSON a load registers — are download bytes of the new rule.
+  // compact JSON a load registers — are download bytes of the page.
   const manifestBytes = Buffer.byteLength(JSON.stringify(manifest));
   return {
     mfe: String(manifest.id ?? ''),
@@ -183,79 +164,29 @@ export function fixtureEvaluationNew(distDir) {
 }
 
 /**
- * Old-rule evaluation of one built fixture: own chunks + every file of the
- * shared directory, attributed to the package its path names.
- *
- * @param {string} distDir
- */
-export function fixtureEvaluationOld(distDir) {
-  const manifest = readManifest(distDir);
-  const base = sharedDir(distDir, manifest);
-  // Old-rule manifests attribute shared files through `chunkPath`
-  // (resolved against the dist or the shared dir); the unit-era naming
-  // (`<pkg>@<ver>...`) is the fallback, then `(unattributed shared)`.
-  const owner = new Map();
-  for (const entry of manifest.shared ?? []) {
-    if (typeof entry.chunkPath !== 'string') continue;
-    for (const candidate of [path.resolve(distDir, entry.chunkPath), path.resolve(base, entry.chunkPath)]) {
-      owner.set(candidate, entry.name);
-    }
-  }
-  const packages = new Map();
-  const sharedFiles = [];
-  let sharedBytes = 0;
-  if (fs.existsSync(base)) {
-    for (const file of walkFiles(base)) {
-      if (SOURCE_MAP.test(file)) continue;
-      const size = fs.statSync(file).size;
-      const name =
-        owner.get(path.resolve(file)) ?? ownerOfSharedPath(path.relative(base, file)) ?? UNATTRIBUTED;
-      packages.set(name, (packages.get(name) ?? 0) + size);
-      sharedFiles.push({ path: file, owner: name });
-      sharedBytes += size;
-    }
-  }
-  const ownChunkBytes = measureOwnChunks(distDir, path.relative(distDir, base));
-  return {
-    mfe: String(manifest.id ?? ''),
-    ownChunkBytes,
-    sharedBytes,
-    totalBytes: ownChunkBytes + sharedBytes,
-    packages,
-    sharedFiles,
-    manifest,
-    base,
-  };
-}
-
-/**
  * Download-per-page measurement: collects the files a page fetch costs
  * and dedups them by content identity (SHA-256).
  *
  * The shell contributes every fetched file in its dist (`js`/`css`/`json`,
  * source maps excluded): files under its shared directory are attributed
  * to the owning package, the rest to `template-shell`. Each fixture
- * contributes its own chunks (`<fixture> (own chunks)`) plus, under the
- * new rule, the units its fetch lists reach — under the old rule, every
- * file of its shared directory.
+ * contributes its own chunks (`<fixture> (own chunks)`) plus the units its
+ * fetch lists reach.
  *
  * @param {{
  *   shellDist: string;
  *   fixtures: Array<{ name: string, distDir: string }>;
- *   rule: 'new' | 'old';
  *   reach?: (roots: unknown, graphs: Map<string, unknown>, options?: object) => { reachedUnits: Map<string, Set<{ location: string }>> };
  * }} input
  * @returns {{ totalUniqueBytes: number, items: Map<string, number>, files: Array<{ path?: string, content?: Buffer, owner: string }> }}
  */
-export function measurePage({ shellDist, fixtures, rule }) {
+export function measurePage({ shellDist, fixtures }) {
   const files = [];
   // The shell's downloaded bytes: its own emitted files (entry and fill
   // chunks, non-shared assets) plus what the native boot fetches — every
-  // item on the inline fill list. Without fill data (an old-rule shell)
-  // the whole dist counts, as the old bundle shipped it whole.
+  // item on the inline fill list.
   const pushShell = (distDir) => {
     if (!fs.existsSync(distDir)) throw new Error(`expected build output at ${distDir}`);
-    let unitsDirRel = null;
     let boot = null;
     for (const file of walkFiles(distDir)) {
       if (!/frontx-shell-(?:boot|fill)-[^/]*\.js$/.test(file)) continue;
@@ -283,32 +214,16 @@ export function measurePage({ shellDist, fixtures, rule }) {
       }
       break;
     }
-    if (boot !== null && typeof boot.unitsBase === 'string') {
-      unitsDirRel = unitsDirOf(boot.unitsBase);
+    if (boot === null || typeof boot.unitsBase !== 'string') {
+      throw new Error(`the shell build at ${distDir} carries no inline boot data (units base and boot list)`);
     }
-    const sharedAbs = unitsDirRel === null ? null : path.resolve(distDir, unitsDirRel);
+    const sharedAbs = path.resolve(distDir, unitsDirOf(boot.unitsBase));
     for (const file of walkFiles(distDir)) {
       if (SOURCE_MAP.test(file) || !FETCHED_PAGE_FILES.test(file)) continue;
-      if (sharedAbs !== null && (file === sharedAbs || file.startsWith(sharedAbs + path.sep))) continue;
-      if (sharedAbs === null && SHARED_DIRS.test(path.relative(distDir, file).split(path.sep)[0])) continue;
+      if (file === sharedAbs || file.startsWith(sharedAbs + path.sep)) continue;
       files.push({ path: file, owner: SHELL_ITEM });
     }
-    if (boot === null || sharedAbs === null) {
-      // Old-rule shell: no boot data — every fetched file counts.
-      const legacyShared = fs
-        .readdirSync(distDir, { withFileTypes: true })
-        .find((entry) => entry.isDirectory() && SHARED_DIRS.test(entry.name));
-      if (legacyShared !== undefined) {
-        const dir = path.join(distDir, legacyShared.name);
-        for (const file of walkFiles(dir)) {
-          if (SOURCE_MAP.test(file)) continue;
-          const owner = ownerOfSharedPath(path.relative(dir, file)) ?? UNATTRIBUTED;
-          files.push({ path: file, owner });
-        }
-      }
-      return;
-    }
-    // New-rule shell: the inline fill data — every unit the realm-cache
+    // The inline fill data — every unit the realm-cache
     // fill fetches: the units the boot list names, through the data's unit
     // table.
     const byHash = new Map((boot.units ?? []).map((unit) => [unit.contentHash, unit]));
@@ -326,31 +241,17 @@ export function measurePage({ shellDist, fixtures, rule }) {
   };
   pushShell(shellDist);
   for (const fixture of fixtures) {
-    if (rule === 'new') {
-      const evaluation = fixtureEvaluationNew(fixture.distDir);
-      const base = evaluation.base;
-      const sharedAbs = path.resolve(fixture.distDir, path.relative(fixture.distDir, base));
-      for (const file of walkFiles(fixture.distDir)) {
-        if (file === sharedAbs || file.startsWith(sharedAbs + path.sep)) continue;
-        if (LOADED_CODE.test(file) && !SOURCE_MAP.test(file)) {
-          files.push({ path: file, owner: ownChunksItem(fixture.name) });
-        }
+    const evaluation = fixtureEvaluationNew(fixture.distDir);
+    const base = evaluation.base;
+    const sharedAbs = path.resolve(fixture.distDir, path.relative(fixture.distDir, base));
+    for (const file of walkFiles(fixture.distDir)) {
+      if (file === sharedAbs || file.startsWith(sharedAbs + path.sep)) continue;
+      if (LOADED_CODE.test(file) && !SOURCE_MAP.test(file)) {
+        files.push({ path: file, owner: ownChunksItem(fixture.name) });
       }
-      for (const unit of evaluation.unitFiles) files.push(unit);
-      files.push({ content: Buffer.from(JSON.stringify(evaluation.manifest)), owner: ownChunksItem(fixture.name) });
-    } else {
-      const evaluation = fixtureEvaluationOld(fixture.distDir);
-      const manifest = readManifest(fixture.distDir);
-      const base = sharedDir(fixture.distDir, manifest);
-      const sharedAbs = path.resolve(fixture.distDir, path.relative(fixture.distDir, base));
-      for (const file of walkFiles(fixture.distDir)) {
-        if (file === sharedAbs || file.startsWith(sharedAbs + path.sep)) continue;
-        if (LOADED_CODE.test(file) && !SOURCE_MAP.test(file)) {
-          files.push({ path: file, owner: ownChunksItem(fixture.name) });
-        }
-      }
-      for (const sharedFile of evaluation.sharedFiles) files.push(sharedFile);
     }
+    for (const unit of evaluation.unitFiles) files.push(unit);
+    files.push({ content: Buffer.from(JSON.stringify(evaluation.manifest)), owner: ownChunksItem(fixture.name) });
   }
 
   // Dedup by content identity. An identical byte string claimed by
@@ -398,20 +299,20 @@ export function findFixtures(root) {
 }
 
 /**
- * Baseline JSON measured by the OLD rule over an old-rule build of the
- * same inputs (a worktree of `main`): the deduplicated download-per-page
- * bytes including the old shell bundle, plus each fixture's old-rule
- * evaluation breakdown for the report-only number.
+ * Baseline JSON measured over a build of the current loading model: the
+ * deduplicated download-per-page bytes including the shell build, plus each
+ * fixture's evaluation breakdown for the report-only number. This is the
+ * content of `template-mfe/size-baseline.json`.
  *
- * @param {string} root old-rule build root
+ * @param {string} root build root
  * @param {{ shellDistRel?: string }} [options]
  */
-export function captureOldRuleBaseline(root, { shellDistRel = DEFAULT_SHELL_DIST } = {}) {
+export function captureBaseline(root, { shellDistRel = DEFAULT_SHELL_DIST } = {}) {
   const fixtures = findFixtures(root).map((name) => ({
     name,
     distDir: path.join(root, MFE_PACKAGES_REL, name, 'dist'),
   }));
-  const page = measurePage({ shellDist: path.join(root, shellDistRel), fixtures, rule: 'old' });
+  const page = measurePage({ shellDist: path.join(root, shellDistRel), fixtures });
   const out = {
     page: {
       totalUniqueBytes: page.totalUniqueBytes,
@@ -420,7 +321,7 @@ export function captureOldRuleBaseline(root, { shellDistRel = DEFAULT_SHELL_DIST
     fixtures: {},
   };
   for (const fixture of fixtures) {
-    const m = fixtureEvaluationOld(fixture.distDir);
+    const m = fixtureEvaluationNew(fixture.distDir);
     out.fixtures[fixture.name] = {
       evalBytes: m.totalBytes,
       ownChunkBytes: m.ownChunkBytes,
@@ -466,7 +367,7 @@ export function normalizeBaseline(raw) {
     ) {
       throw new Error(
         `size baseline fixture "${dir}" must be { evalBytes, ownChunkBytes, sharedBytes, packages } ` +
-          `(the old-rule evaluation breakdown)`,
+          `(the evaluation breakdown)`,
       );
     }
     fixtures.set(dir, {
@@ -622,7 +523,6 @@ function check({ rootDir, shellDistRel, log, logError }) {
     page = measurePage({
       shellDist: path.resolve(rootDir, shellDistRel),
       fixtures,
-      rule: 'new',
     });
   } catch (error) {
     errors.set('(page)', error instanceof Error ? error.message : String(error));
@@ -692,11 +592,11 @@ export function runCli(options = {}) {
       return value;
     };
     const shellDist = flag('--shell-dist');
-    const capture = flag('--capture-old-rule');
+    const capture = flag('--capture-baseline');
     if (capture !== undefined) {
       const target = path.resolve(capture);
       const shellDistRel = shellDist !== undefined ? shellDist : DEFAULT_SHELL_DIST;
-      log(JSON.stringify(captureOldRuleBaseline(target, { shellDistRel }), null, 2));
+      log(JSON.stringify(captureBaseline(target, { shellDistRel }), null, 2));
       return 0;
     }
     return check({ rootDir, shellDistRel: shellDist ?? DEFAULT_SHELL_DIST, log, logError });

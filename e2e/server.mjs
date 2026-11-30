@@ -36,9 +36,6 @@ import { fileURLToPath } from 'node:url';
 
 import { SHELL_PORT, SHELL_PORT_CSP_BLOB, SHELL_PORT_CSP_STRICT } from './ports.mjs';
 
-// E2E_SERVE_ROOT points the servers at a different build of the same
-// inputs — the old-rule worktree of templates `main` eb10640 — so the
-// relative timing gate can measure both rules on identical fixtures.
 // E2E_PROTOCOL selects the wire protocol for the whole matrix cell:
 //   unset / 'http1'  — HTTP/1.1 on http:// (the target-company protocol,
 //                      and the default every measurement runs under)
@@ -47,18 +44,16 @@ import { SHELL_PORT, SHELL_PORT_CSP_BLOB, SHELL_PORT_CSP_STRICT } from './ports.
 //                      playwright runs with ignoreHTTPSErrors for this cell
 // E2E_COMPRESSION pins the compression dimension for the whole matrix
 // cell (compression_matrix): 'none' | 'gzip' | 'brotli'. unset leaves
-// the server to negotiate by Accept-Encoding (br > gzip > none). The
-// old rule MUST be measured with identical server settings in every
-// cell — pass the same E2E_COMPRESSION for the old run.
+// the server to negotiate by Accept-Encoding (br > gzip > none). Every
+// measurement of a stored baseline and of the build under test uses the
+// same E2E_COMPRESSION, so the comparison sees identical server settings.
 const PROTOCOL = process.env.E2E_PROTOCOL === 'h2' ? 'h2' : 'http1';
 const SCHEME = PROTOCOL === 'h2' ? 'https' : 'http';
 const COMPRESSION = ['none', 'gzip', 'brotli'].includes(process.env.E2E_COMPRESSION ?? '')
   ? process.env.E2E_COMPRESSION
   : undefined;
 
-const ROOT = process.env.E2E_SERVE_ROOT
-  ? resolve(process.env.E2E_SERVE_ROOT)
-  : resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
+const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 const SHELL_DIST = join(ROOT, 'template-shell', 'dist');
 const MFE_PACKAGES = join(ROOT, 'template-mfe', 'src-app', 'mfe_packages');
 const PROBE_PAGE = fileURLToPath(new URL('./probe.html', import.meta.url));

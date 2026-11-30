@@ -1,21 +1,21 @@
 /**
- * `LoadGuards` — the two guards and the noise-margin sessions.
- * No absolute budgets; budgets are
- * expressed relative to a measured reference (the old rule) or as a
- * reported number with the timing gate as the pass/fail.
+ * `LoadGuards` — the load guards, each judged against a stored baseline.
+ * No absolute budgets: every guard compares a measured median with the
+ * stored value of the current loading model and fails when the
+ * measurement exceeds it by more than the noise margin. One margin serves
+ * every guard. The contract is
+ * `cpt-frontx-workspace-templates-constraint-stored-baseline-gates`
+ * (architecture/workspace-templates/DESIGN.md).
  *
- * Two guards (HTTP/2 + gzip, Fast 4G + 4x CPU, cold):
- *   (1) shell boot (first render = `#root` ≥ 1 child via `measureBoot`)
- *       ≤ old-rule median × 1.25
- *   (2) shell + startup extensions (visual = `waitForMountedScreen`) ≤
- *       old-rule median × 1.25
+ * Guards over HTTP/2 + gzip, Fast 4G + 4x CPU, cold:
+ *   - shell boot (first render = `#root` ≥ 1 child via `measureBoot`)
+ *   - shell + startup extensions
+ *   - session shell+1, shell+5-sequential, shell+5-parallel-startup
+ *   - MFE load-to-mount
+ * and HTTP/1.1 shell boot on the office-LAN and Fast 4G profiles.
  *
- * Sessions shell+1 and shell+5: ≤ old-rule median × (1 + noiseMargin)
- * (1.15 at the 15% noise margin).
- *
- * HTTP/1.1 boot (office-LAN and Fast 4G): not gated against the old rule.
- * Reported every run, and must not regress from the stored baseline
- * (`HTTP1_BOOT_BASELINE`) beyond the noise margin.
+ * A baseline that is not a positive finite number is a placeholder: the
+ * judge throws, so no guard passes against an absent value.
  *
  * Failing guards are returned as findings (the runner records them in
  * the out file, not fixed here).
@@ -40,9 +40,9 @@
  * @typedef {Object} GuardResult
  * @property {boolean} pass
  * @property {number} newMs
- * @property {number} oldMs
+ * @property {number} baselineMs
  * @property {number} allowed
- * @property {number} ratio
+ * @property {number} ratio newMs / baselineMs
  * @property {string} [finding]
  * @property {GuardCell} cell
  * @property {string} guard
@@ -62,21 +62,28 @@
 export class LoadGuards {
   /** @type {number} */
   #noiseMargin;
-  /** @type {number} */
-  #bootGuardRatio;
-  /** @type {number} */
-  #sessionGuardRatio;
 
   /**
    * @param {Object} opts
    * @param {number} opts.noiseMargin
-   * @param {number} opts.bootGuardRatio
-   * @param {number} opts.sessionGuardRatio
    */
-  constructor({ noiseMargin, bootGuardRatio, sessionGuardRatio }) {
+  constructor({ noiseMargin }) {
     this.#noiseMargin = noiseMargin;
-    this.#bootGuardRatio = bootGuardRatio;
-    this.#sessionGuardRatio = sessionGuardRatio;
+  }
+
+  /**
+   * @param {string} label
+   * @param {unknown} baselineMs
+   * @returns {number}
+   * @private
+   */
+  static #requireBaseline(label, baselineMs) {
+    if (typeof baselineMs !== 'number' || !Number.isFinite(baselineMs) || baselineMs <= 0) {
+      throw new Error(
+        `[load-matrix] ${label}: stored baseline ${JSON.stringify(baselineMs)} is absent or a placeholder; the guard fails closed`,
+      );
+    }
+    return baselineMs;
   }
 
   /**
@@ -84,103 +91,106 @@ export class LoadGuards {
    * @returns {GuardResult}
    * @private
    */
-  #judge(p) {
-    const { newMs, oldMs, ratio, guard, cell, label } = p;
-    const allowed = Math.ceil(oldMs * ratio);
+  #judge({ newMs, baselineMs, guard, cell }) {
+    LoadGuards.#requireBaseline(guard, baselineMs);
+    const allowed = Math.ceil(baselineMs * (1 + this.#noiseMargin));
     const pass = newMs <= allowed;
     /** @type {GuardResult} */
-    const result = {
-      pass,
-      newMs,
-      oldMs,
-      allowed,
-      ratio: oldMs > 0 ? newMs / oldMs : 0,
-      cell,
-      guard,
-    };
+    const result = { pass, newMs, baselineMs, allowed, ratio: newMs / baselineMs, cell, guard };
     if (!pass) {
       result.finding =
-        `${label}: ${newMs}ms vs old-rule ${oldMs}ms (allowed ${allowed}ms, ` +
-        `ratio ${ratio}) — ${guard} regressed beyond ${ratio}× in cell ${JSON.stringify(cell)}`;
+        `${guard}: ${newMs}ms vs stored baseline ${baselineMs}ms (allowed ${allowed}ms ` +
+        `at the ${this.#noiseMargin * 100}% noise margin) — ${guard} regressed in cell ${JSON.stringify(cell)}`;
     }
     return result;
   }
 
   /**
-   * Shell boot guard. First render = `#root` ≥ 1 child via
-   * `measureBoot`. ≤ old-rule median × 1.25.
+   * Shell boot guard. First render = `#root` ≥ 1 child via `measureBoot`.
    *
    * @param {Object} opts
    * @param {number} opts.newMs
-   * @param {number} opts.oldMs
+   * @param {number} opts.baselineMs the stored shell boot baseline
    * @param {Profile} opts.profile
    * @param {Protocol} opts.protocol
    * @param {Compression} opts.compression
    * @returns {GuardResult}
    */
-  judgeBoot({ newMs, oldMs, profile, protocol, compression }) {
+  judgeBoot({ newMs, baselineMs, profile, protocol, compression }) {
     return this.#judge({
       newMs,
-      oldMs,
-      ratio: this.#bootGuardRatio,
+      baselineMs,
       guard: 'shell boot',
-      label: 'shell boot',
       cell: { protocol, profile, compression, cacheState: 'cold' },
     });
   }
 
   /**
-   * Shell + startup extensions guard. Visual completion =
-   * `waitForMountedScreen` (startup extensions in the shell's existing
-   * domains are visual). ≤ old-rule median × 1.25.
+   * Shell + startup extensions guard: navigation until the startup
+   * extensions have loaded.
    *
    * @param {Object} opts
    * @param {number} opts.newMs
-   * @param {number} opts.oldMs
+   * @param {number} opts.baselineMs the stored shell + startup extensions baseline
    * @param {Profile} opts.profile
    * @param {Protocol} opts.protocol
    * @param {Compression} opts.compression
    * @returns {GuardResult}
    */
-  judgeStartupExtensions({ newMs, oldMs, profile, protocol, compression }) {
+  judgeStartupExtensions({ newMs, baselineMs, profile, protocol, compression }) {
     return this.#judge({
       newMs,
-      oldMs,
-      ratio: this.#bootGuardRatio,
+      baselineMs,
       guard: 'shell + startup extensions',
-      label: 'shell + startup extensions',
       cell: { protocol, profile, compression, cacheState: 'cold' },
     });
   }
 
   /**
-   * Session guard (shell+1, shell+5 sequential, shell+5 parallel
-   * startup). ≤ old-rule median × (1 + noiseMargin) = 1.15 at 15%.
+   * Session guard (shell+1, shell+5 sequential, shell+5 parallel startup).
    *
    * @param {Object} opts
    * @param {number} opts.newMs
-   * @param {number} opts.oldMs
+   * @param {number} opts.baselineMs the stored baseline of this session kind
    * @param {SessionKind} opts.sessionKind
    * @param {Profile} opts.profile
    * @param {Protocol} opts.protocol
    * @param {Compression} opts.compression
    * @returns {GuardResult}
    */
-  judgeSession({ newMs, oldMs, sessionKind, profile, protocol, compression }) {
+  judgeSession({ newMs, baselineMs, sessionKind, profile, protocol, compression }) {
     return this.#judge({
       newMs,
-      oldMs,
-      ratio: this.#sessionGuardRatio,
+      baselineMs,
       guard: `session ${sessionKind}`,
-      label: `session ${sessionKind}`,
       cell: { protocol, profile, compression, cacheState: 'cold' },
     });
   }
 
   /**
-   * HTTP/1.1 shell boot (office-LAN or Fast 4G): reported every run and
-   * must not regress from the stored baseline — `newMs` ≤ baseline ×
-   * (1 + noiseMargin). Not a gate against the old rule.
+   * MFE load-to-mount guard: menu click to the MFE mounted in the screen
+   * container.
+   *
+   * @param {Object} opts
+   * @param {number} opts.newMs
+   * @param {number} opts.baselineMs the stored MFE load-to-mount baseline
+   * @param {Profile} opts.profile
+   * @param {Protocol} opts.protocol
+   * @param {Compression} opts.compression
+   * @returns {GuardResult}
+   */
+  judgeMfeLoadToMount({ newMs, baselineMs, profile, protocol, compression }) {
+    return this.#judge({
+      newMs,
+      baselineMs,
+      guard: 'MFE load-to-mount',
+      cell: { protocol, profile, compression, cacheState: 'cold' },
+    });
+  }
+
+  /**
+   * HTTP/1.1 shell boot (office-LAN or Fast 4G): `newMs` ≤ baseline ×
+   * (1 + noiseMargin).
    *
    * @param {Object} opts
    * @param {Profile} opts.profile
@@ -189,6 +199,7 @@ export class LoadGuards {
    * @returns {Http1BootResult}
    */
   judgeHttp1Boot({ profile, newMs, baselineMs }) {
+    LoadGuards.#requireBaseline(`HTTP/1.1 ${profile} shell boot`, baselineMs);
     const allowed = Math.ceil(baselineMs * (1 + this.#noiseMargin));
     const pass = newMs <= allowed;
     return {
@@ -199,8 +210,8 @@ export class LoadGuards {
       baselineMs,
       allowed,
       finding:
-        `HTTP/1.1 ${profile} shell boot (reported, not gated against the old rule): ${newMs}ms ` +
-        `vs stored baseline ${baselineMs}ms (allowed ${allowed}ms at the noise margin) — ` +
+        `HTTP/1.1 ${profile} shell boot: ${newMs}ms vs stored baseline ${baselineMs}ms ` +
+        `(allowed ${allowed}ms at the noise margin) — ` +
         `${pass ? 'no regression' : 'regressed from the baseline'}`,
     };
   }

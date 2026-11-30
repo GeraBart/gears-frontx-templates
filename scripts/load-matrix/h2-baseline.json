@@ -1,0 +1,17 @@
+{
+  "description": "HTTP/2 stored baselines of the current loading model (median ms, HTTP/2 + gzip, Fast 4G + 4x CPU, cold): shell boot, shell + startup extensions, the three session cells (boot plus the session's extension loads) and MFE load-to-mount. Each load guard fails when its measurement exceeds its value by more than the noise margin. The contract is cpt-frontx-workspace-templates-constraint-stored-baseline-gates in architecture/workspace-templates/DESIGN.md. A null value is a placeholder: the loader rejects it and the guards fail closed.",
+  "origin": {
+    "commit": null,
+    "workingTree": null,
+    "measurement": null,
+    "measuredAt": null
+  },
+  "bootMs": null,
+  "startupExtensionsMs": null,
+  "sessionMs": {
+    "shell+1": null,
+    "shell+5-sequential": null,
+    "shell+5-parallel-startup": null
+  },
+  "mfeLoadToMountMs": null
+}
