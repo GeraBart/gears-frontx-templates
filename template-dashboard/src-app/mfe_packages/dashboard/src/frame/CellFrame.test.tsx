@@ -717,6 +717,26 @@ describe('CellFrame', () => {
       expect(document.activeElement).toBe(card);
     });
 
+    it('keeps the memory of a control that took focus in the same turn another lost it, so its removal still restores', async () => {
+      // The forget of the first control waits a microtask; a move to a second control inside the frame in the same
+      // turn must not be cleared by it when the microtask runs.
+      const actions = [
+        { id: 'first', label: 'First', onSelect: () => undefined },
+        { id: 'second', label: 'Second', onSelect: () => undefined },
+      ];
+      const framed = render(<CellFrame title="Orders" state="shown" actions={actions} />);
+      const card = framed.container.querySelector<HTMLElement>('[data-cell-frame="card"]')!;
+      act(() => {
+        const first = screen.getByRole('button', { name: 'First' });
+        first.focus();
+        first.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+        screen.getByRole('button', { name: 'Second' }).focus();
+      });
+      await Promise.resolve();
+      framed.rerender(<CellFrame title="Orders" state="shown" actions={[]} />);
+      expect(document.activeElement).toBe(card);
+    });
+
     it('keeps focus inside the open larger view when the browser reports the removed action as focused with nowhere to go, while the frame holds no open state', async () => {
       // The dialog opens on its own internal state: no host `onOpenChange`, no re-render of the frame when it does.
       const user = userEvent.setup();

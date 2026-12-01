@@ -154,6 +154,8 @@ function useUnmountedFocus(anchor: FocusAnchor, to?: (wrapper: HTMLElement) => H
       queueMicrotask(() => {
         const control = event.target;
         if (control instanceof Element && !control.isConnected) return;
+        // The memory may have moved on while this forget waited: only the control that lost focus is its own to clear.
+        if (last.current !== control) return;
         const moved = event.relatedTarget;
         if (!(moved instanceof Node) || !element.contains(moved)) last.current = null;
       });
