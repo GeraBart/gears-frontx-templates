@@ -54,6 +54,9 @@ export class ImportMapComposer {
    *   consumer specifier they were requested for — a host specifier's
    *   answer is read off its own list first (the emitted universe is
    *   the fallback and must be unambiguous).
+   * @param reached the locations of the units the page can request; when
+   *   given, only those units carry scope entries, so the map names no
+   *   file a build removed as unreachable.
    * @param onError fatal-reporting callback: an answer ambiguity or a
    *   specifier no emitted item answers fails the build naming it.
    */
@@ -61,9 +64,10 @@ export class ImportMapComposer {
     unitsBaseUrl: string;
     specifiers: readonly string[];
     lists: Record<string, ProducedFetchList>;
+    reached?: ReadonlySet<string>;
     onError: (message: string) => never;
   }): ComposedImportMap {
-    const { unitsBaseUrl, specifiers, lists, onError } = options;
+    const { unitsBaseUrl, specifiers, lists, reached, onError } = options;
     const urlOf = (location: string): string => `${unitsBaseUrl}${location}`;
     const scopeOf = (location: string): string =>
       urlOf(location.slice(0, location.lastIndexOf('/') + 1));
@@ -120,6 +124,7 @@ export class ImportMapComposer {
     for (const [rel, doc] of docs) {
       const chain = chainOf(rel);
       for (const item of doc.items ?? []) {
+        if (reached !== undefined && !reached.has(item.location)) continue;
         const scope = scopeOf(item.location);
         let scoped = scopes.get(scope);
         for (const edge of item.imports ?? []) {

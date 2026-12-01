@@ -48,6 +48,7 @@ import {
   SharedSetSelection,
   SharedSetSummary,
   SharedStylesheetImports,
+  UnreferencedUnitPruner,
 } from '@gears-frontx/unit-producer';
 
 import { HostSharedSetResolver } from './HostSharedSetResolver';
@@ -56,6 +57,7 @@ import { HostUnitProducer } from './HostUnitProducer';
 import { BootChunkGraph, type BootGraphChunk } from './BootChunkGraph';
 import { BootDataComposer } from './BootDataComposer';
 import { ImportMapComposer } from './ImportMapComposer';
+import { ReachedUnits } from './ReachedUnits';
 import { ShellBuildReport } from './ShellBuildReport';
 
 export interface VitePluginShellOptions {
@@ -602,6 +604,7 @@ export class ShellPlugin {
 
         const isShared = (spec: string): boolean =>
           sharing?.matches(spec) === true;
+        const sharedBefore = UnreferencedUnitPruner.snapshot(sharedDir);
         const production = await new HostUnitProducer({
           packageRoot,
           outputDir: sharedDir,
@@ -688,15 +691,30 @@ export class ShellPlugin {
             if (lists[spec] === undefined) lists[spec] = list;
           }
         }
-        const importMap = ImportMapComposer.compose({
-          unitsBaseUrl: `${ownBase}${unitsDir}/`,
+        // The map first answers every unit the producer wrote; the units the
+        // page can request are what its boot and its top-level answers
+        // reach through those answers, and the final map carries scope
+        // entries for those alone, so it names no file removed below.
+        const unitsBaseUrl = `${ownBase}${unitsDir}/`;
+        const mapInput = {
+          unitsBaseUrl,
           specifiers: [
             ...new Set(
               [...chunkImports, ...dynamicChunkImports].filter(isShared)
             ),
           ].sort(),
           lists,
-          onError: (message) => this.error({ message }),
+          onError: (message: string) => this.error({ message }),
+        };
+        const reachedUnits = ReachedUnits.of({
+          unitsBaseUrl,
+          lists,
+          importMap: ImportMapComposer.compose(mapInput),
+          bootUnits: composed.bootUnits,
+        });
+        const importMap = ImportMapComposer.compose({
+          ...mapInput,
+          reached: new Set(reachedUnits.map((unit) => unit.location)),
         });
 
         // The units base is the URL the import map and the preloads use,
@@ -787,6 +805,15 @@ export class ShellPlugin {
           }),
           distDir
         );
+
+        // The shared directory keeps the units the page can request: the
+        // producer wrote a unit for every package edge its chunks carry,
+        // and the lists name each package's whole universe.
+        UnreferencedUnitPruner.prune({
+          outputDir: sharedDir,
+          before: sharedBefore,
+          units: reachedUnits,
+        });
       },
     };
   }
