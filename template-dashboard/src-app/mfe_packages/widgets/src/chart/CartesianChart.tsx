@@ -724,12 +724,23 @@ export function CartesianChart({
       column === 1 + shift ? xText(value) : column === 2 + shift ? formatSeries(seriesOfRow[row])(value) : column === 3 + shift ? formatSize(value) : format(value);
     const scatterSecondary = data.series.some((_, index) => onSecondary(index));
     const offsets = data.series.map((_, index) => data.series.slice(0, index).reduce((sum, series) => sum + series.points.length, 0));
-    const xs = table.rows.map((row) => row[1 + shift]).filter((x): x is number => typeof x === 'number');
-    // A reduce, not Math.min(...xs): spreading a very long series overflows the call stack.
     // A bubble at the edge of the data keeps its whole disc inside the plot: the axes leave the largest radius free at their ends.
     const edge = sized ? Math.ceil(Math.sqrt(bubbles.largest / Math.PI)) + 1 : 0;
     const bubblePadding = { x: { left: edge, right: edge }, y: { top: edge, bottom: edge } };
-    const firstOverhang = xs.length > 0 ? overhangOf(tickText(xs.reduce((min, x) => Math.min(min, x), Infinity)).length) : 0;
+    // The x texts the room under and left of the plot is measured by. On a value axis the ticks are round values
+    // around the data (1 to 9 draws 0 to 12), which the domain of auto extends to, so they are collected the way the
+    // width estimate collects the y ticks; a time axis draws its own date ticks of the delivered times.
+    const xTickTexts =
+      axis === 'value' && xValues.length > 0
+        ? getNiceTickValues(
+            [xValues.reduce((min, x) => Math.min(min, x), Infinity), xValues.reduce((max, x) => Math.max(max, x), -Infinity)],
+            xWholeTicks ? wholeTickCountOf(xValues) : 5,
+            !xWholeTicks,
+          ).map((tick) => tickText(tick))
+        : table.rows.map((row) => tickText(row[1 + shift]));
+    const longestXText = xTickTexts.reduce((most, text) => Math.max(most, text.length), 0);
+    // The first tick stands on the plot's left edge, so its rotated label is the one that can pass the y axis.
+    const firstOverhang = overhangOf(xTickTexts.length > 0 ? xTickTexts[0].length : 0);
     return (
       <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
         <ChartShell
@@ -745,7 +756,7 @@ export function CartesianChart({
             <ChartContainer config={config} style={FILL}>
               <ScatterChart margin={{ top: 8, right: 8, bottom: 0, left: firstOverhang }}>
                 <CartesianGrid />
-                <XAxis type="number" dataKey="x" name={xLabel} domain={axis === 'value' ? ['auto', 'auto'] : ['dataMin', 'dataMax']} padding={bubblePadding.x} tickLine={false} axisLine={false} allowDecimals={!xWholeTicks} {...(xWholeTicks ? { tickCount: wholeTickCountOf(xValues) } : {})} tickFormatter={(value: number) => tickText(value)} height={xAxisHeight(table.rows.reduce((max, row) => Math.max(max, tickText(row[1 + shift]).length), 0))} label={titleOf(render.x_axis?.label, 'x')} {...xTick} />
+                <XAxis type="number" dataKey="x" name={xLabel} domain={axis === 'value' ? ['auto', 'auto'] : ['dataMin', 'dataMax']} padding={bubblePadding.x} tickLine={false} axisLine={false} allowDecimals={!xWholeTicks} {...(xWholeTicks ? { tickCount: wholeTickCountOf(xValues) } : {})} tickFormatter={(value: number) => tickText(value)} height={xAxisHeight(longestXText)} label={titleOf(render.x_axis?.label, 'x')} {...xTick} />
                 {/* A log axis keeps the ticks of its own scale, which can be fractional: exempt from the whole-tick promise, so no explicit ticks are built for it. */}
                 <YAxis
                   yAxisId="primary"

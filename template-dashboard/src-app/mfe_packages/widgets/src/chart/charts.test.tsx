@@ -6,6 +6,7 @@ import type { CartesianData, CartesianRender, CartesianSeriesData, FunnelData, F
 import type { ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from '../states';
 import { CartesianChart, checkCartesian } from './CartesianChart';
+import { TICK_CHAR_WIDTH } from './chrome';
 import { PieChart, checkPie } from './PieChart';
 import { FunnelChart, checkFunnel } from './FunnelChart';
 import { RadarChart, checkRadar } from './RadarChart';
@@ -62,7 +63,7 @@ describe('cartesian_chart', () => {
     for (const tick of ticks) expect(tick.getAttribute('transform')).toContain('rotate(-90');
     // The axis grows for the rotated labels, so the plot above it ends higher than with level labels.
     const lowestYTick = (tick_angle: 0 | -90) => {
-      const { container: chart, unmount } = render(<CartesianChart payload={{ render: { x_axis: { type: 'value', tick_angle }, series: [{ name: 'a', type: 'scatter' }] }, data: { series: [{ name: 'a', points: [{ x: 1_234_567, y: 2 }, { x: 5_678_901, y: 3 }] }] } }} />);
+      const { container: chart, unmount } = render(<CartesianChart payload={{ render: { x_axis: { type: 'value', tick_angle }, series: [{ name: 'a', type: 'scatter' }] }, data: { series: [{ name: 'a', points: [{ x: 1_000_000, y: 2 }, { x: 5_000_000, y: 3 }] }] } }} />);
       const y = Math.max(...[...chart.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => Number(tick.getAttribute('y'))));
       unmount();
       return y;
@@ -94,6 +95,55 @@ describe('cartesian_chart', () => {
       return x;
     };
     expect(firstTickX(-45)).toBeGreaterThan(firstTickX(0));
+  });
+
+  // The value x axis ticks at round values around the data, which run past it (1 to 9 draws 0 to 12), so the room
+  // under the plot and left of it is measured by the ticks the axis draws, not by the delivered x values.
+  const roomOf = (chart: CartesianRender, data: CartesianData) => {
+    const { container, unmount } = render(<CartesianChart payload={{ render: chart, data }} />);
+    // The lowest line of the grid stands at the plot's bottom, so the axis room is what is left of the chart's 320 px.
+    const gridBottom = Math.max(...[...container.querySelectorAll('.recharts-cartesian-grid-horizontal line')].map((line) => Number(line.getAttribute('y1'))));
+    const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')];
+    const angle = Number(/rotate\((-?\d+)/.exec(ticks[0]?.getAttribute('transform') ?? '')?.[1] ?? 0);
+    const longest = Math.max(...ticks.map((tick) => (tick.textContent ?? '').length));
+    unmount();
+    return { room: 320 - gridBottom, longest, sine: Math.abs(Math.sin((angle * Math.PI) / 180)) };
+  };
+  it.each<[string, CartesianRender, CartesianData]>([
+    [
+      'x 1 to 9 at -90',
+      { x_axis: { type: 'value', tick_angle: -90 }, series: [{ name: 'a', type: 'scatter' }] },
+      { series: [{ name: 'a', points: [1, 3, 5, 7, 9].map((x) => ({ x, y: 2 })) }] },
+    ],
+    [
+      'x 1 to 9 at -45',
+      { x_axis: { type: 'value', tick_angle: -45 }, series: [{ name: 'a', type: 'scatter' }] },
+      { series: [{ name: 'a', points: [1, 3, 5, 7, 9].map((x) => ({ x, y: 2 })) }] },
+    ],
+    [
+      'percents of 0.01 to 0.09 at -90',
+      { x_axis: { type: 'value', tick_angle: -90, value_format: { value_type: 'percent' } }, series: [{ name: 'a', type: 'scatter' }] },
+      { series: [{ name: 'a', points: [0.01, 0.03, 0.05, 0.07, 0.09].map((x) => ({ x, y: 2 })) }] },
+    ],
+    [
+      'compound hours of 1 to 9 at -90',
+      { x_axis: { type: 'value', tick_angle: -90, value_format: { value_type: 'duration', unit: 'h', compound: true } }, series: [{ name: 'a', type: 'scatter' }] },
+      { series: [{ name: 'a', points: [1, 3, 5, 7, 9].map((x) => ({ x, y: 2 })) }] },
+    ],
+  ])('leaves the x axis room for its longest drawn tick, %s', (_case, options, data) => {
+    const { room, longest, sine } = roomOf(options, data);
+    expect(room, `longest drawn tick ${longest} characters`).toBeGreaterThanOrEqual(Math.ceil(longest * TICK_CHAR_WIDTH * sine) + 16);
+  });
+
+  it('leaves room left of a value x axis for the first tick it draws, which runs past the smallest x', () => {
+    // The axis draws -100,000,000 at its left edge, past the smallest delivered x of -95,000,000.
+    const data: CartesianData = { series: [{ name: 'a', points: [{ x: -95_000_000, y: 2 }, { x: -5_000_000, y: 3 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'value', tick_angle: -45 }, series: [{ name: 'a', type: 'scatter' }] }, data }} />);
+    const first = container.querySelector('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')!;
+    expect(first.textContent).toBe('-100,000,000');
+    // A label turned 45° ends at its tick and runs left by its estimated width times cos 45°.
+    const labelLeft = Number(first.getAttribute('x')) - (first.textContent ?? '').length * TICK_CHAR_WIDTH * Math.SQRT1_2;
+    expect(labelLeft, `first tick label ${first.textContent}`).toBeGreaterThanOrEqual(0);
   });
 
   it('draws the series in the kit chart and offers a named text alternative of the values', () => {
