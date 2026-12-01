@@ -1,6 +1,7 @@
 import type { CellFailureKind, DashboardRequest } from '../contract';
 import { compileTransform } from './cel';
 import { isSameOriginPath, quotedPath, withTimeout, type DashboardHost } from './host';
+import { CANNOT_SHOW, firstLineOf } from './register';
 
 /*
  * The binding runner (DESIGN §3.2, runtime FEATURE "Run a binding"): it turns
@@ -8,6 +9,9 @@ import { isSameOriginPath, quotedPath, withTimeout, type DashboardHost } from '.
  * request's answer; a static binding needs no request. The caller stamps and
  * registers the result.
  */
+
+/** The reason a failure line quotes of a thrown value: an Error's message, or the first line of one that can show a text. */
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : firstLineOf(error, CANNOT_SHOW));
 
 export type Binding =
   | { request: DashboardRequest; transform: string }
@@ -229,7 +233,7 @@ export async function runBinding({
   try {
     transform = compileTransform(binding.transform);
   } catch (error) {
-    throw new CellFailure(`transform does not parse or check: ${error instanceof Error ? error.message : String(error)}`, 'transform');
+    throw new CellFailure(`transform does not parse or check: ${reasonOf(error)}`, 'transform');
   }
   let variables: Record<string, unknown>;
   const form = formOf(binding);
@@ -249,15 +253,19 @@ export async function runBinding({
           response = await answer;
         } catch (error) {
           // A refusal before sending keeps its kind; anything the host or the timeout gave is a failed request.
-          const message = `shared request ${source} failed: ${error instanceof Error ? error.message : String(error)}`;
+          const message = `shared request ${source} failed: ${reasonOf(error)}`;
           throw error instanceof CellFailure ? new CellFailure(message, error.kind) : new RequestFailed(message);
         }
       }
     } catch (error) {
       if (!isLive()) return { dropped: true };
       if (error instanceof CellFailure) throw error;
-      const { method, path } = (binding as { request: DashboardRequest }).request;
-      throw new RequestFailed(`request ${method} ${path} failed: ${error instanceof Error ? error.message : String(error)}`);
+      // A shared binding names no request of its own: its source, which the inner catch above also names.
+      if (form === 'own') {
+        const { method, path } = (binding as { request: DashboardRequest }).request;
+        throw new RequestFailed(`request ${method} ${path} failed: ${reasonOf(error)}`);
+      }
+      throw new RequestFailed(`shared request ${(binding as { source: string }).source} failed: ${reasonOf(error)}`);
     }
     if (!isLive()) return { dropped: true };
     variables = form === 'own' ? { response } : { response, params: (binding as { params?: object }).params ?? {} };
@@ -265,6 +273,6 @@ export async function runBinding({
   try {
     return { dropped: false, data: transform.evaluate(variables) };
   } catch (error) {
-    throw new CellFailure(`transform failed: ${error instanceof Error ? error.message : String(error)}`, 'transform');
+    throw new CellFailure(`transform failed: ${reasonOf(error)}`, 'transform');
   }
 }

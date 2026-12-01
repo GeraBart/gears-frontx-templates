@@ -257,6 +257,37 @@ describe('which failures are a failed request (the retry button)', () => {
   });
 });
 
+// A rejection the host gives with no usable toString (Object.create(null)) must not break the failure itself:
+// the cell gets the same failed request a rejection with an Error gives, with a readable text.
+describe('a rejection with no usable toString', () => {
+  /** A host whose request for every path rejects with the given value. */
+  const rejecting = (rejection: unknown): DashboardHost => ({
+    loadFile: async () => ({ types: [], instances: [] }),
+    request: async () => {
+      throw rejection;
+    },
+  });
+  const failureOf = async (pending: Promise<unknown>) => {
+    const error = await pending.then(() => undefined, (failure: unknown) => failure);
+    return {
+      kind: error instanceof CellFailure ? error.kind : 'not a cell failure',
+      text: error instanceof Error ? error.message : 'no text',
+      retryable: error instanceof RequestFailed,
+    };
+  };
+  const requests = { s: { method: 'GET', path: '/x' } } as Record<string, DashboardRequest>;
+
+  it.each([
+    ['an own request', { request: { method: 'GET', path: '/x' }, transform: 'response' } as Binding],
+    ['a shared request', { source: 's', transform: 'response' } as Binding],
+  ])('gives %s rejected with a value that has no text the failure any rejected request gives', async (_name, binding) => {
+    const plain = await failureOf(run(binding, rejecting(new Error('503')), requests));
+    expect(plain).toEqual({ kind: 'request', text: expect.stringContaining('failed: 503'), retryable: true });
+    const silent = await failureOf(run(binding, rejecting(Object.create(null)), requests));
+    expect(silent).toEqual({ kind: 'request', text: expect.stringContaining('failed: a value that cannot be shown'), retryable: true });
+  });
+});
+
 describe('requests built from the host variable values', () => {
   const PERIOD = { period: 'a&b=c#d e' };
   const own = (request: DashboardRequest): Binding => ({ request, transform: 'response' });
