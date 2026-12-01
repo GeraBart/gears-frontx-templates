@@ -572,6 +572,7 @@ describe('bootstrapMFE (host-app)', () => {
     ['an entry that is null', { entries: [null] }],
     ['entries that are not a list', { entries: {} }],
     ['domains that are not a list', { entries: [], domains: {} }],
+    ['extensions that are not a list', { entries: [], extensions: {} }],
   ])('disables only a package with %s, and registers every other package', async (_label, malformed) => {
     getDomain.mockImplementation((id: string) => (id === 'screen-domain' ? { id } : undefined));
     const goodExt = { id: 'ext.good', domain: 'screen-domain', entry: 'entry.good' };

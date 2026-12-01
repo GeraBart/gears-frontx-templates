@@ -181,6 +181,11 @@ function registerMfePackageEntities(
   run: BootstrapRun,
 ): void {
   const packageId = config.manifest.id;
+  // The extensions pass iterates this list later, outside the guard of a
+  // package's own step, so a value that is not a list disables the package here.
+  if (config.extensions != null && !Array.isArray(config.extensions)) {
+    throw new TypeError(`the extensions of the MFE package '${packageId}' are not a list`);
+  }
   const claim = (id: string): void => {
     if (!run.registeredBy.has(id)) run.registeredBy.set(id, packageId);
     run.disabledOwners.delete(id);
