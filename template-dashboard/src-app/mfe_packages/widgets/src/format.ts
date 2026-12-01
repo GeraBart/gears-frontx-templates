@@ -4,9 +4,17 @@ const UNIT: Record<string, Intl.NumberFormatOptions['unit']> = { ms: 'millisecon
 
 const UNIT_MS = { ms: 1, s: 1_000, min: 60_000, h: 3_600_000, d: 86_400_000 } as const;
 
-type DurationUnit = keyof typeof UNIT_MS;
+export type DurationUnit = keyof typeof UNIT_MS;
 
 type DurationPart = readonly [amount: number, unit: DurationUnit];
+
+/**
+ * The unit of a value format that writes a compound duration, null when it does not: a compound duration rounds every
+ * part to a whole unit, so a value axis that shows it draws whole ticks of this unit, as `max_decimals` 0 draws them.
+ */
+export function compoundDurationUnitOf(format: ValueFormat | undefined): DurationUnit | null {
+  return format?.value_type === 'duration' && format.compound === true && Object.hasOwn(UNIT_MS, format.unit) ? format.unit : null;
+}
 
 // A part shows at the precision of the part after it, so a compound duration has at most two parts. A part is used
 // only when the value reaches it at `reach`, the precision of the smaller parts that would show it otherwise.
@@ -134,7 +142,8 @@ export function formatShare(formatter: Intl.NumberFormat, share: number): string
  */
 export function formatValue(value: number | null | undefined, format: ValueFormat | undefined, locale: string, notation?: 'standard' | 'compact'): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '';
-  const parts = format?.value_type === 'duration' && format.compound && Object.hasOwn(UNIT_MS, format.unit) ? durationPartsOf(value, format.unit) : null;
+  const compoundUnit = compoundDurationUnitOf(format);
+  const parts = compoundUnit ? durationPartsOf(value, compoundUnit) : null;
   if (parts) return formatDurationParts(parts, intlLocaleOf(locale));
   const formatter = new Intl.NumberFormat(intlLocaleOf(locale), { ...optionsOf(format), notation });
   const shown = format?.value_type === 'percent' ? formatShare(formatter, value) : formatter.format(value);

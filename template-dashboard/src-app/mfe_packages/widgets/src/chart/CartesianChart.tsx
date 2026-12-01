@@ -2,7 +2,7 @@ import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
 import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
 
-import { formatShare, formatValue, textOf, nonFiniteProblemOf } from '../format';
+import { compoundDurationUnitOf, formatShare, formatValue, textOf, nonFiniteProblemOf } from '../format';
 import { legendOf, seriesColor } from './legend';
 import { TONE_COLORS } from './palette';
 import { dateFormatOf, timeOf as timeOfText } from '../time';
@@ -490,7 +490,10 @@ export function CartesianChart({
   const { render, data: delivered, value_format } = payload;
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
   // A cap of no fraction digits draws whole ticks only on the primary value axis, so no two labels round to one number.
-  const wholeTicks = value_format?.value_type !== 'percent' && value_format?.max_decimals === 0;
+  // A compound duration rounds every part to a whole unit, so a fractional tick would repeat a neighbour's label or
+  // stand between whole units: its axis asks for the same whole ticks of its unit.
+  const compoundUnit = compoundDurationUnitOf(value_format);
+  const wholeTicks = (value_format?.value_type !== 'percent' && value_format?.max_decimals === 0) || compoundUnit !== null;
   const [measure, { width, height }] = useElementSize();
   const laidOut = isLaidOut({ width, height });
   const compact = isCompact(height);
@@ -623,8 +626,12 @@ export function CartesianChart({
     const fromZero = !scatterOnly && !log;
     const low = drawn.reduce((min, value) => Math.min(min, value), fromZero ? 0 : Infinity);
     const high = drawn.reduce((max, value) => Math.max(max, value), fromZero ? 0 : -Infinity);
+    // The whole ticks the primary axis draws for max_decimals 0 or a compound duration, or the YAxis defaults of 5
+    // and allowDecimals, so the width estimate is the width of the ticks the axis draws.
+    const whole = wholeTicks && side === 'primary' && !log;
+    const tickCount = whole ? wholeTickCountOf(drawn, render.reference_lines) : 5;
     // INVARIANT: 5 and true are the YAxis defaults of tickCount and allowDecimals, so these are the ticks Recharts draws.
-    const ticks = log ? [low, high] : getNiceTickValues([low, high], 5, true);
+    const ticks = log ? [low, high] : getNiceTickValues([low, high], tickCount, !whole);
     const longest = ticks.reduce((most, value) => Math.max(most, valueTickText(side)(value).length), 0);
     return Math.max(base, Math.min(Math.ceil(longest * TICK_CHAR_WIDTH) + VALUE_TICK_GAP, Math.round(width / 3))) + title;
   };

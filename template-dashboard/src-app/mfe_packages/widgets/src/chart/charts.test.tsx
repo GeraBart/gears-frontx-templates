@@ -471,6 +471,34 @@ describe('cartesian_chart', () => {
     expect(ticks).toEqual(['0h', '15h', '1d 6h', '1d 21h', '2d 12h']);
   });
 
+  // A compound duration rounds every part to a whole unit, so a fractional tick repeats a neighbour's label
+  // (1.5 s and 2 s both read 2s) or names a value no tick stands at (1s at 1.3 s). The axis draws whole ticks
+  // of its unit instead, so every label is unique and names the exact value its tick stands at.
+  const secondsOf = (label: string) =>
+    label
+      .split(' ')
+      .reduce((seconds, part) => seconds + Number(part.slice(0, -1)) * ({ d: 86_400, h: 3_600, m: 60, s: 1 })[part.slice(-1) as 'd' | 'h' | 'm' | 's'], 0);
+  it.each<[string, 'xAxis' | 'yAxis', CartesianRender, CartesianData]>([
+    ['bars over 0 to 2 s', 'yAxis', { series: [{ name: 'Latency', type: 'bar' }] }, { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2 }] }] }],
+    ['bars over 0 to 2.6 s', 'yAxis', { series: [{ name: 'Latency', type: 'bar' }] }, { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2.6 }] }] }],
+    ['horizontal bars over 0 to 2 s', 'xAxis', { orientation: 'horizontal', series: [{ name: 'Latency', type: 'bar' }] }, { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2 }] }] }],
+    ['scatter on a value x axis over 0 to 2 s', 'yAxis', { x_axis: { type: 'value' }, series: [{ name: 'Latency', type: 'scatter' }] }, { series: [{ name: 'Latency', points: [{ x: 1, y: 2 }] }] }],
+  ])('draws whole ticks of its unit on a compound duration axis for %s', (_, axisName, options, data) => {
+    const { container } = render(<CartesianChart payload={{ render: options, value_format: { value_type: 'duration', unit: 's', compound: true }, data }} label="Latency" />);
+    const ticks = [...container.querySelectorAll(`.recharts-${axisName}-tick-labels .recharts-cartesian-axis-tick-value`)].map((tick) => tick.textContent ?? '');
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+    for (const tick of ticks) expect(Number.isInteger(secondsOf(tick)), `${tick} names a whole second`).toBe(true);
+  });
+
+  it('draws whole millisecond ticks on a compound duration axis over 0 to 3 ms', () => {
+    const data: CartesianData = { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 3 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Latency', type: 'bar' }] }, value_format: { value_type: 'duration', unit: 'ms', compound: true }, data }} label="Latency" />);
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+  });
+
   it('shows the empty state and its own cannot-be-shown state', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { unmount } = render(<CartesianChart payload={{ render: {}, data: { series: [] } }} />);
