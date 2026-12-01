@@ -554,7 +554,7 @@ describe('cartesian_chart', () => {
     ['bars over 0 to 2 s', 'yAxis', { series: [{ name: 'Latency', type: 'bar' }] }, { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2 }] }] }],
     ['bars over 0 to 2.6 s', 'yAxis', { series: [{ name: 'Latency', type: 'bar' }] }, { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2.6 }] }] }],
     ['horizontal bars over 0 to 2 s', 'xAxis', { orientation: 'horizontal', series: [{ name: 'Latency', type: 'bar' }] }, { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2 }] }] }],
-    ['scatter on a value x axis over 0 to 2 s', 'yAxis', { x_axis: { type: 'value' }, series: [{ name: 'Latency', type: 'scatter' }] }, { series: [{ name: 'Latency', points: [{ x: 1, y: 2 }] }] }],
+    ['scatter on a value x axis over 0.3 to 2.6 s', 'yAxis', { x_axis: { type: 'value' }, series: [{ name: 'Latency', type: 'scatter' }] }, { series: [{ name: 'Latency', points: [{ x: 1, y: 0.3 }, { x: 2, y: 2.6 }] }] }],
   ])('draws whole ticks of its unit on a compound duration axis for %s', (_, axisName, options, data) => {
     const { container } = render(<CartesianChart payload={{ render: options, value_format: { value_type: 'duration', unit: 's', compound: true }, data }} label="Latency" />);
     const ticks = [...container.querySelectorAll(`.recharts-${axisName}-tick-labels .recharts-cartesian-axis-tick-value`)].map((tick) => tick.textContent ?? '');
