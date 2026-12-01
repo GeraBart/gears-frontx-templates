@@ -129,6 +129,7 @@ The larger view is a static extension of a host modal domain, mounted outside th
 
 ## More Information
 
+* Changed 2026-12-01, gears-frontx-templates#133: the `render_widget` payload also carries the widget instance's `title`, which the widget takes as its accessible name; the decision as accepted sent the widget no title.
 * **Review trigger**: revisit if FrontX changes per-extension state retention or the `mount_ext`/`unmount_ext` intent handling.
 * **Scope**: this decision covers the `widgets` domain, the `render_widget` action, generated extension ids and lifecycle, and the in-container larger view. It does not cover the widget catalog ([ADR-0009](0009-subject-agnostic-widget-catalog-v1.md)), the widget type → entry trait ([ADR-0008](0008-widget-type-and-mfe-realization-v1.md)), the binding runner ([ADR-0011](0011-widget-data-binding-v1.md)), or the GTS conventions ([ADR-0003](0003-shared-data-types-and-schemas-v1.md)).
 * **Checklist applicability**: ARCH applicable; PERF applicable (deterministic ids keep the page bounded); SEC N/A; REL applicable (per-cell failure, late results dropped); DATA N/A; INT applicable (the `widgets` domain contract); OPS N/A; MAINT applicable; TEST applicable; COMPL N/A; UX applicable (the larger-view accessibility, owned by the template); BIZ N/A.
