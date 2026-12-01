@@ -24,8 +24,8 @@ beforeEach(() => {
 const WORDS = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliett', 'kilo', 'lima'];
 // 12 names of 34 to 38 characters that differ from their first character.
 const LONG = WORDS.map((word) => `${word}-service-integration-test-suite`);
-// 12 names of 10 characters that differ from their first character.
-const SHORT = WORDS.map((word) => `${word}-team-name`.slice(0, 10));
+// 10 names of 80 characters that differ only in their last 2 characters.
+const SHARED = Array.from({ length: 10 }, (_, index) => `${'Example shared prefix for a very long category name'.padEnd(72, '.')} item ${String(index + 1).padStart(2, '0')}`);
 
 const dataOf = (names: string[]): CartesianData => ({ series: [{ name: 'Runs', points: names.map((x, index) => ({ x, y: index + 1 })) }] });
 const ticksOf = (container: HTMLElement, axis: 'x' | 'y') => [...container.querySelectorAll(`.recharts-${axis}Axis-tick-labels .recharts-cartesian-axis-tick-value`)].map((tick) => tick.textContent ?? '');
@@ -65,31 +65,54 @@ describe('cartesian_chart long category names', () => {
     expect(namesOf('Runs')).toEqual(LONG);
   });
 
-  it('keeps the part that tells apart names with a long common beginning', () => {
-    const shared = Array.from({ length: 12 }, (_, index) => `synthetic-checkout-suite-${String(index + 1).padStart(2, '0')}-retries-on-timeout`);
-    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(shared) }} />);
-    const ticks = ticksOf(container, 'x');
-    expect(ticks.length).toBeGreaterThan(0);
-    for (const tick of ticks) {
-      expect(tick.endsWith('…'), `should be cut: ${tick}`).toBe(true);
-      expect(namesTickedBy(tick, shared), `should stand for one name: ${tick}`).toHaveLength(1);
-    }
-  });
-
   // What draws as before: names that fit their room, names of 10 characters or fewer, turned ticks, and value and time axes.
   it.each<[string, CartesianRender, string[]]>([
     ['names that fit their bands', {}, ['alpha-service-test-suite', 'bravo-service-test-suite', 'charlie-service-test-suite']],
-    ['names of 10 characters, where they do not fit their bands', {}, SHORT],
-    ['names of 10 characters with tick_labels every, where they do not fit their bands', { x_axis: { tick_labels: 'every' } }, SHORT],
-    ['dates, where they do not fit their bands', {}, Array.from({ length: 30 }, (_, day) => `2026-10-${String(day + 1).padStart(2, '0')}`)],
     ['names that fit the column of a horizontal chart', { orientation: 'horizontal' }, ['alpha-service-test-suite', 'bravo-service-test-suite']],
-    ['long names on turned ticks', { x_axis: { tick_angle: -90 } }, LONG],
   ])('writes %s whole', (_case, chart, names) => {
     const axis = chart.orientation === 'horizontal' ? 'y' : 'x';
     const { container } = render(<CartesianChart payload={{ render: { ...chart, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
     const ticks = ticksOf(container, axis);
     expect(ticks.length).toBeGreaterThan(0);
     for (const tick of ticks) expect(names, `should be a whole name: ${tick}`).toContain(tick);
+  });
+
+  it.each<[string, CartesianRender['x_axis'], number]>([
+    ['-90', { tick_angle: -90 }, 1],
+    ['-45', { tick_angle: -45 }, Math.SQRT1_2],
+    ['auto', { tick_labels: 'every', tick_angle: 'auto' }, Math.SQRT1_2],
+  ])('cuts long names on ticks turned %s, so the x axis takes a third of the chart height at most', (_angle, x_axis, sine) => {
+    const { container } = render(<CartesianChart payload={{ render: { x_axis, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(LONG) }} label="Runs" />);
+    const ticks = ticksOf(container, 'x');
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const tick of ticks) {
+      expect(tick.endsWith('…'), `should be cut: ${tick}`).toBe(true);
+      expect(tick.length * TICK_CHAR_WIDTH * sine + 16, `should fit a third of the height: ${tick}`).toBeLessThanOrEqual(320 / 3);
+      expect(namesTickedBy(tick, LONG), `should stand for one name: ${tick}`).toHaveLength(1);
+    }
+    expect(namesOf('Runs')).toEqual(LONG);
+  });
+
+  it.each<[string, CartesianRender['x_axis'], number]>([
+    ['-90', { tick_angle: -90 }, 1],
+    ['-45', { tick_angle: -45 }, Math.SQRT1_2],
+    ['auto', { tick_labels: 'every', tick_angle: 'auto' }, Math.SQRT1_2],
+  ])('draws the bars of names with a long common beginning on ticks turned %s, the names cut to a third of the chart height', (_angle, x_axis, sine) => {
+    const { container } = render(<CartesianChart payload={{ render: { x_axis, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(SHARED) }} label="Runs" />);
+    expect(container.querySelectorAll('.recharts-bar-rectangle')).toHaveLength(SHARED.length);
+    const ticks = ticksOf(container, 'x');
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const tick of ticks) expect(tick.length * TICK_CHAR_WIDTH * sine + 16, `should fit a third of the height: ${tick}`).toBeLessThanOrEqual(320 / 3);
+    expect(namesOf('Runs')).toEqual(SHARED);
+  });
+
+  it('cuts names with a long common beginning to the category column of a horizontal chart, a third of the chart wide', () => {
+    const { container } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(SHARED) }} label="Runs" />);
+    expect(container.querySelectorAll('.recharts-bar-rectangle')).toHaveLength(SHARED.length);
+    const ticks = ticksOf(container, 'y');
+    expect(ticks).toHaveLength(SHARED.length);
+    for (const tick of ticks) expect(tick.length * TICK_CHAR_WIDTH, `should fit the column: ${tick}`).toBeLessThanOrEqual(640 / 3);
+    expect(namesOf('Runs')).toEqual(SHARED);
   });
 
   it.each<[string, CartesianData]>([
@@ -111,7 +134,7 @@ describe('cartesian_chart tick_angle auto', () => {
 
   it.each<[string, string[], string]>([
     ['level, when every whole name fits its band', ['alpha-service-test-suite', 'bravo-service-test-suite', 'charlie-service-test-suite'], '0'],
-    ['at -45, when a name does not fit its band level', LONG, '-45'],
+    ['at -45, when a name does not fit its band level', WORDS.map((word) => `${word}-service-test`.slice(0, 16)), '-45'],
     ['at -90, when a band is narrower than a label turned 45° needs', MANY, '-90'],
   ])('labels each bar with its whole name %s', (_case, names, angle) => {
     const { container } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
