@@ -491,7 +491,8 @@ export function CartesianChart({
   const label = accessibleNameOf(labelProp, payload.title, texts.chart);
   // A cap of no fraction digits draws whole ticks only on the primary value axis, so no two labels round to one number.
   // A compound duration rounds every part to a whole unit, so a fractional tick would repeat a neighbour's label or
-  // stand between whole units: its axis asks for the same whole ticks of its unit.
+  // stand between whole units: its axis asks for whole ticks of its unit, which keeps every label unique, names a
+  // whole unit and reads in the two largest parts, as a wide span's ticks do (a 25000 s tick reads 6h 57m).
   const compoundUnit = compoundDurationUnitOf(value_format);
   const wholeTicks = (value_format?.value_type !== 'percent' && value_format?.max_decimals === 0) || compoundUnit !== null;
   const [measure, { width, height }] = useElementSize();
