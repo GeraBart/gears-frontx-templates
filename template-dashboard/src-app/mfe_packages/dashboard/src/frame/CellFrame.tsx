@@ -126,8 +126,13 @@ export function useRetryFocus(state: CellState, onRetry: (() => void) | undefine
  * host action whose list emptied): focus then falls out to the document with no event, and a keyboard user lands at
  * the top of the page. Focus goes to `to`, the wrapper by default, once, while it is out and the removed control is
  * gone. Focus the viewer moved elsewhere is left alone, as `useRetryFocus` leaves it: a move out of the wrapper is a
- * `focusout`, which a removal is not. A control inside a widget's shadow root is safe the same way: the focus event
- * names its host, which stays on the page.
+ * `focusout`, which a removal is not. Chromium says that about a removal too: it fires `focusout` on a focused
+ * element it removes, with nowhere to go, and the event runs while the removal goes on, so the page cannot tell
+ * removal from a move yet. The forget waits a microtask, until the page tells whether the control left it: one that
+ * left stays remembered for the restore below, which reads the memory in the commit that removes it, before the
+ * microtask runs; one the viewer moved away from, still on the page, is forgotten. jsdom fires no `focusout` on a
+ * removal, so there the memory is only ever a `focusin` one. A control inside a widget's shadow root is safe the
+ * same way: the focus event names its host, which stays on the page.
  */
 function useUnmountedFocus(wrapper: RefObject<HTMLElement | null>, to?: (wrapper: HTMLElement) => HTMLElement | null) {
   const last = useRef<Element | null>(null);
@@ -140,8 +145,12 @@ function useUnmountedFocus(wrapper: RefObject<HTMLElement | null>, to?: (wrapper
       last.current = event.target instanceof Element ? event.target : null;
     };
     const forgot = (event: FocusEvent) => {
-      const moved = event.relatedTarget;
-      if (!(moved instanceof Node) || !element.contains(moved)) last.current = null;
+      queueMicrotask(() => {
+        const control = event.target;
+        if (control instanceof Element && !control.isConnected) return;
+        const moved = event.relatedTarget;
+        if (!(moved instanceof Node) || !element.contains(moved)) last.current = null;
+      });
     };
     element.addEventListener('focusin', remember);
     element.addEventListener('focusout', forgot);

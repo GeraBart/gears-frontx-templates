@@ -404,7 +404,7 @@ describe('CellFrame', () => {
       }
     });
 
-    it('forgets a retry that changed nothing, so a later change of the cell leaves focus alone', () => {
+    it('forgets a retry that changed nothing, so a later change of the cell leaves focus alone', async () => {
       let set: (state: CellState) => void = () => undefined;
       const Harness = () => {
         const [state, setState] = useState<CellState>('cannot-be-shown');
@@ -417,6 +417,8 @@ describe('CellFrame', () => {
       fireEvent.click(button);
       button.blur();
       expect(document.activeElement).toBe(document.body);
+      // The move the viewer made is settled in a microtask, as in a browser, before any later change of the cell.
+      await new Promise((resolve) => setTimeout(resolve, 0));
       // A change the retry did not cause: a re-run after a variable change, then its widget.
       act(() => set('loading'));
       act(() => set('shown'));
@@ -680,6 +682,21 @@ describe('CellFrame', () => {
       act(() => screen.getByRole('button', { name: 'Rows' }).focus());
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rows' }));
       framed.rerender(<CellFrame title="Orders" state="shown" actions={[]} />);
+      expect(document.activeElement).toBe(card);
+    });
+
+    it('keeps focus on the card when the browser reports the removed action as focused with nowhere to go', () => {
+      // Chromium fires `focusout` with no related target on a focused element it removes; jsdom does not fire it, so
+      // the event goes out the way the browser would, with the list emptying in the same task.
+      const actions = [{ id: 'rows', label: 'Rows', onSelect: () => undefined }];
+      const framed = render(<CellFrame title="Orders" state="shown" actions={actions} />);
+      const card = framed.container.querySelector<HTMLElement>('[data-cell-frame="card"]')!;
+      const rows = screen.getByRole('button', { name: 'Rows' });
+      act(() => {
+        rows.focus();
+        rows.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+        framed.rerender(<CellFrame title="Orders" state="shown" actions={[]} />);
+      });
       expect(document.activeElement).toBe(card);
     });
 
