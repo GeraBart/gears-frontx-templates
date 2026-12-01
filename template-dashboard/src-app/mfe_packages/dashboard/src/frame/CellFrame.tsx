@@ -177,8 +177,9 @@ export interface CellAction {
   label: string;
   /**
    * A string, a number, an element (for example a lucide-react icon) or a non-empty list of those: the button then
-   * shows the icon only. A boolean, null, undefined or an empty string is no icon (so `icon: cond && <Icon />` works):
-   * the button shows its label.
+   * shows the icon only. A boolean, null, undefined or an empty string is no icon, so `icon: cond && <Icon />` works
+   * while `cond` is a boolean; a number 0 (`count && <Icon />` with no items) is an icon, and the button draws the
+   * digit 0: guard with a boolean, `count > 0 && <Icon />`.
    */
   icon?: ReactElement | string | number | boolean | null | readonly (ReactElement | string | number)[];
   /** Runs when the viewer activates the button; the host's own closure knows the cell. */
