@@ -270,17 +270,23 @@ function Named({ name, container, children }: { name: string; container?: HTMLEl
  * only, named by its label; a text action shows its label, cut with an ellipsis when the header is too narrow.
  */
 function HostActions({ actions, container }: { actions?: readonly CellAction[]; container?: HTMLElement | ShadowRoot | null }) {
-  return actions?.map(({ id, label, icon, onSelect }) => (
-    <Named key={id} name={label} container={container}>
-      {isIcon(icon) ? (
-        <Button variant="ghost" size="sm" aria-label={label} icon={icon as ReactNode} onClick={() => onSelect()} />
-      ) : (
-        <Button variant="ghost" size="sm" className={styles.textAction} onClick={() => onSelect()}>
-          <span className={styles.textActionLabel}>{label}</span>
-        </Button>
-      )}
-    </Named>
-  ));
+  return actions?.map((action) => {
+    const { id, label, icon } = action;
+    // `onSelect` runs with its item as `this` (see `CellAction`), the way the root calls one, so an action written
+    // with method syntax reads it.
+    const select = () => Reflect.apply(action.onSelect, action, []);
+    return (
+      <Named key={id} name={label} container={container}>
+        {isIcon(icon) ? (
+          <Button variant="ghost" size="sm" aria-label={label} icon={icon as ReactNode} onClick={select} />
+        ) : (
+          <Button variant="ghost" size="sm" className={styles.textAction} onClick={select}>
+            <span className={styles.textActionLabel}>{label}</span>
+          </Button>
+        )}
+      </Named>
+    );
+  });
 }
 
 /**

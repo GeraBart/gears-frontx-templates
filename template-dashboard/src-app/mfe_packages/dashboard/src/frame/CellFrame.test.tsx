@@ -674,6 +674,23 @@ describe('CellFrame', () => {
       expect(screen.queryByRole('button')).toBeNull();
     });
 
+    it('runs an action the frame draws with its item as this, as the frame does for the root', () => {
+      // A host that renders CellFrame directly writes actions of its own; one with method syntax reads its item.
+      const calls: string[] = [];
+      const actions: CellAction[] = [
+        {
+          id: 'rows',
+          label: 'Rows',
+          onSelect() {
+            calls.push(this.id);
+          },
+        },
+      ];
+      render(<CellFrame title="Orders" state="shown" actions={actions} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Rows' }));
+      expect(calls).toEqual(['rows']);
+    });
+
     it('keeps focus in the cell when the focused host action leaves the list, on the card', () => {
       // A frameless cell draws no host action, so only the card can lose one while it is focused.
       const actions = [{ id: 'rows', label: 'Rows', onSelect: () => undefined }];
