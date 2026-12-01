@@ -287,7 +287,7 @@
                 },
                 "value_format": {
                   "$ref": "gts://gts.frontx.dashboard.widget.value_format.v1~",
-                  "description": "Optional format of the x numbers on a value axis, of the shared value_format type: the ticks in compact notation, as the y ticks, and the tooltip, the data view and the text alternative in full. A category or time axis ignores it. Without it, the x numbers show as plain numbers."
+                  "description": "Optional format of the x numbers on a value axis, of the shared value_format type: the ticks in compact notation, as the y ticks, except a format that shows whole values (a cap of no fraction digits that is not a percent, or a compound duration), whose ticks are whole numbers in standard notation (a compound duration in its own form); the tooltip, the data view and the text alternative in full. A category or time axis ignores it. Without it, the x numbers show as plain numbers."
                 },
                 "tick_labels": {
                   "enum": [
