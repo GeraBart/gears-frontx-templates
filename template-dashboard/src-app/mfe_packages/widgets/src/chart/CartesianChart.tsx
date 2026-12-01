@@ -604,7 +604,7 @@ export function CartesianChart({
     const base = side === 'primary' ? PRIMARY_AXIS_WIDTH : SECONDARY_AXIS_WIDTH;
     if (percentAxis(side)) return base + title;
     const values: number[] = [];
-    const sums = new Map<string, number>();
+    const totals = new Map<string, number>();
     data.series.forEach((series, index) => {
       if ((onSecondary(index) ? 'secondary' : 'primary') !== side) return;
       const option = optionOf(series.name);
@@ -616,12 +616,17 @@ export function CartesianChart({
           values.push(point.y);
           continue;
         }
-        const key = `${group}:${point.y < 0 ? 'fall' : 'rise'}:${placeKey(placeOf(point.x, axis))}`;
-        sums.set(key, (sums.get(key) ?? 0) + point.y);
+        // A stack draws one signed running total per x, as `primaryValues` collects for the whole ticks: a stack of
+        // -1 and 2 draws over -1 to 1, so ranging its negative and positive parts apart (to -1 and 2) measures a
+        // wider axis than the ticks it draws.
+        const key = `${group}:${placeKey(placeOf(point.x, axis))}`;
+        const total = (totals.get(key) ?? 0) + point.y;
+        totals.set(key, total);
+        values.push(total);
       }
     });
     for (const line of render.reference_lines ?? []) if ((line.axis ?? 'y') === (side === 'primary' ? 'y' : 'y_secondary') && typeof line.value === 'number') values.push(line.value);
-    const drawn = [...values, ...sums.values()].filter(Number.isFinite);
+    const drawn = values.filter(Number.isFinite);
     if (drawn.length === 0) return base + title;
     const log = options?.type === 'log';
     const fromZero = !scatterOnly && !log;

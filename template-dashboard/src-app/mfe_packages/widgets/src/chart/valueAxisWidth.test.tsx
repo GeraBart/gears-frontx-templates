@@ -55,6 +55,19 @@ describe('cartesian_chart y axis width', () => {
     expect(plotLeftOf(container)).toBeGreaterThanOrEqual(Math.max(...ticks.map((tick) => tick.text.length)) * TICK_CHAR_WIDTH + 8);
   });
 
+  it('sizes the axis by the ticks of a stack that crosses zero, whose parts run as one signed total', () => {
+    // The stack of -0.005 and 0.01 draws over -0.005 to 0.005, whose ticks at the quarter steps read -0.25%: sizing it
+    // by the negative and positive parts separately would measure the wider -0.005 to 0.01, whose ticks stay shorter.
+    const stack: CartesianData = { series: [{ name: 'Fall', points: [{ x: 'Mon', y: -0.005 }] }, { name: 'Rise', points: [{ x: 'Mon', y: 0.01 }] }] };
+    const { container } = render(
+      <CartesianChart payload={{ render: { series: [{ name: 'Fall', type: 'bar', stack_group: 'all' }, { name: 'Rise', type: 'bar', stack_group: 'all' }] }, value_format: { value_type: 'percent' }, data: stack }} />,
+    );
+    const ticks = ticksOf(container);
+    expect(ticks.map((tick) => tick.text)).toContain('-0.25%');
+    const longest = Math.max(...ticks.map((tick) => tick.text.length));
+    expect(plotLeftOf(container), `longest tick ${longest} characters`).toBeGreaterThanOrEqual(longest * TICK_CHAR_WIDTH + 8);
+  });
+
   it('keeps the 44 px axis for ticks that fit it, as before', () => {
     const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Runs', type: 'bar' }] }, data: { series: [{ name: 'Runs', points: [{ x: 'Mon', y: 120 }, { x: 'Tue', y: 80 }] }] } }} />);
     expect(plotLeftOf(container)).toBe(44);
