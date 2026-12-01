@@ -505,6 +505,13 @@ describe('fetchHost', () => {
     expect(init.method).toBe('POST');
     expect(init.body).toBe('{"a":1}');
   });
+
+  it('keeps a fetch rejection with no usable toString from breaking the network failure line', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw Object.create(null);
+    }));
+    await expect(request()).rejects.toThrow(/network error: a value that cannot be shown/);
+  });
 });
 
 describe('deterministic ids', () => {

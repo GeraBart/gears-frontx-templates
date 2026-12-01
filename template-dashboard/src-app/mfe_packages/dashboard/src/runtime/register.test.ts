@@ -1855,3 +1855,18 @@ describe('numbers that are not finite, on the real store', () => {
     expect(validOf({ id: `${GRID_RENDER}1a2b3c4d-0000-4000-8000-0000000000a2`, columns: [{ key: 'a' }], frozen_columns: value })).toBe(taken);
   });
 });
+
+// A store that rejects a registration with a value that has no usable toString: the failure still gets a readable line.
+describe('a registration rejected with a value that has no usable toString', () => {
+  const refusing = {
+    register: () => {
+      throw Object.create(null);
+    },
+  };
+  it('fails the dashboard with a readable problem instead of a TypeError of its own', () => {
+    expect(registerDashboard(refusing as never, dashboardOf([{ size: 'small', widget: pie('1a2b3c4d-0000-4000-8000-0000000000aa') }]))).toEqual({
+      ok: false,
+      problem: 'the dashboard fails its type: a value that cannot be shown',
+    });
+  });
+});

@@ -24,7 +24,7 @@ import { uuidv5, type Role } from './ids';
  * 5. the dashboard instance, which checks each embedded widget against the open widget base.
  */
 
-const message = (error: unknown) => (error instanceof Error ? error.message.split('\n').slice(0, 2).join(' ') : String(error));
+const message = (error: unknown) => (error instanceof Error ? error.message.split('\n').slice(0, 2).join(' ') : firstLineOf(error, CANNOT_SHOW));
 
 const idOf = (schema: Record<string, unknown>) => String(schema.$id ?? '').replace(/^gts:\/\//, '');
 
@@ -219,6 +219,9 @@ const NAME_CAP = 200;
 /** Every control character (C0, DEL, C1 with U+0085) and the line and paragraph separators U+2028 and U+2029 as `\uXXXX`. */
 export const escapeControls = (text: string) =>
   text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+/** The text a failure line gives a thrown value whose text cannot be taken (no usable `toString`, see `firstLineOf`). */
+export const CANNOT_SHOW = 'a value that cannot be shown';
 
 /**
  * The first line of the text of a thrown value, or `fallback` when it has none: `String()` itself throws for a value
