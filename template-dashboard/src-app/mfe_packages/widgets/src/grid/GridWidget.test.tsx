@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -534,21 +534,43 @@ describe('GridWidget', () => {
     it('adds and drops the note when the same rows arrive with and without total_rows', async () => {
       const { rerender } = render(<GridWidget payload={partial(undefined, true)} />);
       await screen.findByText('Gamma');
-      rerender(<GridWidget payload={partial(1200, true)} />);
+      // The note's arrival and departure remount the grid, so each rerender waits for the fresh grid's own load inside act.
+      await act(async () => {
+        rerender(<GridWidget payload={partial(1200, true)} />);
+      });
       expect(await screen.findByText(NOTE)).toBeTruthy();
       expect(screen.getByRole('searchbox', { name: 'Search only the rows shown' })).toBeTruthy();
-      rerender(<GridWidget payload={partial(undefined, true)} />);
+      await act(async () => {
+        rerender(<GridWidget payload={partial(undefined, true)} />);
+      });
       await vi.waitFor(() => expect(screen.queryByText(NOTE)).toBeNull());
       expect(screen.getByRole('searchbox', { name: 'Search the table' })).toBeTruthy();
+    });
+
+    // The kit's slot store never unregisters, so the toolbar keeps the note's empty wrapper, and its toolbar gap,
+    // unless the grid itself is rebuilt; every wrapper the toolbar draws then holds a component.
+    it('leaves no empty note slot in the toolbar when the same rows arrive as the whole result', async () => {
+      const { rerender, container } = render(<GridWidget payload={partial(1200, true)} />);
+      await screen.findByText(NOTE);
+      await act(async () => {
+        rerender(<GridWidget payload={partial(3, true)} />);
+      });
+      await vi.waitFor(() => expect(screen.queryByText(NOTE)).toBeNull());
+      const empty = [...container.querySelectorAll('[class*="_topStartSlot_"]')].filter((slot) => slot.children.length === 0);
+      expect(empty, `${empty.length} empty toolbar slots`).toEqual([]);
     });
 
     it('draws one note when the same rows arrive as part, as the whole result, then as part again', async () => {
       const log = vi.spyOn(console, 'error');
       const { rerender } = render(<GridWidget payload={partial(1200, true)} />);
       expect(await screen.findByText(NOTE)).toBeTruthy();
-      rerender(<GridWidget payload={partial(undefined, true)} />);
+      await act(async () => {
+        rerender(<GridWidget payload={partial(undefined, true)} />);
+      });
       await vi.waitFor(() => expect(screen.queryByText(NOTE)).toBeNull());
-      rerender(<GridWidget payload={partial(1200, true)} />);
+      await act(async () => {
+        rerender(<GridWidget payload={partial(1200, true)} />);
+      });
       await vi.waitFor(() => expect(screen.getAllByText(NOTE)).toHaveLength(1));
       expect(screen.getByRole('searchbox', { name: 'Search only the rows shown' })).toBeTruthy();
       expect(log).not.toHaveBeenCalled();
