@@ -3118,8 +3118,24 @@ describe('failure reports to the host', () => {
     expect(reports).toHaveLength(1);
   }, 15_000);
 
-  it('reports a load that rejects as an unknown failure of the dashboard', async () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  it('sends a load failure seen before the host passes onFailure once the host passes one, once', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onFailure } = recorder();
+    const missing = 'gts.frontx.dashboard.dashboard.dashboard.v1~00000000-0000-4000-8000-000000000000';
+    const { rerender, root } = show(createMockHost({ delayMs: 0, file: fileWith([]) }), { dashboardId: missing });
+    await screen.findByText(DASHBOARD_CANNOT, undefined, { timeout: 5000 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toEqual([]);
+    rerender(<Dashboard root={root} dashboardId={missing} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(reports).toHaveLength(1), { timeout: 5000 });
+    expect(reports[0]).toEqual({ scope: 'dashboard', kind: 'dashboard', dashboardId: missing, message: expect.stringContaining('no dashboard') });
+    // A further render, with the same function or a new one, repeats nothing.
+    rerender(<Dashboard root={root} dashboardId={missing} theme="light" language="en" onFailure={() => undefined} />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toHaveLength(1);
+  }, 15_000);
+
+  it('reports a load that rejects as an unknown failure of the dashboard', async () => {    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { reports, onFailure } = recorder();
     const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: fileWith([]) }), entries, origin: 'http://localhost' });
     onTestFinished(() => root.dispose());

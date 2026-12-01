@@ -50,7 +50,8 @@ export interface DashboardProps {
    * and never for a root disposed before or during the load or the cell's run. A widget's own cannot-be-shown state and
    * a failed `refresh` are not reported. The report's `message` may quote answer data (see `FailureReport`). A call
    * that throws, or returns a promise that rejects, writes one console line and changes nothing else; a new function on
-   * every render re-runs no cell, and the newest one is called.
+   * every render re-runs no cell, and the newest one is called. A failure seen while the prop is absent or undefined is
+   * sent once, when the host first passes a function; nothing is repeated after that.
    */
   onFailure?: (report: FailureReport) => void;
   /**
@@ -128,13 +129,20 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
   // effect, so a render React drops leaves no callback that never committed; every report runs in a passive effect,
   // after the layout effects of its commit.
   const onFailureNow = useRef(onFailure);
+  // A failure the view saw while the host passed no `onFailure` is kept here and sent once the host passes one.
+  const [pendingReports] = useState(() => [] as FailureReport[]);
   useLayoutEffect(() => {
     onFailureNow.current = onFailure;
-  }, [onFailure]);
+    // One pass per arrival of a function: the queue is emptied here, so a later render repeats nothing.
+    if (!onFailure || pendingReports.length === 0) return;
+    const pending = pendingReports.splice(0, pendingReports.length);
+    for (const failure of pending) callHost('onFailure', () => onFailure(failure));
+  }, [onFailure, pendingReports]);
   const report = useCallback<Report>((failure) => {
     const call = onFailureNow.current;
     if (call) callHost('onFailure', () => call(failure));
-  }, []);
+    else pendingReports.push(failure);
+  }, [pendingReports]);
 
   useEffect(() => {
     let current = true;
