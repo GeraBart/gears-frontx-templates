@@ -865,9 +865,11 @@ describe('cartesian_chart value x axis', () => {
   const SIZES: CartesianData = { series: [{ name: 'Review', points: [20, 140, 270, 410, 520, 690, 770, 893].map((x, index) => ({ x, y: index + 1 })) }] };
   const SCATTER: CartesianRender = { x_axis: { type: 'value', label: 'Lines changed' }, series: [{ name: 'Review', type: 'scatter' }] };
 
-  it('ticks a scatter x axis at round values around its data, in compact notation', () => {
+  // Plain numbers without a value format, as the schema says; compact notation repeated nothing here but rounded
+  // every tick of a wide axis (years 2020 to 2026 all read 2K).
+  it('ticks a scatter x axis at round values around its data, as plain numbers', () => {
     const { container } = render(<CartesianChart payload={{ render: SCATTER, data: SIZES }} />);
-    expect(xTicksOf(container)).toEqual(['0', '250', '500', '750', '1K']);
+    expect(xTicksOf(container)).toEqual(['0', '250', '500', '750', '1,000']);
   });
 
   it.each<[string, CartesianRender['x_axis'], number[], string[], string]>([

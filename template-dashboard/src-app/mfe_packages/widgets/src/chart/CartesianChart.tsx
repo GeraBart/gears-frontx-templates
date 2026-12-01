@@ -561,7 +561,8 @@ export function CartesianChart({
   const xText = (value: string | number | null) => (axis === 'time' && typeof value === 'number' ? fullDates(value) : textOf(value, xFormat, locale));
   const tickText = (value: string | number | null) => {
     if (typeof value !== 'number' || axis === 'category') return textOf(value, undefined, locale);
-    return axis === 'time' ? tickDates(value) : formatValue(value, xFormat, locale, 'compact');
+    // The x ticks of a value axis are plain numbers without a value format, and compact with one, as the y ticks are.
+    return axis === 'time' ? tickDates(value) : formatValue(value, xFormat, locale, xFormat ? 'compact' : undefined);
   };
   const xLabel = render.x_axis?.label ?? texts.columns.x;
   const sizeLabel = render.size_label ?? texts.columns.size;

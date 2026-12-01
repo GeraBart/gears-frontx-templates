@@ -435,6 +435,28 @@ describe('cartesian_chart', () => {
     expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
   });
 
+  // Without `x_axis.value_format` the value x axis writes plain numbers, as the schema says; with a format its ticks
+  // are compact, as the y ticks are. Compact notation turned years 2020 to 2026 into five ticks that all read 2K.
+  it('writes plain x ticks on a value axis without a value format, and compact ones with it', () => {
+    const data: CartesianData = { series: [{ name: 'Years', points: [2020, 2022, 2024, 2026].map((x) => ({ x, y: 1 })) }] };
+    const ticksOf = (value_format?: NonNullable<CartesianRender['x_axis']>['value_format']) => {
+      const { container, unmount } = render(
+        <CartesianChart payload={{ render: { x_axis: { type: 'value', ...(value_format ? { value_format } : {}) }, series: [{ name: 'Years', type: 'scatter' }] }, data }} />,
+      );
+      const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+      unmount();
+      return ticks;
+    };
+    const plain = ticksOf();
+    expect(plain.length).toBeGreaterThan(1);
+    expect(new Set(plain).size, plain.join(' ')).toBe(plain.length);
+    for (const tick of plain) expect(tick, `plain number: ${tick}`).toMatch(/^-?[\d,]+$/);
+    const compact = ticksOf({ value_type: 'number' });
+    expect(compact.length).toBeGreaterThan(1);
+    // Compact as the y ticks are: it rounds, so close years may share a label, and none is a plain number.
+    expect(compact.join(' '), `compact ticks: ${compact.join(' ')}`).toMatch(/K|M|B/);
+  });
+
   const seriesOf = (name: string, ys: number[], x: (at: number) => string | number = (at) => `d${at}`): CartesianSeriesData['series'][number] => ({ name, points: ys.map((y, at) => ({ x: x(at), y })) });
   it.each<[string, CartesianRender, CartesianSeriesData['series'], 'xAxis' | 'yAxis', string[]]>([
     ['bars below 1', { series: [{ name: 'A', type: 'bar' }] }, [seriesOf('A', [0.2, 0.6])], 'yAxis', ['0', '1']],
