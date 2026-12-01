@@ -122,6 +122,47 @@ export function useRetryFocus(state: CellState, onRetry: (() => void) | undefine
 }
 
 /**
+ * Keeps the keyboard user's place when the control they were on inside `wrapper` leaves the page while focused (a
+ * host action whose list emptied): focus then falls out to the document with no event, and a keyboard user lands at
+ * the top of the page. Focus goes to `to`, the wrapper by default, once, while it is out and the removed control is
+ * gone. Focus the viewer moved elsewhere is left alone, as `useRetryFocus` leaves it: a move out of the wrapper is a
+ * `focusout`, which a removal is not. A control inside a widget's shadow root is safe the same way: the focus event
+ * names its host, which stays on the page.
+ */
+function useUnmountedFocus(wrapper: RefObject<HTMLElement | null>, to?: (wrapper: HTMLElement) => HTMLElement | null) {
+  const last = useRef<Element | null>(null);
+  // The control inside the wrapper focus last moved to, from the focus events themselves: the commit that removes it
+  // runs with the document already reporting focus as fallen out.
+  useLayoutEffect(() => {
+    const element = wrapper.current;
+    if (!element) return undefined;
+    const remember = (event: FocusEvent) => {
+      last.current = event.target instanceof Element ? event.target : null;
+    };
+    const forgot = (event: FocusEvent) => {
+      const moved = event.relatedTarget;
+      if (!(moved instanceof Node) || !element.contains(moved)) last.current = null;
+    };
+    element.addEventListener('focusin', remember);
+    element.addEventListener('focusout', forgot);
+    return () => {
+      element.removeEventListener('focusin', remember);
+      element.removeEventListener('focusout', forgot);
+    };
+  });
+  useLayoutEffect(() => {
+    const element = wrapper.current;
+    if (!element) return;
+    const gone = last.current;
+    const owner = element.ownerDocument;
+    const active = owner.activeElement;
+    if (!gone || gone === active) return;
+    last.current = active;
+    if ((!active || active === owner.body) && !gone.isConnected) (to?.(element) ?? element).focus();
+  });
+}
+
+/**
  * The body of a cell or of the larger view in one state: a loader announced as a status, the cannot-be-shown text, or
  * the widget. With `onRetry` the cannot-be-shown text gets a retry button under it (only a failed data request passes it).
  */
@@ -378,6 +419,10 @@ export function CellFrame({
   actions?: readonly CellAction[];
 }) {
   const focus = useRetryFocus(state, onRetry);
+  // Focus a host action that left takes to the card; inside the open larger view, to its close control.
+  useUnmountedFocus(focus.wrapper);
+  const overlay = useRef<HTMLDivElement>(null);
+  useUnmountedFocus(overlay, (popup) => [...popup.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.getAttribute('aria-label') === texts.close) ?? popup);
   if (!frame) {
     return (
       <div ref={focus.wrapper} tabIndex={-1} data-cell-frame="none" className={[styles.frameless, cardSize === 'default' && styles.framelessDefault].filter(Boolean).join(' ')} aria-busy={state === 'loading' || undefined}>
@@ -404,7 +449,7 @@ export function CellFrame({
       <Named name={openName} container={forLargerButton}>
         <DialogTrigger render={<Button variant="ghost" size="sm" aria-label={openName} icon={<ExpandIcon />} />} />
       </Named>
-      <DialogContent size="lg" container={largerView.container ?? undefined} closeLabel={texts.close} className={styles.overlay} aria-modal="true">
+      <DialogContent ref={overlay} size="lg" container={largerView.container ?? undefined} closeLabel={texts.close} className={styles.overlay} aria-modal="true">
         <DialogHeader>
           <DialogTitle>{largerView.title}</DialogTitle>
           {largerView.description ? <DialogDescription>{largerView.description}</DialogDescription> : null}

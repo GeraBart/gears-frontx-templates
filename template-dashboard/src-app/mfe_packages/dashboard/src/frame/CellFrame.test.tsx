@@ -671,6 +671,33 @@ describe('CellFrame', () => {
       rerender(<CellFrame frame={false} state="shown" actions={actions} />);
       expect(screen.queryByRole('button')).toBeNull();
     });
+
+    it('keeps focus in the cell when the focused host action leaves the list, on the card', () => {
+      // A frameless cell draws no host action, so only the card can lose one while it is focused.
+      const actions = [{ id: 'rows', label: 'Rows', onSelect: () => undefined }];
+      const framed = render(<CellFrame title="Orders" state="shown" actions={actions} />);
+      const card = framed.container.querySelector<HTMLElement>('[data-cell-frame="card"]')!;
+      act(() => screen.getByRole('button', { name: 'Rows' }).focus());
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Rows' }));
+      framed.rerender(<CellFrame title="Orders" state="shown" actions={[]} />);
+      expect(document.activeElement).toBe(card);
+    });
+
+    it('keeps focus inside the open larger view when a focused larger-view action leaves the list, on the larger view\'s own header control', async () => {
+      const user = userEvent.setup();
+      const actions = [{ id: 'rows', label: 'Rows', onSelect: () => undefined }];
+      const largerView: LargerView = { title: 'Orders by day', state: 'shown', content: <p>large chart</p> };
+      const { rerender } = render(<CellFrame title="Orders" state="shown" largerView={largerView} />);
+      await user.click(screen.getByRole('button', { name: 'Open Orders larger' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Orders by day' });
+      rerender(<CellFrame title="Orders" state="shown" actions={actions} largerView={{ ...largerView, actions }} />);
+      const action = within(dialog).getByRole('button', { name: 'Rows' });
+      act(() => action.focus());
+      rerender(<CellFrame title="Orders" state="shown" largerView={largerView} />);
+      expect(within(dialog).queryByRole('button', { name: 'Rows' })).toBeNull();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Close' }));
+    });
   });
 });
 
