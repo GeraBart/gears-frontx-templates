@@ -441,6 +441,19 @@ describe('cartesian_chart', () => {
     expect(ticks).toEqual(expected);
   });
 
+  // 0 to 2000 and 0 to 3000 take five whole ticks that compact notation rounds to the same thousand (2K twice), which
+  // the whole-tick promise of `max_decimals` 0 rules out: no two labels round to one number.
+  it.each<[string, CartesianRender, CartesianSeriesData]>([
+    ['bars', { series: [{ name: 'Runs', type: 'bar' }] }, { series: [seriesOf('Runs', [0, 2000])] }],
+    ['a line', { series: [{ name: 'Runs', type: 'line' }] }, { series: [seriesOf('Runs', [0, 3000])] }],
+    ['scatter', { x_axis: { type: 'value' }, series: [{ name: 'Runs', type: 'scatter' }] }, { series: [{ name: 'Runs', points: [{ x: 0, y: 0 }, { x: 1, y: 2000 }] }] }],
+  ])('keeps the compact value ticks of max_decimals 0 distinct in the thousands, %s on the primary axis', (_, options, data) => {
+    const { container } = render(<CartesianChart payload={{ render: options, value_format: { value_type: 'number', max_decimals: 0 }, data }} label="Runs" />);
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+  });
+
   it('writes a compound duration as its two largest parts in the value ticks and the text alternative', () => {
     const data: CartesianData = { series: [{ name: 'Lead time', points: [{ x: 'Mon', y: 52 }, { x: 'Tue', y: 3.5 }] }] };
     const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Lead time', type: 'bar' }] }, value_format: { value_type: 'duration', unit: 'h', compound: true }, data }} label="Lead time" />);

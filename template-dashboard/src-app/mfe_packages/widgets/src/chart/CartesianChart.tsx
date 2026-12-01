@@ -583,8 +583,14 @@ export function CartesianChart({
   // An axis that carries a stack group shows shares under a percent stack (the check keeps every series there in a group).
   const percentAxis = (side: 'primary' | 'secondary') =>
     percent && data.series.some((series, index) => optionOf(series.name)?.stack_group !== undefined && typeOf(series.name) !== 'scatter' && (onSecondary(index) ? 'secondary' : 'primary') === side);
+  // Whole ticks on the primary axis are whole numbers, so their labels are exact in standard notation; compact notation
+  // rounds two of them to one number (1,500 and 2,000 both read 2K), which the whole-tick promise rules out. A percent
+  // axis keeps its shares and a logarithmic axis the ticks of its own scale.
+  const primaryWhole = () => wholeTicks && !percentAxis('primary') && render.y_axis?.type !== 'log';
   const valueTickText = (side: 'primary' | 'secondary') => (value: number) =>
-    side === 'primary' ? formatValue(value, value_format, locale, 'compact') : `${formatValue(value, undefined, locale, 'compact')}${unit}`;
+    side === 'primary'
+      ? formatValue(value, value_format, locale, primaryWhole() ? undefined : 'compact')
+      : `${formatValue(value, undefined, locale, 'compact')}${unit}`;
   const valueAxisWidth = (side: 'primary' | 'secondary') => {
     const options = side === 'primary' ? render.y_axis : render.y_axis_secondary;
     const title = options?.label ? AXIS_TITLE : 0;
