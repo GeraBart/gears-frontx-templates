@@ -3201,7 +3201,8 @@ describe('failure reports to the host', () => {
     expect(reports).toEqual([]);
   }, 15_000);
 
-  it('reports a load that rejects as an unknown failure of the dashboard', async () => {    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  it('reports a load that rejects as an unknown failure of the dashboard', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { reports, onFailure } = recorder();
     const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: fileWith([]) }), entries, origin: 'http://localhost' });
     onTestFinished(() => root.dispose());

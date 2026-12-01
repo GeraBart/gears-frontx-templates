@@ -17,7 +17,7 @@ import {
 import { CellFailure, SharedRequests, formOf, runBinding, type Binding, type BindingResult, type VariableValues } from './binding';
 import { RequestFailure, withTimeout, type DashboardHost } from './host';
 import { extensionIdOf, renderStampIdOf, stampIdOf, type Role } from './ids';
-import { baseTypeChanged, effectiveTraits, escapeControls, firstLineOf, firstLinesOf, partTypeChanged, registerBundle, registerDashboard, registerServedFile, renderTypeOf, typeOfWidget, type FileOutcome, type TypeSources } from './register';
+import { baseTypeChanged, CANNOT_SHOW, effectiveTraits, escapeControls, firstLineOf, firstLinesOf, partTypeChanged, registerBundle, registerDashboard, registerServedFile, renderTypeOf, typeOfWidget, type FileOutcome, type TypeSources } from './register';
 import { createWidgetsRegistry, WidgetEntryHandler, type WidgetEntries } from './registry';
 
 /*
@@ -54,9 +54,6 @@ class OverlayContainer implements OverlayContainerValue {
 
 /** The reason every request of a disposed root fails with. */
 const DISPOSED = 'the dashboard root is disposed';
-
-/** The text a failure line gives a thrown value whose text cannot be taken (no usable `toString`, see `firstLineOf`). */
-const CANNOT_SHOW = 'a value that cannot be shown';
 
 /**
  * Runs `run` with a signal that aborts when `signal` or `stop` aborts. Either abort rejects at once, `stop` with
