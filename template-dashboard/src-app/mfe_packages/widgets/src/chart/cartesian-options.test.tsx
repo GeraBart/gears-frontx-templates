@@ -708,6 +708,17 @@ describe('cartesian_chart point labels', () => {
     expect(again.container.querySelector('.recharts-tooltip-wrapper > div')?.children).toHaveLength(1);
   });
 
+  it('lists the labels of long-form points as those of the series form', () => {
+    const points = REPOS.series![0].points.map((point) => ({ ...point, series: 'Repos' }));
+    render(<CartesianChart payload={{ render: RENDER, data: { points } }} label="Long form" />);
+    expect(cells(alternative('Long form'))).toEqual([
+      ['Series', 'Label', 'x', 'y', 'Contributors'],
+      ['Repos', 'web', 'Nov 1, 2026', '10', '400'],
+      ['Repos', 'api', 'Nov 2, 2026', '20', '100'],
+      ['Repos', '', 'Nov 3, 2026', '15', '25'],
+    ]);
+  });
+
   it('lists the label of a scatter series over categories as <series>: Label', () => {
     const data: CartesianData = {
       series: [

@@ -1607,6 +1607,7 @@ describe('the cartesian_chart data type', () => {
     ['a point without a label', withPoint({})],
     ['a point with a label', withPoint({ label: 'web', size: 3 })],
     ['a point with a null label', withPoint({ label: null })],
+    ['a long-form point with a label', { points: [{ x: 1, y: 2, series: 'Repos', size: 3, label: 'web' }] }],
   ])('takes %s', (_name, data) => {
     expect(problemOf(data)).toBeNull();
   });
@@ -1614,6 +1615,7 @@ describe('the cartesian_chart data type', () => {
   it.each([
     ['a number label', withPoint({ label: 7 }), /\/series\/0\/points\/0\/label is not of type/],
     ['an extra point field', withPoint({ name: 'web' }), /\/series\/0\/points\/0 Additional property `name`/],
+    ['a number label on a long-form point', { points: [{ x: 1, y: 2, series: 'Repos', label: 7 }] }, /\/points\/0\/label is not of type/],
   ])('fails %s', (_name, data, reason) => {
     expect(problemOf(data)).toMatch(reason);
   });
