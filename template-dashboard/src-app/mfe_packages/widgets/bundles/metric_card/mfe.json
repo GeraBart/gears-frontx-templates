@@ -95,7 +95,7 @@
             },
             "reference_label": {
               "type": "string",
-              "description": "Optional name of reference_value, such as Last week, written before it. Without it, Reference. With reference_display change it is required and follows the change, such as since the previous period, and must carry a non-space character."
+              "description": "Optional name of reference_value, such as Last week, written before it. Without it, Reference. With reference_display change it is required and follows the change, such as since the previous period, and must carry a character that is not whitespace."
             },
             "reference_display": {
               "enum": [
@@ -103,7 +103,7 @@
                 "change"
               ],
               "default": "values",
-              "description": "How the comparison with reference_value reads. values (the default): the reference's name and value and a badge with the difference. change: a badge with the direction icon and the change (percentage points for a percent value, the relative percent otherwise), followed by reference_label, which is then required and must carry a non-space character. The reference's own value is not shown."
+              "description": "How the comparison with reference_value reads. values (the default): the reference's name and value and a badge with the difference. change: a badge with the direction icon and the change (percentage points for a percent value, the relative percent otherwise), followed by reference_label, which is then required and must carry a character that is not whitespace. The reference's own value is not shown."
             },
             "link": {
               "type": "object",
