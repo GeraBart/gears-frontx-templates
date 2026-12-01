@@ -77,6 +77,30 @@ describe('ImportMapComposer', () => {
     expect(map.cspHash).toMatch(/^sha256-[A-Za-z0-9+/=]+$/);
   });
 
+  it('gives scope entries only to the units it is told are reached', () => {
+    const dep = item('dep@1/chunk-d.js', 'export {};\n', ['dep']);
+    const main = item('pkg@1/chunk-m.js', 'export {};\n', ['pkg'], ['dep']);
+    const other = item('other@1/chunk-o.js', 'export {};\n', ['other'], ['dep']);
+    const lists = {
+      pkg: { items: [unitOf(main), unitOf(dep)], ownChunks: [] },
+      other: { items: [unitOf(other), unitOf(dep)], ownChunks: [] },
+    };
+    const input = { unitsBaseUrl: './shared/', specifiers: ['pkg'], lists, onError: fail };
+
+    expect(Object.keys(ImportMapComposer.compose(input).scopes)).toEqual([
+      './shared/other@1/',
+      './shared/pkg@1/',
+    ]);
+    expect(
+      Object.keys(
+        ImportMapComposer.compose({
+          ...input,
+          reached: new Set([main.location, dep.location]),
+        }).scopes
+      )
+    ).toEqual(['./shared/pkg@1/']);
+  });
+
   it('resolves a nested lazy list edges through its parent chain', () => {
     const dep = item('dep@1/chunk-d.js', 'export {};\n', ['dep']);
     const main = item('pkg@1/chunk-m.js', 'export {};\n', ['pkg']);
