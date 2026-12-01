@@ -3201,6 +3201,29 @@ describe('failure reports to the host', () => {
     expect(reports).toEqual([]);
   }, 15_000);
 
+  it('sends a layout failure kept for the dashboard the view returns to once the host passes onFailure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onFailure } = recorder();
+    // Two cells name one widget id: the layout check of the loaded dashboard fails while no host listens.
+    const twice = cellOf('c100', STATIC);
+    const missing = 'gts.frontx.dashboard.dashboard.dashboard.v1~00000000-0000-4000-8000-000000000000';
+    const { rerender, root } = show(createMockHost({ delayMs: 0, file: fileWith([twice, twice]) }), {});
+    await screen.findByText(DASHBOARD_CANNOT, undefined, { timeout: 5000 });
+    expect(reports).toEqual([]);
+    // To a missing id, and back: the root keeps the loaded dashboard, so its failure shows again.
+    rerender(<Dashboard root={root} dashboardId={missing} theme="light" language="en" />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(reports).toHaveLength(1), { timeout: 5000 });
+    // The failure still on screen is the one the host hears of, once.
+    expect(reports).toEqual([{ scope: 'dashboard', kind: 'dashboard', dashboardId: REPORTED_ID, message: expect.stringContaining('layout check failed') }]);
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={() => undefined} />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toHaveLength(1);
+  }, 15_000);
+
   it('reports a load that rejects as an unknown failure of the dashboard', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { reports, onFailure } = recorder();
