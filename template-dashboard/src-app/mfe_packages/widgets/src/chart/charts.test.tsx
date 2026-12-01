@@ -555,8 +555,10 @@ describe('cartesian_chart', () => {
 
   // A compound duration rounds every part to a whole unit, so a fractional tick repeats a neighbour's label
   // (1.5 s and 2 s both read 2s) or names a value no tick stands at (1s at 1.3 s). The axis draws whole ticks
-  // of its unit instead, so every label is unique, names a whole unit and reads in the two largest parts, as a
-  // wide span's ticks do: a tick at 25000 s reads 6h 57m, not the exact value its tick stands at.
+  // of its unit instead, which name a whole unit and read in the two largest parts, as a wide span's ticks
+  // do: a tick at 25000 s reads 6h 57m, not the exact value its tick stands at. Labels stay apart while the
+  // span is wide against the smallest part shown; a narrow span far from zero can repeat (86400 to 86402 s
+  // all read 1d).
   const secondsOf = (label: string) =>
     label
       .split(' ')
