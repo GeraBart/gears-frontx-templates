@@ -247,13 +247,18 @@ export function GridWidget({
   const sizes = useMemo(() => (render.page_sizes?.length ? render.page_sizes : DEFAULT_PAGE_SIZES), [render]);
   const keys = useMemo(() => render.columns.map((column) => column.key), [render]);
   const colorAt = render.row_color === undefined ? -1 : keys.indexOf(render.row_color);
+  // With no floor variable the kit's own floor, max-content, keeps every value of a content-sized column on one line.
+  const fitContent = render.column_widths === 'content';
 
   const columns = useMemo(() => {
     const pinned = pinnedCount(render);
     const columnOf = (column: GridColumn, index: number): DataGridTableColumn<RowItem> => ({
       id: columnId(index),
       label: column.title ?? column.key,
-      width: column.width,
+      // In content mode the width is the column's least width only: as a preferred width the kit's auto table would
+      // honour it over the content, and a wider value would not widen the column.
+      width: fitContent ? undefined : column.width,
+      minWidth: fitContent ? column.width : undefined,
       sticky: index < pinned,
       cellOverflow: column.overflow === 'truncate' ? 'nowrap' : 'wrap',
       getClassName: (item) => {
@@ -344,8 +349,6 @@ export function GridWidget({
   const excluded = render.columns.flatMap((column, index) => (isSortable(column) ? [] : [columnId(index)]));
   const total = data?.total_rows ?? 0;
   const note = total > rows.length ? (texts.grid.partial ?? DEFAULT_WIDGET_TEXTS.grid.partial)({ shown: formatValue(rows.length, undefined, locale), total: formatValue(total, undefined, locale) }) : null;
-  // With no floor variable the kit's own floor, max-content, keeps every value of a content-sized column on one line.
-  const fitContent = render.column_widths === 'content';
   return (
     <div ref={setRoot} className={styles.grid} style={fitContent ? undefined : ({ '--data-grid-table-min-inline-size': `${tableFloorOf(render.columns)}px` } as CSSProperties)}>
       {/* The kit keeps loaded records and its pager size, and reloads on neither a new load nor new limits: new rows or new page sizes remount the grid, which starts it again unsorted on page 1. A new language does not: the columns render it, and the sort and page stay; text already on the page keeps the old language's collation until the next sort or page. */}

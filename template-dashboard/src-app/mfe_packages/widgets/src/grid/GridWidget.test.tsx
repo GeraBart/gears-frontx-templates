@@ -242,6 +242,22 @@ describe('GridWidget', () => {
     expect(screen.getByRole('table').className).toMatch(/layoutAuto/);
   });
 
+  // jsdom lays out no table, so this pins the column style the widget hands the kit: in content mode the width may not
+  // reach the kit as a preferred width, which an auto table honours over the content, or a wider value would not widen
+  // the column. The kit sets min-inline-size for a minWidth and width plus min-inline-size for a width.
+  it.each<[string, GridRender['column_widths'] | undefined, string]>([
+    ['column_widths content', 'content', ''],
+    ['the default mode', undefined, '100px'],
+  ])('with %s, hands a column width the kit style that keeps the wider value growing', async (_case, column_widths, width) => {
+    const render_ = { columns: [{ key: 'name', title: 'Name', width: 100 }, { key: 'count', title: 'Count' }], ...(column_widths ? { column_widths } : {}) };
+    const { container } = render(<GridWidget payload={{ render: render_, data: { rows: [['Some long description text here', 1]] } }} />);
+    await screen.findByText('Some long description text here');
+    const header = [...container.querySelectorAll('th')].find((cell) => cell.textContent === 'Name');
+    expect(header, 'the header of the column with a width').toBeTruthy();
+    expect(header!.style.minInlineSize, 'the width as a least width').toBe('100px');
+    expect(header!.style.width, 'no preferred width in content mode').toBe(width);
+  });
+
   it('shows its own cannot-be-shown state when a check fails', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     render(<GridWidget payload={{ render: { columns: [{ key: 'a' }, { key: 'a' }] }, data: { rows: [] } }} />);
