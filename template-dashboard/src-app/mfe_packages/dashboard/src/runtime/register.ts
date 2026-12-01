@@ -24,7 +24,8 @@ import { uuidv5, type Role } from './ids';
  * 5. the dashboard instance, which checks each embedded widget against the open widget base.
  */
 
-const message = (error: unknown) => (error instanceof Error ? error.message.split('\n').slice(0, 2).join(' ') : firstLineOf(error, CANNOT_SHOW));
+// Two lines of any thrown value, the Error path's form for an Error and its text for anything else.
+const message = (error: unknown) => firstLinesOf(error instanceof Error ? error.message : error, 2, CANNOT_SHOW);
 
 const idOf = (schema: Record<string, unknown>) => String(schema.$id ?? '').replace(/^gts:\/\//, '');
 

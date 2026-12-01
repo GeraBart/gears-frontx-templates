@@ -1870,3 +1870,17 @@ describe('a registration rejected with a value that has no usable toString', () 
     });
   });
 });
+
+describe('a registration rejected with a thrown string of several lines', () => {
+  const stringThrowing = {
+    register: () => {
+      throw 'no types today\nat the store\n[dashboard] faked';
+    },
+  };
+  it('keeps two lines of it, as of an Error', () => {
+    expect(registerDashboard(stringThrowing as never, dashboardOf([{ size: 'small', widget: pie('1a2b3c4d-0000-4000-8000-0000000000bb') }]))).toEqual({
+      ok: false,
+      problem: 'the dashboard fails its type: no types today at the store',
+    });
+  });
+});
