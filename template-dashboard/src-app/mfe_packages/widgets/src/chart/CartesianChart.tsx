@@ -740,8 +740,17 @@ export function CartesianChart({
           ).map((tick) => tickText(tick))
         : table.rows.map((row) => tickText(row[1 + shift]));
     const longestXText = xTickTexts.reduce((most, text) => Math.max(most, text.length), 0);
-    // The first tick stands on the plot's left edge, so its rotated label is the one that can pass the y axis.
-    const firstOverhang = overhangOf(xTickTexts.length > 0 ? xTickTexts[0].length : 0);
+    // The first tick stands on the plot's left edge, so its rotated label is the one that can pass the y axis. On a
+    // time axis the delivered rows stand in for the ticks, and they may arrive newest-first, so the label of the
+    // smallest x is the one that runs left, not the first delivered one.
+    const firstOverhang =
+      overhangOf(
+        axis === 'time' && table.rows.length > 0
+          ? tickText(table.rows.reduce((left, row) => (Number(row[1 + shift]) < Number(left[1 + shift]) ? row : left))[1 + shift]).length
+          : xTickTexts.length > 0
+            ? xTickTexts[0].length
+            : 0,
+      );
     return (
       <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
         <ChartShell

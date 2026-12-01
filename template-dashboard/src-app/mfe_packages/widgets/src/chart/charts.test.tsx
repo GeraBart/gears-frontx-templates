@@ -146,6 +146,16 @@ describe('cartesian_chart', () => {
     expect(labelLeft, `first tick label ${first.textContent}`).toBeGreaterThanOrEqual(0);
   });
 
+  it('leaves room left of a time-axis scatter for the label of its leftmost point, not the first delivered one', () => {
+    // The points arrive newest-first, and the older date's text is the longer one.
+    const data: CartesianData = { series: [{ name: 'a', points: [{ x: '2027-01-01T10:00:00Z', y: 3 }, { x: '2026-12-31T10:00:00Z', y: 2 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'time', tick_angle: -45 }, series: [{ name: 'a', type: 'scatter' }] }, data }} />);
+    const first = container.querySelector('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')!;
+    // A label turned 45° ends at its tick and runs left by its estimated width times cos 45°.
+    const labelLeft = Number(first.getAttribute('x')) - (first.textContent ?? '').length * TICK_CHAR_WIDTH * Math.SQRT1_2;
+    expect(labelLeft, `first tick label ${first.textContent}`).toBeGreaterThanOrEqual(0);
+  });
+
   it('draws the series in the kit chart and offers a named text alternative of the values', () => {
     const { container } = render(<CartesianChart payload={{ render: RENDER, data: DATA }} label="Orders per day" />);
     expect(container.querySelector('[data-chart]')).not.toBeNull();
