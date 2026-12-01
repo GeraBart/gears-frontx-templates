@@ -232,6 +232,18 @@ export function firstLineOf(error: unknown, fallback: string): string {
   }
 }
 
+/**
+ * The first `count` lines of the text of a thrown value, joined with a space, or `fallback` when it has none: the same
+ * cut as `firstLineOf`, for the sites that keep two lines.
+ */
+export function firstLinesOf(error: unknown, count: number, fallback: string): string {
+  try {
+    return String(error).split('\n').slice(0, count).join(' ');
+  } catch {
+    return fallback;
+  }
+}
+
 /** A part name as it stands in one console line: JSON-quoted, with the characters JSON keeps as they are escaped too. */
 const quoted = (name: string) => escapeControls(JSON.stringify(name));
 

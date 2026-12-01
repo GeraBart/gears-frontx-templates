@@ -17,7 +17,7 @@ import {
 import { CellFailure, SharedRequests, formOf, runBinding, type Binding, type BindingResult, type VariableValues } from './binding';
 import { RequestFailure, withTimeout, type DashboardHost } from './host';
 import { extensionIdOf, renderStampIdOf, stampIdOf, type Role } from './ids';
-import { baseTypeChanged, effectiveTraits, escapeControls, firstLineOf, partTypeChanged, registerBundle, registerDashboard, registerServedFile, renderTypeOf, typeOfWidget, type FileOutcome, type TypeSources } from './register';
+import { baseTypeChanged, effectiveTraits, escapeControls, firstLineOf, firstLinesOf, partTypeChanged, registerBundle, registerDashboard, registerServedFile, renderTypeOf, typeOfWidget, type FileOutcome, type TypeSources } from './register';
 import { createWidgetsRegistry, WidgetEntryHandler, type WidgetEntries } from './registry';
 
 /*
@@ -54,6 +54,9 @@ class OverlayContainer implements OverlayContainerValue {
 
 /** The reason every request of a disposed root fails with. */
 const DISPOSED = 'the dashboard root is disposed';
+
+/** The text a failure line gives a thrown value whose text cannot be taken (no usable `toString`, see `firstLineOf`). */
+const CANNOT_SHOW = 'a value that cannot be shown';
 
 /**
  * Runs `run` with a signal that aborts when `signal` or `stop` aborts. Either abort rejects at once, `stop` with
@@ -232,7 +235,7 @@ export class DashboardRoot {
         },
       });
     } catch (error) {
-      console.error(`[dashboard] the registry rejected the widgets domain: ${String(error)}`);
+      console.error(`[dashboard] the registry rejected the widgets domain: ${firstLineOf(error, CANNOT_SHOW)}`);
     }
   }
 
@@ -301,7 +304,7 @@ export class DashboardRoot {
     } catch (error) {
       // A refresh in flight when the root was disposed ends with that reason and reports nothing after the dispose.
       if (this.disposed) return { ok: false, problem: DISPOSED };
-      return latest() ?? this.refreshFailed(`the served file could not be loaded: ${String(error).split('\n').slice(0, 2).join(' ')}`);
+      return latest() ?? this.refreshFailed(`the served file could not be loaded: ${firstLinesOf(error, 2, CANNOT_SHOW)}`);
     }
     if (this.disposed) return { ok: false, problem: DISPOSED };
     const newer = latest();
@@ -322,7 +325,7 @@ export class DashboardRoot {
       if (!tried.ok) return this.refreshFailed(tried.problem);
       file = registerServedFile(this.types, answer, this.bundleIds, this.sources);
     } catch (error) {
-      return this.refreshFailed(`the served file cannot be registered: ${String(error).split('\n').slice(0, 2).join(' ')}`);
+      return this.refreshFailed(`the served file cannot be registered: ${firstLinesOf(error, 2, CANNOT_SHOW)}`);
     }
     if (!file.ok) return this.refreshFailed(file.problem);
     this.file = Promise.resolve(file);
@@ -406,7 +409,7 @@ export class DashboardRoot {
       this.registry.updateSharedProperty(OVERLAY_CONTAINER_PROPERTY_ID, element ? new OverlayContainer(element) : null);
       this.published.overlays = element;
     } catch (error) {
-      console.error(`[dashboard] ${escapeControls(`the overlay container cannot be published: ${String(error).split('\n')[0]}`)}`);
+      console.error(`[dashboard] ${escapeControls(`the overlay container cannot be published: ${firstLineOf(error, CANNOT_SHOW)}`)}`);
     }
   }
 
@@ -425,7 +428,7 @@ export class DashboardRoot {
       this.registry.updateSharedProperty(propertyId, value);
       this.published[name] = value;
     } catch (error) {
-      console.error(`[dashboard] ${escapeControls(`the ${name} cannot be published: ${String(error).split('\n')[0]}`)}`);
+      console.error(`[dashboard] ${escapeControls(`the ${name} cannot be published: ${firstLineOf(error, CANNOT_SHOW)}`)}`);
     }
   }
 
@@ -465,7 +468,7 @@ export class DashboardRoot {
       file = await pending;
     } catch (error) {
       // An answer the registration cannot even read: the file is dropped like a failed one, so the next load retries.
-      file = { ok: false, problem: `the served file cannot be registered: ${String(error).split('\n').slice(0, 2).join(' ')}` };
+      file = { ok: false, problem: `the served file cannot be registered: ${firstLinesOf(error, 2, CANNOT_SHOW)}` };
     }
     if (!file.ok) {
       // Only the file this load awaited is dropped: a refresh that read a file since keeps it.
@@ -479,7 +482,7 @@ export class DashboardRoot {
       outcome = registerDashboard(this.types, dashboard, file.rejected);
     } catch (error) {
       // A dashboard the registration cannot even read fails like a rejected one, so the next load retries.
-      return fail(`the dashboard cannot be registered: ${String(error).split('\n').slice(0, 2).join(' ')}`, 'dashboard');
+      return fail(`the dashboard cannot be registered: ${firstLinesOf(error, 2, CANNOT_SHOW)}`, 'dashboard');
     }
     if (!outcome.ok) return fail(outcome.problem, 'dashboard');
     if (this.disposed) return fail(DISPOSED);
@@ -507,7 +510,7 @@ export class DashboardRoot {
   private readFile(): Promise<FileOutcome> {
     const pending: Promise<FileOutcome> = withTimeout((signal) => this.host.loadFile(signal)).then(
       (file) => (this.file === pending ? registerServedFile(this.types, file, this.bundleIds, this.sources) : this.newerFile()),
-      (error) => (this.file === pending ? ({ ok: false, problem: `the served file could not be loaded: ${String(error).split('\n').slice(0, 2).join(' ')}` } as const) : this.newerFile()),
+      (error) => (this.file === pending ? ({ ok: false, problem: `the served file could not be loaded: ${firstLinesOf(error, 2, CANNOT_SHOW)}` } as const) : this.newerFile()),
     );
     return pending;
   }
@@ -703,7 +706,7 @@ export class DashboardRoot {
         renderType = renderTypeOf(this.types, typeId);
         if (!this.types.getSchema(renderType)) throw new Error(`render type ${renderType} is not registered`);
       } catch (error) {
-        return fail(`traits: ${String(error).split('\n').slice(0, 2).join(' ')}`, 'definition');
+        return fail(`traits: ${firstLinesOf(error, 2, CANNOT_SHOW)}`, 'definition');
       }
       // The render is stamped and registered as its own instance, so it is validated against its exact render type,
       // as the data is against its data type; a failure fails this cell before anything mounts.
@@ -715,7 +718,7 @@ export class DashboardRoot {
         render = { ...widget.render, id: renderStampIdOf(renderType, widget.id, role) };
         this.types.register(render);
       } catch (error) {
-        const problem = String(error).split('\n').slice(0, 2).join(' ');
+        const problem = firstLinesOf(error, 2, CANNOT_SHOW);
         return fail(render ? `the render fails ${renderType}: ${problem}` : `the render cannot be read: ${problem}`, 'definition');
       }
       const id = extensionIdOf(widget.id, role, entry);
@@ -743,7 +746,7 @@ export class DashboardRoot {
         if (!ids) this.extensions.set(dashboardId, (ids = new Set()));
         ids.add(id);
       } catch (error) {
-        return fail(`the generated extension is rejected: ${String(error).split('\n').slice(0, 2).join(' ')}`, 'mount');
+        return fail(`the generated extension is rejected: ${firstLinesOf(error, 2, CANNOT_SHOW)}`, 'mount');
       }
       if (gone()) return;
       const mounted = new Promise<void>((resolve, reject) => {
@@ -754,7 +757,7 @@ export class DashboardRoot {
         const waiter = (error?: unknown) => {
           clearTimeout(timer);
           waiters.delete(waiter);
-          if (error) reject(error instanceof Error ? error : new Error(String(error)));
+          if (error) reject(error instanceof Error ? error : new Error(firstLinesOf(error, 2, CANNOT_SHOW)));
           else resolve();
         };
         waiters.add(waiter);
@@ -765,7 +768,7 @@ export class DashboardRoot {
       try {
         await mounted;
       } catch (error) {
-        return fail(`mount_ext failed: ${String(error).split('\n').slice(0, 2).join(' ')}`, 'mount');
+        return fail(`mount_ext failed: ${firstLinesOf(error, 2, CANNOT_SHOW)}`, 'mount');
       }
       if (gone()) return;
       // A fallback unmounted the extension: the cell stays cannot-be-shown until the dashboard loads again, and a run
@@ -868,7 +871,7 @@ export class DashboardRoot {
         try {
           this.types.register(stamped);
         } catch (error) {
-          throw new CellFailure(`the data fails ${dataType}: ${String(error).split('\n').slice(0, 2).join(' ')}`, 'data');
+          throw new CellFailure(`the data fails ${dataType}: ${firstLinesOf(error, 2, CANNOT_SHOW)}`, 'data');
         }
         // The instance's own empty text, checked with the instance: a larger view sends its own, never the cell's.
         const emptyText = typeof widget.empty_text === 'string' ? { empty_text: widget.empty_text } : {};
@@ -877,7 +880,7 @@ export class DashboardRoot {
     } catch (error) {
       if (!isCurrent()) return;
       // A failure the root does not know the step of is its own defect.
-      return fail(error instanceof Error ? error.message : String(error), error instanceof CellFailure ? error.kind : 'unknown');
+      return fail(error instanceof Error ? error.message : firstLinesOf(error, 2, CANNOT_SHOW), error instanceof CellFailure ? error.kind : 'unknown');
     }
     if (!isCurrent()) return;
     // The widget draws at the size of its cell: the root sends `render_widget` once the cell holds the container.
