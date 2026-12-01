@@ -121,6 +121,11 @@ export function useRetryFocus(state: CellState, onRetry: (() => void) | undefine
   return { wrapper, button, retry };
 }
 
+/** The element a `useUnmountedFocus` watches: a ref the frame keeps, or a node in its state (the larger view's dialog, which can open on its own internal state). */
+type FocusAnchor = RefObject<HTMLElement | null> | HTMLElement | null;
+
+const anchored = (anchor: FocusAnchor): HTMLElement | null => (anchor !== null && 'current' in anchor ? anchor.current : (anchor as HTMLElement | null));
+
 /**
  * Keeps the keyboard user's place when the control they were on inside `wrapper` leaves the page while focused (a
  * host action whose list emptied): focus then falls out to the document with no event, and a keyboard user lands at
@@ -134,12 +139,13 @@ export function useRetryFocus(state: CellState, onRetry: (() => void) | undefine
  * removal, so there the memory is only ever a `focusin` one. A control inside a widget's shadow root is safe the
  * same way: the focus event names its host, which stays on the page.
  */
-function useUnmountedFocus(wrapper: RefObject<HTMLElement | null>, to?: (wrapper: HTMLElement) => HTMLElement | null) {
+function useUnmountedFocus(anchor: FocusAnchor, to?: (wrapper: HTMLElement) => HTMLElement | null) {
   const last = useRef<Element | null>(null);
   // The control inside the wrapper focus last moved to, from the focus events themselves: the commit that removes it
-  // runs with the document already reporting focus as fallen out.
+  // runs with the document already reporting focus as fallen out. The effect runs on every render and follows a node
+  // the anchor state took or dropped, so a popup that mounts on its own internal state gets the listeners too.
   useLayoutEffect(() => {
-    const element = wrapper.current;
+    const element = anchored(anchor);
     if (!element) return undefined;
     const remember = (event: FocusEvent) => {
       last.current = event.target instanceof Element ? event.target : null;
@@ -160,7 +166,7 @@ function useUnmountedFocus(wrapper: RefObject<HTMLElement | null>, to?: (wrapper
     };
   });
   useLayoutEffect(() => {
-    const element = wrapper.current;
+    const element = anchored(anchor);
     if (!element) return;
     const gone = last.current;
     const owner = element.ownerDocument;
@@ -428,9 +434,11 @@ export function CellFrame({
   actions?: readonly CellAction[];
 }) {
   const focus = useRetryFocus(state, onRetry);
-  // Focus a host action that left takes to the card; inside the open larger view, to its close control.
+  // Focus a host action that left takes to the card; inside the open larger view, to its close control. The dialog's
+  // content is in state, not in a ref: the dialog can open on its own internal state, without a render of the frame,
+  // and the state update its ref callback asks for is the one that puts the listeners on it.
   useUnmountedFocus(focus.wrapper);
-  const overlay = useRef<HTMLDivElement>(null);
+  const [overlay, setOverlay] = useState<HTMLDivElement | null>(null);
   useUnmountedFocus(overlay, (popup) => [...popup.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.getAttribute('aria-label') === texts.close) ?? popup);
   if (!frame) {
     return (
@@ -458,7 +466,7 @@ export function CellFrame({
       <Named name={openName} container={forLargerButton}>
         <DialogTrigger render={<Button variant="ghost" size="sm" aria-label={openName} icon={<ExpandIcon />} />} />
       </Named>
-      <DialogContent ref={overlay} size="lg" container={largerView.container ?? undefined} closeLabel={texts.close} className={styles.overlay} aria-modal="true">
+      <DialogContent ref={setOverlay} size="lg" container={largerView.container ?? undefined} closeLabel={texts.close} className={styles.overlay} aria-modal="true">
         <DialogHeader>
           <DialogTitle>{largerView.title}</DialogTitle>
           {largerView.description ? <DialogDescription>{largerView.description}</DialogDescription> : null}

@@ -700,6 +700,24 @@ describe('CellFrame', () => {
       expect(document.activeElement).toBe(card);
     });
 
+    it('keeps focus inside the open larger view when the browser reports the removed action as focused with nowhere to go, while the frame holds no open state', async () => {
+      // The dialog opens on its own internal state: no host `onOpenChange`, no re-render of the frame when it does.
+      const user = userEvent.setup();
+      const actions = [{ id: 'rows', label: 'Rows', onSelect: () => undefined }];
+      const largerView: LargerView = { title: 'Orders by day', state: 'shown', content: <p>large chart</p> };
+      const { rerender } = render(<CellFrame title="Orders" state="shown" largerView={{ ...largerView, actions }} />);
+      await user.click(screen.getByRole('button', { name: 'Open Orders larger' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Orders by day' });
+      const action = within(dialog).getByRole('button', { name: 'Rows' });
+      act(() => {
+        action.focus();
+        action.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+        rerender(<CellFrame title="Orders" state="shown" largerView={largerView} />);
+      });
+      expect(within(dialog).queryByRole('button', { name: 'Rows' })).toBeNull();
+      expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Close' }));
+    });
+
     it('keeps focus inside the open larger view when a focused larger-view action leaves the list, on the larger view\'s own header control', async () => {
       const user = userEvent.setup();
       const actions = [{ id: 'rows', label: 'Rows', onSelect: () => undefined }];
