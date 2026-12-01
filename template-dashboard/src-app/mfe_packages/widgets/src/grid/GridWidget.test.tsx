@@ -501,7 +501,7 @@ describe('GridWidget', () => {
   });
 
   describe('part of a larger result', () => {
-    const NOTE = 'Showing 3 of 1,200 rows';
+    const NOTE = 'Loaded 3 of 1,200 rows';
     const partial = (total_rows: number | null | undefined, search = false) => ({ render: { ...RENDER, search }, data: { ...DATA, total_rows } });
 
     it('says above the table, as text, that it shows the delivered rows of total_rows', async () => {
@@ -512,12 +512,12 @@ describe('GridWidget', () => {
       expect(note.compareDocumentPosition(screen.getByRole('region', { name: 'Table' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
-    it('names its search box for the rows shown, sets the note after it, and keeps the note through a search that keeps no row', async () => {
+    it('names its search box for the rows loaded, sets the note after it, and keeps the note through a search that keeps no row', async () => {
       const user = userEvent.setup();
       render(<GridWidget payload={partial(1200, true)} />);
       await screen.findByText('Gamma');
-      const box = screen.getByRole('searchbox', { name: 'Search only the rows shown' });
-      expect(box.getAttribute('placeholder')).toBe('Search only the rows shown');
+      const box = screen.getByRole('searchbox', { name: 'Search only the loaded rows' });
+      expect(box.getAttribute('placeholder')).toBe('Search only the loaded rows');
       expect(box.compareDocumentPosition(screen.getByText(NOTE)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       await user.type(box, 'zzz');
       expect(await screen.findByText('No rows match the search')).toBeTruthy();
@@ -527,7 +527,7 @@ describe('GridWidget', () => {
     it.each([undefined, null, 3])('shows no note and names the box "Search the table" with total_rows %s', async (total_rows) => {
       render(<GridWidget payload={partial(total_rows, true)} />);
       await screen.findByText('Gamma');
-      expect(screen.queryByText(/^Showing/)).toBeNull();
+      expect(screen.queryByText(/^Loaded/)).toBeNull();
       expect(screen.getByRole('searchbox', { name: 'Search the table' })).toBeTruthy();
     });
 
@@ -539,7 +539,7 @@ describe('GridWidget', () => {
         rerender(<GridWidget payload={partial(1200, true)} />);
       });
       expect(await screen.findByText(NOTE)).toBeTruthy();
-      expect(screen.getByRole('searchbox', { name: 'Search only the rows shown' })).toBeTruthy();
+      expect(screen.getByRole('searchbox', { name: 'Search only the loaded rows' })).toBeTruthy();
       await act(async () => {
         rerender(<GridWidget payload={partial(undefined, true)} />);
       });
@@ -572,7 +572,7 @@ describe('GridWidget', () => {
         rerender(<GridWidget payload={partial(1200, true)} />);
       });
       await vi.waitFor(() => expect(screen.getAllByText(NOTE)).toHaveLength(1));
-      expect(screen.getByRole('searchbox', { name: 'Search only the rows shown' })).toBeTruthy();
+      expect(screen.getByRole('searchbox', { name: 'Search only the loaded rows' })).toBeTruthy();
       expect(log).not.toHaveBeenCalled();
     });
 
@@ -586,17 +586,17 @@ describe('GridWidget', () => {
     it('shows the empty state and no note for no rows, whatever total_rows says', () => {
       render(<GridWidget payload={{ render: RENDER, data: { rows: [], total_rows: 1200 } }} />);
       expect(screen.getByText('No data to show')).toBeTruthy();
-      expect(screen.queryByText(/^Showing/)).toBeNull();
+      expect(screen.queryByText(/^Loaded/)).toBeNull();
     });
 
     it('takes the English note and box name when the texts carry neither, or a blank box name', async () => {
       const { searchPartial: _name, partial: _note, ...grid } = DEFAULT_WIDGET_TEXTS.grid;
       const { unmount } = render(<GridWidget payload={partial(1200, true)} texts={{ ...DEFAULT_WIDGET_TEXTS, grid }} />);
       expect(await screen.findByText(NOTE)).toBeTruthy();
-      expect(screen.getByRole('searchbox', { name: 'Search only the rows shown' })).toBeTruthy();
+      expect(screen.getByRole('searchbox', { name: 'Search only the loaded rows' })).toBeTruthy();
       unmount();
       render(<GridWidget payload={partial(1200, true)} texts={{ ...DEFAULT_WIDGET_TEXTS, grid: { ...grid, searchPartial: ' ' } }} />);
-      expect(await screen.findByRole('searchbox', { name: 'Search only the rows shown' })).toBeTruthy();
+      expect(await screen.findByRole('searchbox', { name: 'Search only the loaded rows' })).toBeTruthy();
     });
 
     it('fails the cell, naming no data, when total_rows is below the rows delivered', () => {

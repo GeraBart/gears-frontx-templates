@@ -123,9 +123,9 @@ export const DEFAULT_WIDGET_TEXTS: WidgetTexts & { grid: Required<WidgetTexts['g
   link: { newTab: 'opens in a new tab' },
   grid: {
     search: 'Search the table',
-    searchPartial: 'Search only the rows shown',
+    searchPartial: 'Search only the loaded rows',
     noMatch: 'No rows match the search',
-    partial: ({ shown, total }) => `Showing ${shown} of ${total} rows`,
+    partial: ({ shown, total }) => `Loaded ${shown} of ${total} rows`,
     sparkline: ({ first, last, min, max }) => `First ${first}, last ${last}, lowest ${min}, highest ${max}`,
   },
 };
