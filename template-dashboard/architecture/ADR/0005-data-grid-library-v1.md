@@ -151,7 +151,7 @@ The widget renders the kit's `Table` from its configuration and its page of rows
 
 ## More Information
 
-* Changed 2026-12-01, gears-frontx-templates#133: the grid no longer always pages; the pager shows only while the delivered rows do not fit the smallest page size, as the PRD requires.
+* Changed 2026-12-01, gears-frontx-templates#133: this record's wording was corrected, not the grid's behaviour; the pager rule itself (no pager while every delivered row fits the smallest page size) was already in the widget, and the text here said the grid always pages.
 * Evolution path: the grid widget keeps the DataGrid behind its own `render` schema. If the kit grid changes, only the widget changes, and grid configurations stay the same.
 * Review trigger: a page of up to the row cap does not meet the large-table figure, which would call for virtualization; the row cap is raised; the kit grid gains column resizing, `aria-sort` or localizable messages, which the widget then uses instead of its own.
 * Row order is the delivered order of the rows until the viewer sorts. Grouped column headings only label contiguous columns in the header.
