@@ -445,7 +445,13 @@ export function CellFrame({
   // and the state update its ref callback asks for is the one that puts the listeners on it.
   useUnmountedFocus(focus.wrapper);
   const [overlay, setOverlay] = useState<HTMLDivElement | null>(null);
-  useUnmountedFocus(overlay, (popup) => [...popup.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.getAttribute('aria-label') === texts.close) ?? popup);
+  // The kit's own close control is the last button of the overlay: the host's actions sit in the dialog header before
+  // it, and an icon one labelled by the close text carries the first aria-label of that text, so the last match is
+  // the kit's own and never a host action.
+  useUnmountedFocus(overlay, (popup) => {
+    const close = [...popup.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.getAttribute('aria-label') === texts.close);
+    return close[close.length - 1] ?? popup;
+  });
   if (!frame) {
     return (
       <div ref={focus.wrapper} tabIndex={-1} data-cell-frame="none" className={[styles.frameless, cardSize === 'default' && styles.framelessDefault].filter(Boolean).join(' ')} aria-busy={state === 'loading' || undefined}>

@@ -750,6 +750,26 @@ describe('CellFrame', () => {
       expect(dialog.contains(document.activeElement)).toBe(true);
       expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Close' }));
     });
+
+    it('lands focus on the larger view\'s own close button, not on a host action labelled like the close text, when a focused action leaves the list', async () => {
+      // The host's actions sit in the dialog header before the kit's close control, so an icon host action labelled by
+      // the close text carries the first aria-label of that text; the restore must land on the kit's own one.
+      const user = userEvent.setup();
+      const exportAction: CellAction = { id: 'export', label: 'Export', onSelect: () => undefined };
+      const closeAction: CellAction = { id: 'dismiss', label: 'Close', icon: 'x', onSelect: () => undefined };
+      const largerView: LargerView = { title: 'Orders by day', state: 'shown', content: <p>large chart</p> };
+      const { rerender } = render(<CellFrame title="Orders" state="shown" largerView={largerView} />);
+      await user.click(screen.getByRole('button', { name: 'Open Orders larger' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Orders by day' });
+      rerender(<CellFrame title="Orders" state="shown" actions={[exportAction, closeAction]} largerView={{ ...largerView, actions: [exportAction, closeAction] }} />);
+      const leaving = within(dialog).getByRole('button', { name: 'Export' });
+      act(() => leaving.focus());
+      rerender(<CellFrame title="Orders" state="shown" actions={[closeAction]} largerView={{ ...largerView, actions: [closeAction] }} />);
+      expect(within(dialog).queryByRole('button', { name: 'Export' })).toBeNull();
+      // The kit's close control is the one the dialog holds itself, not one inside the header's action slot.
+      const own = within(dialog).getAllByRole('button', { name: 'Close' }).find((button) => button.parentElement === dialog);
+      expect(document.activeElement).toBe(own);
+    });
   });
 });
 
