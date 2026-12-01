@@ -3169,6 +3169,38 @@ describe('failure reports to the host', () => {
     expect(reports).toHaveLength(1);
   }, 15_000);
 
+  it('sends one report for the failures of a cell a retry repeats, once the host passes onFailure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onFailure } = recorder();
+    const { rerender, root } = show(createMockHost({ delayMs: 0, file: fileWith([cellOf('c101', BROKEN)]) }), {});
+    // The load fails, and two retries fail again: three failures of the same cell, with no host to hear them.
+    await screen.findByRole('button', { name: /^Try again/ }, { timeout: 5000 });
+    fireEvent.click(await screen.findByRole('button', { name: /^Try again/ }, { timeout: 5000 }));
+    await screen.findByRole('button', { name: /^Try again/ }, { timeout: 5000 });
+    fireEvent.click(await screen.findByRole('button', { name: /^Try again/ }, { timeout: 5000 }));
+    await screen.findByRole('button', { name: /^Try again/ }, { timeout: 5000 });
+    expect(reports).toEqual([]);
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(reports).toHaveLength(1), { timeout: 5000 });
+    expect(reports[0]).toMatchObject({ scope: 'cell', kind: 'request' });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toHaveLength(1);
+  }, 15_000);
+
+  it('sends no report kept for a dashboard the view has left once the host passes onFailure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onFailure } = recorder();
+    const missing = 'gts.frontx.dashboard.dashboard.dashboard.v1~00000000-0000-4000-8000-000000000000';
+    const { rerender, root } = show(createMockHost({ delayMs: 0, file: fileWith([]) }), { dashboardId: missing });
+    await screen.findByText(DASHBOARD_CANNOT, undefined, { timeout: 5000 });
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={onFailure} />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The failure of the dashboard the view left is not the view it has become, which loads and fails at nothing.
+    expect(reports).toEqual([]);
+  }, 15_000);
+
   it('reports a load that rejects as an unknown failure of the dashboard', async () => {    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { reports, onFailure } = recorder();
     const root = new DashboardRoot({ host: createMockHost({ delayMs: 0, file: fileWith([]) }), entries, origin: 'http://localhost' });

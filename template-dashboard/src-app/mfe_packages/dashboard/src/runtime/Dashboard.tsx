@@ -51,7 +51,8 @@ export interface DashboardProps {
    * a failed `refresh` are not reported. The report's `message` may quote answer data (see `FailureReport`). A call
    * that throws, or returns a promise that rejects, writes one console line and changes nothing else; a new function on
    * every render re-runs no cell, and the newest one is called. A failure seen while the prop is absent or undefined is
-   * sent once, when the host first passes a function; nothing is repeated after that.
+   * kept for the first function the host passes: at most the latest one per cell or dashboard, and none across a change
+   * of the root or the dashboard id; nothing is repeated after that.
    */
   onFailure?: (report: FailureReport) => void;
   /**
@@ -86,6 +87,9 @@ export interface CellActionTarget {
 
 /** Hands a failure to the host's `onFailure`, when it gave one, through `callHost`. */
 type Report = (failure: FailureReport) => void;
+
+/** What identifies a failure in the pending queue: the cell or the dashboard it names, so a repeated failure keeps only its latest report. */
+const keyOfReport = (failure: FailureReport) => (failure.scope === 'cell' ? `cell ${failure.dashboardId} ${failure.widgetId} ${failure.role}` : `dashboard ${failure.dashboardId}`);
 
 /** Reports a failed layout check of one loaded outcome, once for that outcome. */
 type ReportLayout = (loaded: LoadOutcome, dashboardId: string, message: string) => void;
@@ -129,20 +133,27 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
   // effect, so a render React drops leaves no callback that never committed; every report runs in a passive effect,
   // after the layout effects of its commit.
   const onFailureNow = useRef(onFailure);
-  // A failure the view saw while the host passed no `onFailure` is kept here and sent once the host passes one.
-  const [pendingReports] = useState(() => [] as FailureReport[]);
+  // A failure the view saw while the host passed no `onFailure` is kept here, at most the latest one per cell or
+  // dashboard, and sent once the host passes one. A change of the root or the dashboard id keeps none: the host that
+  // passes the prop later hears of what the view it has then sees, not of a view it has left, and a cell whose retry
+  // fails again does not pile its failures up.
+  const pendingReports = useRef(new Map<string, FailureReport>());
+  useLayoutEffect(() => {
+    pendingReports.current.clear();
+  }, [root, dashboardId]);
   useLayoutEffect(() => {
     onFailureNow.current = onFailure;
     // One pass per arrival of a function: the queue is emptied here, so a later render repeats nothing.
-    if (!onFailure || pendingReports.length === 0) return;
-    const pending = pendingReports.splice(0, pendingReports.length);
+    if (!onFailure || pendingReports.current.size === 0) return;
+    const pending = [...pendingReports.current.values()];
+    pendingReports.current.clear();
     for (const failure of pending) callHost('onFailure', () => onFailure(failure));
-  }, [onFailure, pendingReports]);
+  }, [onFailure]);
   const report = useCallback<Report>((failure) => {
     const call = onFailureNow.current;
     if (call) callHost('onFailure', () => call(failure));
-    else pendingReports.push(failure);
-  }, [pendingReports]);
+    else pendingReports.current.set(keyOfReport(failure), failure);
+  }, []);
 
   useEffect(() => {
     let current = true;
