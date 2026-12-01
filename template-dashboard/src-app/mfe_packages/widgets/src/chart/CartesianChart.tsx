@@ -10,7 +10,7 @@ import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown
 import type { CartesianData, CartesianRender, CartesianSeriesData, CartesianSeriesOption, ReferenceLineOption } from '../types';
 import styles from '../widgets.module.css';
 import { ChartShell } from './ChartShell';
-import { charsIn, cutLabel, FILL, MIN_LABEL_CHARS, pickIndexOf, TICK, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT } from './chrome';
+import { charsIn, cutLabel, FILL, MIN_LABEL_CHARS, pickIndexOf, TICK, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT, tickTextWidth } from './chrome';
 import type { ValuesTable } from './DataView';
 import { isCompact, isLaidOut, useElementSize } from './size';
 
@@ -646,8 +646,10 @@ export function CartesianChart({
     const tickCount = whole ? wholeTickCountOf(drawn, render.reference_lines) : 5;
     // INVARIANT: 5 and true are the YAxis defaults of tickCount and allowDecimals, so these are the ticks Recharts draws.
     const ticks = log ? [low, high] : getNiceTickValues([low, high], tickCount, !whole);
-    const longest = ticks.reduce((most, value) => Math.max(most, valueTickText(side)(value).length), 0);
-    return Math.max(base, Math.min(Math.ceil(longest * TICK_CHAR_WIDTH) + VALUE_TICK_GAP, Math.round(width / 3))) + title;
+    // The widest tick by glyph, not the longest by characters: a percent sign is wider than a digit, a fraction's dot
+    // narrower, so the same count of characters does not mean the same width of text.
+    const widest = ticks.reduce((most, value) => Math.max(most, tickTextWidth(valueTickText(side)(value))), 0);
+    return Math.max(base, Math.min(Math.ceil(widest) + VALUE_TICK_GAP, Math.round(width / 3))) + title;
   };
   const primaryWidth = valueAxisWidth('primary');
   const secondaryWidth = valueAxisWidth('secondary');

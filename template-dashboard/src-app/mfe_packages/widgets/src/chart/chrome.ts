@@ -31,6 +31,40 @@ export const MIN_LABEL_CHARS = 4;
 /** The characters of tick text that fit in `room` pixels at the tick size. */
 export const charsIn = (room: number) => Math.max(0, Math.floor(room / TICK_CHAR_WIDTH));
 
+/**
+ * The width of one glyph of tick text at the kit chart's tick size, calibrated on the kit font at 12 px: the digits,
+ * the dot and comma of fractions, the minus sign, the percent sign, the space of a two-part duration, and the unit
+ * letters of durations and compact suffixes. A glyph the ticks do not otherwise use takes the default.
+ */
+const TICK_GLYPH_WIDTH: Record<string, number> = {
+  '0': 7,
+  '1': 7,
+  '2': 7,
+  '3': 7,
+  '4': 7,
+  '5': 7,
+  '6': 7,
+  '7': 7,
+  '8': 7,
+  '9': 7,
+  '.': 3.5,
+  ',': 3.5,
+  ' ': 3.5,
+  '-': 8,
+  '%': 11,
+  d: 7,
+  h: 7,
+  m: 7,
+  s: 7,
+  K: 7,
+  M: 7,
+  B: 7,
+};
+
+/** The estimated width of `text` in pixels at the kit chart's tick size, from its glyphs. */
+export const tickTextWidth = (text: string) =>
+  Array.from(text).reduce((width, glyph) => width + (TICK_GLYPH_WIDTH[glyph] ?? 8), 0);
+
 /** One grapheme segmenter for every label, made on first use. */
 let graphemes: Intl.Segmenter | undefined;
 

@@ -1,4 +1,5 @@
 import { render } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
@@ -66,6 +67,31 @@ describe('cartesian_chart y axis width', () => {
     expect(ticks.map((tick) => tick.text)).toContain('-0.25%');
     const longest = Math.max(...ticks.map((tick) => tick.text.length));
     expect(plotLeftOf(container), `longest tick ${longest} characters`).toBeGreaterThanOrEqual(longest * TICK_CHAR_WIDTH + 8);
+  });
+
+  it('leaves room for the measured width of the widest tick texts of the kit font', () => {
+    // Measured in Chromium at the kit's 12 px tick text: the estimate must cover the text plus the 8 px tick gap.
+    const zero: CartesianData = { series: [{ name: 'Fall', points: [{ x: 'Mon', y: -0.005 }] }, { name: 'Rise', points: [{ x: 'Mon', y: 0.01 }] }] };
+    const stacked: CartesianData = { series: ['Review', 'Build'].map((name) => ({ name, points: [{ x: 'Mon', y: 100 }, { x: 'Tue', y: 150 }] })) };
+    const cases: [string, number, ReactElement][] = [
+      [
+        '-0.25%',
+        41.8,
+        <CartesianChart payload={{ render: { series: [{ name: 'Fall', type: 'bar', stack_group: 'all' }, { name: 'Rise', type: 'bar', stack_group: 'all' }] }, value_format: { value_type: 'percent' }, data: zero }} />,
+      ],
+      ['2d 12h', 37.8, <CartesianChart payload={{ render: { series: [{ name: 'Lead time', type: 'bar' }] }, value_format: COMPOUND, data: LEAD }} />],
+      [
+        '12d 12h',
+        43.4,
+        <CartesianChart payload={{ render: { series: [{ name: 'Review', type: 'bar', stack_group: 'all' }, { name: 'Build', type: 'bar', stack_group: 'all' }] }, value_format: COMPOUND, data: stacked }} />,
+      ],
+    ];
+    for (const [text, measured, chart] of cases) {
+      const { container, unmount } = render(chart);
+      expect(ticksOf(container).map((tick) => tick.text), `the chart draws ${text}`).toContain(text);
+      expect(plotLeftOf(container), `tick ${text} measured at ${measured} px`).toBeGreaterThanOrEqual(Math.ceil(measured + 8));
+      unmount();
+    }
   });
 
   it('keeps the 44 px axis for ticks that fit it, as before', () => {
