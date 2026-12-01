@@ -457,7 +457,7 @@ function drawnValues(
  * its highest value, from 2 to the Recharts default of 5. At 5 the whole ticks of a span below 4 step by 1 past its values
  * (0.2 and 0.6 would take 0 to 4); a wider span keeps the default.
  */
-function wholeTickCountOf(values: number[], referenceLines: ReferenceLineOption[] | undefined): number {
+function wholeTickCountOf(values: number[], referenceLines?: ReferenceLineOption[]): number {
   let low = Infinity;
   let high = -Infinity;
   const take = (value: unknown) => {
@@ -558,11 +558,18 @@ export function CartesianChart({
   const tickDates = dateFormatOf(locale, days || last - first >= 2 * DAY ? dayFormat : oneDay ? { timeStyle } : { month: 'short', day: 'numeric', ...hours });
   const fullDates = dateFormatOf(locale, days ? dayFormat : { dateStyle: 'medium', timeStyle });
   const xFormat = axis === 'value' ? render.x_axis?.value_format : undefined;
+  // A cap of no fraction digits, or a compound duration, draws whole ticks on the value x axis, as the widget's value
+  // format draws them on the primary y axis: a fractional tick would round onto a neighbour's label.
+  const xWholeTicks =
+    axis === 'value' && ((xFormat?.value_type !== 'percent' && xFormat?.max_decimals === 0) || compoundDurationUnitOf(xFormat) !== null);
+  // A reference line on the value x axis extends it to hold the line, so its value counts for the ticks like a point's x.
+  const xLineValues = (render.reference_lines ?? []).flatMap((line) => ((line.axis ?? 'y') === 'x' && typeof line.value === 'number' ? [line.value] : []));
   const xText = (value: string | number | null) => (axis === 'time' && typeof value === 'number' ? fullDates(value) : textOf(value, xFormat, locale));
   const tickText = (value: string | number | null) => {
     if (typeof value !== 'number' || axis === 'category') return textOf(value, undefined, locale);
-    // The x ticks of a value axis are plain numbers without a value format, and compact with one, as the y ticks are.
-    return axis === 'time' ? tickDates(value) : formatValue(value, xFormat, locale, xFormat ? 'compact' : undefined);
+    // The x ticks of a value axis are plain numbers without a value format, and compact with one, as the y ticks are;
+    // a whole-tick format writes them in standard notation, as the primary y axis writes its whole ticks.
+    return axis === 'time' ? tickDates(value) : formatValue(value, xFormat, locale, xFormat && !xWholeTicks ? 'compact' : undefined);
   };
   const xLabel = render.x_axis?.label ?? texts.columns.x;
   const sizeLabel = render.size_label ?? texts.columns.size;
@@ -645,6 +652,8 @@ export function CartesianChart({
   const secondaryWidth = valueAxisWidth('secondary');
   const xTitle = render.x_axis?.label ? AXIS_TITLE : 0;
   const rows = rowsOf(data, axis);
+  // The x values the value x axis spans: each row's x place, and each reference line on the axis, which extends it.
+  const xValues = axis === 'value' ? [...rows.flatMap((row) => (typeof row.x === 'number' ? [row.x] : [])), ...xLineValues] : [];
   const secondary = data.series.some((_, index) => onSecondary(index));
   // The plot's width with no left margin: the chart less its value axes, or less the right margin without a secondary axis.
   const levelPlotWidth = width - primaryWidth - (secondary ? secondaryWidth : 8);
@@ -736,7 +745,7 @@ export function CartesianChart({
             <ChartContainer config={config} style={FILL}>
               <ScatterChart margin={{ top: 8, right: 8, bottom: 0, left: firstOverhang }}>
                 <CartesianGrid />
-                <XAxis type="number" dataKey="x" name={xLabel} domain={axis === 'value' ? ['auto', 'auto'] : ['dataMin', 'dataMax']} padding={bubblePadding.x} tickLine={false} axisLine={false} tickFormatter={(value: number) => tickText(value)} height={xAxisHeight(table.rows.reduce((max, row) => Math.max(max, tickText(row[1 + shift]).length), 0))} label={titleOf(render.x_axis?.label, 'x')} {...xTick} />
+                <XAxis type="number" dataKey="x" name={xLabel} domain={axis === 'value' ? ['auto', 'auto'] : ['dataMin', 'dataMax']} padding={bubblePadding.x} tickLine={false} axisLine={false} allowDecimals={!xWholeTicks} {...(xWholeTicks ? { tickCount: wholeTickCountOf(xValues) } : {})} tickFormatter={(value: number) => tickText(value)} height={xAxisHeight(table.rows.reduce((max, row) => Math.max(max, tickText(row[1 + shift]).length), 0))} label={titleOf(render.x_axis?.label, 'x')} {...xTick} />
                 {/* A log axis keeps the ticks of its own scale, which can be fractional: exempt from the whole-tick promise, so no explicit ticks are built for it. */}
                 <YAxis
                   yAxisId="primary"
@@ -1075,6 +1084,7 @@ export function CartesianChart({
                   dataKey="x"
                   type={axis === 'category' ? 'category' : 'number'}
                   domain={axis === 'category' ? undefined : ['dataMin', 'dataMax']}
+                  {...(axis === 'value' ? { allowDecimals: !xWholeTicks, ...(xWholeTicks ? { tickCount: wholeTickCountOf(xValues) } : {}) } : {})}
                   tickFormatter={(value: string | number) => (categories ? cutLabel(tickText(value), labelChars) : tickText(value))}
                   label={titleOf(render.x_axis?.label, 'x')}
                   tickLine={false}

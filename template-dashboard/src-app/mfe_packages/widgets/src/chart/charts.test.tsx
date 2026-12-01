@@ -521,6 +521,21 @@ describe('cartesian_chart', () => {
     expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
   });
 
+  // A fractional x tick rounds onto a neighbour's label under a format that shows whole values only: x 7 to 9 drew
+  // 7, 8, 8, 9, 9. The value x axis takes the whole-tick path of the y axis for such a format.
+  it.each<[string, NonNullable<CartesianRender['x_axis']>['value_format'], number[]]>([
+    ['max_decimals 0', { value_type: 'number', max_decimals: 0 }, [7, 9]],
+    ['a compound duration', { value_type: 'duration', unit: 's', compound: true }, [0, 2]],
+  ])('draws whole x ticks on a value axis for a format of %s', (_case, value_format, [low, high]) => {
+    const data: CartesianData = { series: [{ name: 'Runs', points: [low, high].map((x) => ({ x, y: 1 })) }] };
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'value', value_format }, series: [{ name: 'Runs', type: 'scatter' }] }, data }} />);
+    const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+    if (value_format?.value_type === 'duration') for (const tick of ticks) expect(Number.isInteger(secondsOf(tick)), `${tick} names a whole second`).toBe(true);
+    else for (const tick of ticks) expect(tick, `${tick} names a whole number`).toMatch(/^-?\d+$/);
+  });
+
   it('shows the empty state and its own cannot-be-shown state', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { unmount } = render(<CartesianChart payload={{ render: {}, data: { series: [] } }} />);
