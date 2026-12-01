@@ -83,7 +83,7 @@ Chosen option: "The ui-kit DataGrid", because it is the product's own grid, buil
 * Good, because the `load` contract keeps the grid a passive renderer: every sort and page is answered from memory.
 * Good, because column groups, pinned columns and the pager are kit features, configured, not built.
 * Good, because the grid holds all rows up to the cap and renders one page at a time, so a result of any size up to the cap shows with the same grid.
-* Bad, because the DataGrid does not virtualize rows: a page of 500 rows puts 500 rows in the DOM. Mitigation: the grid always pages, the first page size is small, and the large-table figure is confirmed by measurement.
+* Bad, because the DataGrid does not virtualize rows: a page of 500 rows puts 500 rows in the DOM. Mitigation: the grid pages client-side, one page at a time, the first page size is small, and the large-table figure is confirmed by measurement.
 * Bad, because the kit grid has no column resizing, so the viewer cannot change a column's width.
 * Bad, because the kit's sort cycle includes a third click that returns to the delivered order, which the widget follows rather than defines.
 * Bad, because the kit grid sets no `aria-sort`, so the widget adds it on the header cells. Mitigation: it lives in the one grid component every grid configuration shares. It finds the sorted header by the kit's English sort-button name, so a kit change to that message drops `aria-sort` to `none` on every header. Mitigation: the grid tests check `aria-sort` and catch it on a kit bump.
@@ -151,6 +151,7 @@ The widget renders the kit's `Table` from its configuration and its page of rows
 
 ## More Information
 
+* Changed 2026-12-01, gears-frontx-templates#133: the grid no longer always pages; the pager shows only while the delivered rows do not fit the smallest page size, as the PRD requires.
 * Evolution path: the grid widget keeps the DataGrid behind its own `render` schema. If the kit grid changes, only the widget changes, and grid configurations stay the same.
 * Review trigger: a page of up to the row cap does not meet the large-table figure, which would call for virtualization; the row cap is raised; the kit grid gains column resizing, `aria-sort` or localizable messages, which the widget then uses instead of its own.
 * Row order is the delivered order of the rows until the viewer sorts. Grouped column headings only label contiguous columns in the header.
@@ -165,7 +166,7 @@ The widget renders the kit's `Table` from its configuration and its page of rows
 This decision directly addresses the following requirements or design elements:
 
 * `cpt-frontx-dashboard-fr-grid-sort-page` — the grid sorts and pages client-side over the rows the transform delivered, never sends a request, and renders one page at a time.
-* `cpt-frontx-dashboard-nfr-large-table` - the grid always pages, and a page of up to the row cap is measured against the large-table figure.
+* `cpt-frontx-dashboard-nfr-large-table` - the grid pages one page at a time, and a page of up to the row cap is measured against the large-table figure.
 * `cpt-frontx-dashboard-fr-accessibility` - the grid uses the kit table semantics, adds `aria-sort`, and no row meaning rests on colour alone.
 * `cpt-frontx-dashboard-nfr-bundle-budget` - the grid adds no library beyond ui-kit, a shared dependency whose source text is fetched once.
 * `cpt-frontx-dashboard-fr-widget-catalog` - the `grid` widget type uses this component.
