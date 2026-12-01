@@ -182,7 +182,7 @@ export interface CellAction {
    * digit 0: guard with a boolean, `count > 0 && <Icon />`.
    */
   icon?: ReactElement | string | number | boolean | null | readonly (ReactElement | string | number)[];
-  /** Runs when the viewer activates the button; the host's own closure knows the cell. */
+  /** Runs when the viewer activates the button, with its item as `this`; the host's own closure knows the cell. */
   onSelect: () => void;
 }
 

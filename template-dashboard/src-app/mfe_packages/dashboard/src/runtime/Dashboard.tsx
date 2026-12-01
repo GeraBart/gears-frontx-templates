@@ -623,7 +623,8 @@ function checkedActions(ask: () => unknown, where: string): { actions: CellActio
         if (!reason) {
           const select = onSelect as () => unknown;
           ids.add(id as string);
-          actions.push({ id: id as string, label: label as string, ...(isIcon(icon) ? { icon: icon as CellAction['icon'] } : {}), onSelect: () => void callHost('onSelect', () => select()) });
+          // Called with the item as `this`, so an action written with method syntax sees it.
+          actions.push({ id: id as string, label: label as string, ...(isIcon(icon) ? { icon: icon as CellAction['icon'] } : {}), onSelect: () => void callHost('onSelect', () => Reflect.apply(select, item, [])) });
         }
       }
     } catch {

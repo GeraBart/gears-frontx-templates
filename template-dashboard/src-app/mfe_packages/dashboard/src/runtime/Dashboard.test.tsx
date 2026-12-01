@@ -3477,6 +3477,16 @@ describe('actions from the host', () => {
     expect(reopened[after].state).toBe('loading');
   }, 15_000);
 
+  it('calls onSelect with its item as this, so an action written with method syntax sees the item', async () => {
+    const calls: unknown[] = [];
+    const cellActions = (): CellAction[] =>
+      [{ id: 'rows', label: 'Rows', onSelect() { calls.push((this as { id?: unknown }).id); } } as CellAction];
+    const { container } = show(hostWith(fileWith([cellOf('c0a1', STATIC)])), { cellActions });
+    await waitFor(() => expect(shownCount(container)).toBe(2), { timeout: 5000 });
+    fireEvent.click(cellNamed('c0a1').getByRole('button', { name: 'Rows' }));
+    expect(calls).toEqual(['rows']);
+  }, 15_000);
+
   it('writes one console line for a cellActions that throws, draws no host action in that slot, and keeps every other cell and the dashboard working', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const cellActions = (target: CellActionTarget): CellAction[] => {
