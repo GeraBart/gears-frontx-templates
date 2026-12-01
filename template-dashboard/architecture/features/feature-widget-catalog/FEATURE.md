@@ -2389,7 +2389,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   - `progress_list_card`: a row `{"label": "A", "current": "50", "target": 100}` (wrong type); a row `{"label": "A", "current": 50}` (missing `target`); a row `{"label": "A", "current": 50, "target": 100, "percent": 50}` (extra field).
   - `radial_progress`: `{"current": "3", "target": 10}` (wrong type); `{"current": 3}` (missing `target`); `{"current": 3, "target": 10, "label": "a"}` (extra field).
   - `grid`: a row `["A", true]` (wrong type); `{}` (missing `rows`); `{"rows": [], "columns": []}` (extra field).
-  - `cartesian_chart`: a point `{"x": "Mon", "y": "5"}` (wrong type); a point `{"x": "Mon"}` (missing `y`); a point `{"x": "Mon", "y": 5, "label": "a"}` (extra field).
+  - `cartesian_chart`: a point `{"x": "Mon", "y": "5"}` (wrong type); a point `{"x": "Mon"}` (missing `y`); a point `{"x": "Mon", "y": 5, "color": "red"}` (extra field).
   - `pie_chart`: a slice `{"label": "A", "value": "12"}` (wrong type); a slice `{"value": 12}` (missing `label`); a slice `{"label": "A", "value": 12, "color": "red"}` (extra field).
   - `radar_chart`: a point `{"axis": "Mon", "series": null, "value": "3"}` (wrong type); a point `{"axis": "Mon", "value": 3}` (missing `series`); two points (too few); a point `{"axis": "Mon", "series": null, "value": 3, "color": "red"}` (extra field).
   - `funnel_chart`: a stage `{"label": "A", "value": "12"}` (wrong type); `{}` (missing `stages`); 13 stages (too many); a label of 81 characters (too long); a stage `{"label": "a", "value": 1, "color": "red"}` (extra field).
