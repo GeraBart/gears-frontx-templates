@@ -556,7 +556,11 @@ describe('GridWidget', () => {
         rerender(<GridWidget payload={partial(3, true)} />);
       });
       await vi.waitFor(() => expect(screen.queryByText(NOTE)).toBeNull());
-      const empty = [...container.querySelectorAll('[class*="_topStartSlot_"]')].filter((slot) => slot.children.length === 0);
+      // The slots are selected by the kit's own hashed class, so the check must first say it found any: a kit that
+      // renames the class finds nothing here, and a check over nothing passes whatever the toolbar holds.
+      const slots = [...container.querySelectorAll('[class*="_topStartSlot_"]')];
+      expect(slots.length, 'the kit drew no toolbar slot under its current class names').toBeGreaterThan(0);
+      const empty = slots.filter((slot) => slot.children.length === 0);
       expect(empty, `${empty.length} empty toolbar slots`).toEqual([]);
     });
 
