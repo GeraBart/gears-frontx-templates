@@ -363,7 +363,8 @@ describe('Dashboard on the real registry', () => {
     render(<Dashboard root={root} dashboardId={DEMO_DASHBOARD_ID} theme="light" language="en" variables={DEMO_VARIABLES} />);
     expect(await screen.findByText('This dashboard cannot be shown')).toBeTruthy();
     const line = String(errors.mock.calls.find(([text]) => String(text).includes('cannot be shown'))?.[0]);
-    expect(line).toContain('down\\u2028[dashboard] faked\\u000a\\u0085line');
+    // The text is cut to its first two lines, joined with a space, like the other failure messages.
+    expect(line).toContain('down\\u2028[dashboard] faked \\u0085line');
     expect(line).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/);
     errors.mockRestore();
   });
@@ -2141,6 +2142,23 @@ describe('refresh and dispose of the root', () => {
     expect(outcome).toEqual({ ok: false, problem: text });
     expect(refreshLines(errors)).toEqual([
       `[dashboard] the dashboard definitions cannot be refreshed: ${text}`,
+    ]);
+  }, 15_000);
+
+  it('keeps a thrown value with no text from breaking the failure of a load or a refresh, and names it a value that cannot be shown', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { host } = editingHost(() => Promise.reject(Object.create(null)));
+    const root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    let outcome: unknown;
+    await act(async () => void (outcome = await root.load(EDITED_ID)));
+    expect(outcome).toEqual({
+      ok: false,
+      failure: { kind: 'file', message: `dashboard ${EDITED_ID} cannot be shown: the served file could not be loaded: a value that cannot be shown` },
+    });
+    await act(async () => void (outcome = await root.refresh()));
+    expect(outcome).toEqual({ ok: false, problem: 'the served file could not be loaded: a value that cannot be shown' });
+    expect(refreshLines(errors)).toEqual([
+      '[dashboard] the dashboard definitions cannot be refreshed: the served file could not be loaded: a value that cannot be shown',
     ]);
   }, 15_000);
 
