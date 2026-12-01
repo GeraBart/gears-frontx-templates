@@ -2128,6 +2128,22 @@ describe('refresh and dispose of the root', () => {
     await waitFor(() => expect(values(container)).toEqual(['value 11']), { timeout: 5000 });
   }, 15_000);
 
+  it('cuts the text of a load failure to its first two lines, as the other failure messages do', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { host } = editingHost(() => Promise.reject(new Error('offline\nat the proxy\n[dashboard] faked')));
+    const root = new DashboardRoot({ host, entries: counting().entries, origin: 'http://localhost' });
+    let outcome: unknown;
+    await act(async () => void (outcome = await root.load(EDITED_ID)));
+    const text = 'the served file could not be loaded: Error: offline at the proxy';
+    expect(outcome).toEqual({ ok: false, failure: { kind: 'file', message: `dashboard ${EDITED_ID} cannot be shown: ${text}` } });
+    // The refresh of the same failure writes its own line, cut the same way.
+    await act(async () => void (outcome = await root.refresh()));
+    expect(outcome).toEqual({ ok: false, problem: text });
+    expect(refreshLines(errors)).toEqual([
+      `[dashboard] the dashboard definitions cannot be refreshed: ${text}`,
+    ]);
+  }, 15_000);
+
   it('fails a refresh whose served file redefines a type the root holds, and keeps the type it holds', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const PIE = 'gts.frontx.dashboard.widget.widget.v1~frontx.dashboard.widget.data_widget.v1~frontx.dashboard.widget.pie_chart.v1~';

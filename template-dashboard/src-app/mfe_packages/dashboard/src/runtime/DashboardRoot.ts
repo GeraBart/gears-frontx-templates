@@ -301,7 +301,7 @@ export class DashboardRoot {
     } catch (error) {
       // A refresh in flight when the root was disposed ends with that reason and reports nothing after the dispose.
       if (this.disposed) return { ok: false, problem: DISPOSED };
-      return latest() ?? this.refreshFailed(`the served file could not be loaded: ${String(error)}`);
+      return latest() ?? this.refreshFailed(`the served file could not be loaded: ${String(error).split('\n').slice(0, 2).join(' ')}`);
     }
     if (this.disposed) return { ok: false, problem: DISPOSED };
     const newer = latest();
@@ -507,7 +507,7 @@ export class DashboardRoot {
   private readFile(): Promise<FileOutcome> {
     const pending: Promise<FileOutcome> = withTimeout((signal) => this.host.loadFile(signal)).then(
       (file) => (this.file === pending ? registerServedFile(this.types, file, this.bundleIds, this.sources) : this.newerFile()),
-      (error) => (this.file === pending ? ({ ok: false, problem: `the served file could not be loaded: ${String(error)}` } as const) : this.newerFile()),
+      (error) => (this.file === pending ? ({ ok: false, problem: `the served file could not be loaded: ${String(error).split('\n').slice(0, 2).join(' ')}` } as const) : this.newerFile()),
     );
     return pending;
   }
