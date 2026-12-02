@@ -1,6 +1,6 @@
 ---
 status: accepted
-version: 1
+version: 2
 date: 2026-10-31
 description: "Feature: the widget catalog: the 15 v1 widget types, each with its render type and data shape, the rendering rules, markdown safety, and the grid's client-side sort and page."
 ---
@@ -284,7 +284,7 @@ The pie, the radar, the waterfall and the feed widgets run this check themselves
 
 The system **MUST** ship 15 widget types, each a closed derived GTS type with `unevaluatedProperties: false`, setting `entry` and (for data widgets) `data_type`, with `render` of its own render type: `summary_card`, `metric_card`, `ranked_list_card`, `progress_list_card`, `radial_progress`, `grid`, `cartesian_chart`, `pie_chart`, `radar_chart`, `treemap_chart`, `waterfall_chart`, `activity_feed`, `funnel_chart`, `heatmap` (derived from `data_widget`), and `markdown_card` (derived from the widget base, forbidding `data`, carrying its text in `render`).
 
-Each widget type has one FrontX MFE entry, a plain `entry_mf` instance with `actions` [`render_widget`] and `domainActions` []; the FrontX manifest pipeline adds `exposeAssets` when the bundle is built. The full entry instances and the entry id table are in [MFE entries](#mfe-entries).
+Each widget type has one FrontX MFE entry, a plain `entry_mf` instance with `actions` [`render_widget`] and `domainActions` []; it carries no `manifest`, `exposedModule` or `exposeAssets` field: the bundle's manifest binds the entry through its `exposes` record. The full entry instances and the entry id table are in [MFE entries](#mfe-entries).
 
 **Implements**: `cpt-frontx-dashboard-fr-widget-catalog`, `cpt-frontx-dashboard-usecase-add-fix-widget`.
 
@@ -383,7 +383,7 @@ Every schema is a full JSON block with `$schema` `https://json-schema.org/draft/
 
 ### MFE entries
 
-One `entry_mf` instance per widget type, each in its own widget bundle (`widgets/bundles/<widget_type>/mfe.json`). Each entry has `actions` [`render_widget`], `domainActions` [], `requiredProperties` (theme and language), `manifest` (its bundle's manifest `gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.<widget_type>.v1`), and `exposedModule` `./<widget_type>`; the FrontX manifest pipeline adds `exposeAssets` when the bundle is built.
+One `entry_mf` instance per widget type, each in its own widget bundle (`widgets/bundles/<widget_type>/mfe.json`). Each entry has `actions` [`render_widget`], `domainActions` [], and `requiredProperties` (theme and language). The entry carries no `manifest`, `exposedModule` or `exposeAssets` field; the bundle's manifest `gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.<widget_type>.v1` binds it through `exposes["./<widget_type>"].entries`, written from the bundle's `mfe.json` `exposes` build config.
 
 **Entry instances:**
 
@@ -397,9 +397,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.summary_card.v1",
-  "exposedModule": "./summary_card"
+  "domainActions": []
 }
 ```
 
@@ -413,9 +411,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.metric_card.v1",
-  "exposedModule": "./metric_card"
+  "domainActions": []
 }
 ```
 
@@ -429,9 +425,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.ranked_list_card.v1",
-  "exposedModule": "./ranked_list_card"
+  "domainActions": []
 }
 ```
 
@@ -445,9 +439,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.progress_list_card.v1",
-  "exposedModule": "./progress_list_card"
+  "domainActions": []
 }
 ```
 
@@ -461,9 +453,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.radial_progress.v1",
-  "exposedModule": "./radial_progress"
+  "domainActions": []
 }
 ```
 
@@ -477,9 +467,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.grid.v1",
-  "exposedModule": "./grid"
+  "domainActions": []
 }
 ```
 
@@ -493,9 +481,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.cartesian_chart.v1",
-  "exposedModule": "./cartesian_chart"
+  "domainActions": []
 }
 ```
 
@@ -509,9 +495,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.pie_chart.v1",
-  "exposedModule": "./pie_chart"
+  "domainActions": []
 }
 ```
 
@@ -525,9 +509,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.radar_chart.v1",
-  "exposedModule": "./radar_chart"
+  "domainActions": []
 }
 ```
 
@@ -541,9 +523,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.treemap_chart.v1",
-  "exposedModule": "./treemap_chart"
+  "domainActions": []
 }
 ```
 
@@ -557,9 +537,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.waterfall_chart.v1",
-  "exposedModule": "./waterfall_chart"
+  "domainActions": []
 }
 ```
 
@@ -573,9 +551,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.activity_feed.v1",
-  "exposedModule": "./activity_feed"
+  "domainActions": []
 }
 ```
 
@@ -589,9 +565,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.funnel_chart.v1",
-  "exposedModule": "./funnel_chart"
+  "domainActions": []
 }
 ```
 
@@ -605,9 +579,7 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.heatmap.v1",
-  "exposedModule": "./heatmap"
+  "domainActions": []
 }
 ```
 
@@ -621,15 +593,13 @@ One `entry_mf` instance per widget type, each in its own widget bundle (`widgets
   "actions": [
     "gts.frontx.mfes.comm.action.v1~frontx.dashboard.mfe.render_widget.v1~"
   ],
-  "domainActions": [],
-  "manifest": "gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.markdown_card.v1",
-  "exposedModule": "./markdown_card"
+  "domainActions": []
 }
 ```
 
 **Entry id table:**
 
-| # | Widget type | Entry id | `exposedModule` |
+| # | Widget type | Entry id | Exposed module (in `mfe.json` `exposes`) |
 |---|-------------|----------|-----------------|
 | 1 | `summary_card` | `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.dashboard.mfe.summary_card.v1` | `./summary_card` |
 | 2 | `metric_card` | `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.dashboard.mfe.metric_card.v1` | `./metric_card` |

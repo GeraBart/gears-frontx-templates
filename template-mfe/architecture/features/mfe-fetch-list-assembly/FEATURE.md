@@ -1,6 +1,7 @@
 ---
 status: accepted
-version: 1
+version: 2
+changelog: "v2 (#716): exposes[K] = { entries, module, css } written from mfe.json exposes, entries are pure GTS entities, units and lists always present, no shared[], ownChunks complete"
 date: 2026-11-20
 description: "Feature: the MFE build plugin's fetch-list assembly: one list per exposed module and per lazy target, keyed where the runtime looks it up, own chunks per list, the union for a target two parents reach, the shared-import check, the lazy-import call, and the opaque-import report."
 ---
@@ -66,7 +67,7 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 **Actor**: Build author
 
 **Success Scenarios**:
-- The build author builds a microfrontend; the manifest carries `units` and `lists` only, one list per exposed module and per lazy target, and the runtime loads each in one round.
+- The build author builds a microfrontend; the manifest carries `id`, `exposes`, `metaData`, `units` and `lists` only (no `shared`, `remoteEntry` or `name`), one list per exposed module and per lazy target, and the runtime loads each in one round.
 
 **Error Scenarios**:
 - A fully opaque `import(expr)` is reached: the build reports it with its emitted file and line and leaves the call native.
@@ -85,7 +86,7 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 4. [x] - `p1` - Read a rewrite the barrel fallback turned back under its barrel specifier and name, and leave a unit that records no export names unchecked - `inst-read-reverted-imports`
 5. [x] - `p1` - Name every own chunk file after the content hash of its final text, a chunk the barrel fallback rewrote included, and keep every list and import consistent with the final file names - `inst-own-chunk-content-hash`
 6. [x] - `p1` - Compose the lists (`cpt-template-mfe-algo-mfe-fetch-list-assembly-compose`) - `inst-compose`
-7. [x] - `p1` - Record `units` and `lists` in the manifest and no `shared` entry or whole-package file - `inst-record-units-lists`
+7. [x] - `p1` - Record `units` and `lists`, always present, in the manifest, and no `shared` entry, older-producer field or whole-package file; write `exposes[K] = { entries, module, css }` for each exposed module K from the `exposes` build config of `mfe.json`, whose entries are pure GTS entities with no `manifest`, `exposedModule` or `exposeAssets` - `inst-record-units-lists`
 8. [x] - `p1` - **RETURN** the manifest and the opaque-import report - `inst-return-manifest`
 
 ## 3. Processes / Business Logic (CDSL)
@@ -100,7 +101,7 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 
 **Steps**:
 1. [x] - `p1` - Merge, for each exposed module, the shared specifiers its chunk closure reaches into one fetch list, deduplicated by location - `inst-merge-expose-list`
-2. [x] - `p1` - Carry `ownChunks` on each list: the own chunks the module or lazy chunk reaches statically, relative to `metaData.publicPath` - `inst-own-chunks`
+2. [x] - `p1` - Carry `ownChunks` on each list: the own chunks the module or lazy chunk reaches statically, relative to `metaData.publicPath`, complete over the static closure because the runtime fails the load when one is omitted - `inst-own-chunks`
 3. [x] - `p1` - Give every lazy target a list of its own, holding only what it needs beyond what every exposed module's list delivers, and named in the `lazy` array of every exposed module's list, because the runtime resolves a lazy key through whichever exposed module's list it loaded - `inst-lazy-lists`
 4. [x] - `p1` - Key a lazy own chunk's list by its emitted chunk location, and a shared package the own code imports dynamically by its bare specifier, the key the runtime looks a bare `__frontx_lazy` argument up under - `inst-lazy-keys`
 5. [x] - `p1` - **IF** two parents reach one lazy target - `inst-two-parents`
@@ -128,7 +129,8 @@ The build plugin:
 - **MUST** name each lazy list in the `lazy` array of every exposed module's list;
 - **MUST** hold one union list for a target two parents reach;
 - **MUST** name every own chunk file after the content hash of its final text;
-- **MUST** write only `units` and `lists` for shared code;
+- **MUST** write only `units` and `lists` for shared code, both always present, and `exposes[K] = { entries, module, css }` from the `exposes` build config of `mfe.json`;
+- **MUST** name every own chunk a target reaches statically in its `ownChunks`;
 - **MUST** emit the `__frontx_lazy` call for every literal and every pattern dynamic import in the microfrontend's own code;
 - **MUST** fail the build when an own chunk imports a name the unit answering the shared specifier does not export;
 - **MUST** give every specifier the chunks import after the barrel fallback a list, and write no unit for a rewrite they no longer import;
@@ -151,6 +153,6 @@ The build plugin:
 - [x] Verified in the plugin's own tests: an own chunk importing a name the answering shared unit does not export fails the build naming the chunk, the specifier and the name, also when the import went through a barrel rewrite the fallback turned back.
 - [x] Verified in the plugin's own tests: an import through a nested barrel that renames a re-export builds, its manifest lists the barrel specifier and the emitted chunk imports the barrel.
 - [x] Verified in the plugin's own tests: a lazy target that two parents reach has one list, the union of what it needs beyond each parent's list.
-- [x] Verified in the plugin's own tests: the manifest carries `units` and `lists` only.
+- [x] Verified in the plugin's own tests: the manifest carries `id`, `exposes`, `metaData`, `units` and `lists` only, each `exposes[K]` is `{ entries, module, css }` taken from the `mfe.json` `exposes` build config, and `ownChunks` covers every own chunk the target reaches statically.
 - [x] Verified in the plugin's own tests: every literal and every pattern dynamic import in the microfrontend's own code is emitted as the `__frontx_lazy` call, and a pattern import gets no list.
 - [x] Verified in the plugin's own tests: every fully opaque `import(expr)` is reported once, with the emitted chunk's file name and the call's line in the emitted code.
