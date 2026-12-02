@@ -695,10 +695,12 @@ export function CartesianChart({
     const low = drawn.reduce((min, value) => Math.min(min, value), fromZero ? 0 : Infinity);
     const high = drawn.reduce((max, value) => Math.max(max, value), fromZero ? 0 : -Infinity);
     // The whole ticks the primary axis draws for max_decimals 0 or a compound duration, or the YAxis defaults of 5
-    // and allowDecimals, so the width estimate is the width of the ticks the axis draws. The whole-second ticks of a
-    // compound duration in ms are computed once for the estimate and the axis (`primarySecondTicks`).
+    // and allowDecimals, so the width estimate is the width of the ticks the axis draws. The count comes from the
+    // same values the axis counts them from (`primaryAxisValues`), not from the delivered values alone: the 0 a bar
+    // or an area starts at widens the span the ticks cover, and the axis counts them over it. The whole-second ticks
+    // of a compound duration in ms are computed once for the estimate and the axis (`primarySecondTicks`).
     const whole = wholeTicks && side === 'primary' && !log;
-    const tickCount = whole ? wholeTickCountOf(drawn, render.reference_lines, compoundUnit === 'ms') : 5;
+    const tickCount = whole ? wholeTickCountOf(primaryAxisValues, render.reference_lines, compoundUnit === 'ms') : 5;
     const secondTicks = side === 'primary' ? primarySecondTicks : null;
     // INVARIANT: 5 and true are the YAxis defaults of tickCount and allowDecimals, so these are the ticks Recharts draws.
     const ticks = log ? [low, high] : (secondTicks ?? getNiceTickValues([low, high], tickCount, !whole));
@@ -733,11 +735,14 @@ export function CartesianChart({
     }
     return values;
   };
+  // What the axis and the width estimate both count the whole ticks over: the scatter's values, or the composed
+  // chart's, so the estimate measures the ticks the axis draws.
+  const primaryAxisValues = scatterOnly ? scatterPrimaryValues() : primaryValues(rows);
   // A compound duration in ms whose span reaches a second takes its whole-second ticks explicitly, on the primary
   // axis and in the texts the axis width is measured by: computed once here, so the estimate measures the ticks the
   // axis draws. A tick can stand past the data, so an axis that takes the ticks takes their extent as its domain
   // (the composed primary axis through the ticks themselves, the scatter's y axis where they are passed).
-  const primarySecondTicks = compoundUnit === 'ms' && primaryWhole() ? wholeSecondTicksOf(scatterOnly ? scatterPrimaryValues() : primaryValues(rows), render.reference_lines) : null;
+  const primarySecondTicks = compoundUnit === 'ms' && primaryWhole() ? wholeSecondTicksOf(primaryAxisValues, render.reference_lines) : null;
   const primaryWidth = valueAxisWidth('primary');
   const secondaryWidth = valueAxisWidth('secondary');
   const xTitle = render.x_axis?.label ? AXIS_TITLE : 0;
@@ -1137,7 +1142,7 @@ export function CartesianChart({
       // width estimate measures too (`primarySecondTicks`).
       ...(whole && !log
         ? {
-            tickCount: wholeTickCountOf(primaryValues(rows), render.reference_lines, compoundUnit === 'ms'),
+            tickCount: wholeTickCountOf(primaryAxisValues, render.reference_lines, compoundUnit === 'ms'),
             ...(primarySecondTicks ? { ticks: primarySecondTicks } : {}),
           }
         : {}),

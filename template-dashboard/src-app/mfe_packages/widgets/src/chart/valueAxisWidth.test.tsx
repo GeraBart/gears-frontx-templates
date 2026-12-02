@@ -112,6 +112,18 @@ describe('cartesian_chart y axis width', () => {
     expect(plotLeftOf(container), 'tick 20h 50m measured at 50.56 px').toBeGreaterThanOrEqual(Math.ceil(50.56 + 8));
   });
 
+  it('leaves room for the widest drawn tick when the bars stand far above zero', () => {
+    // Two bars at 36000 and 36001 s: the whole ticks of the delivered values alone span 1 s and take two, while the
+    // axis counts them from the 0 the bars start at and draws five, whose widest label the reserved width must hold.
+    const runs: CartesianData = { series: [{ name: 'Build', points: [{ x: 'Mon', y: 36000 }, { x: 'Tue', y: 36001 }] }] };
+    const format: ValueFormat = { value_type: 'duration', unit: 's', compound: true };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Build', type: 'bar' }] }, value_format: format, data: runs }} />);
+    const ticks = ticksOf(container).map((tick) => tick.text);
+    const widest = Math.max(...ticks.map((text) => tickTextWidth(text)));
+    const widestText = ticks.reduce((most, text) => (tickTextWidth(text) > tickTextWidth(most) ? text : most), '');
+    expect(plotLeftOf(container), `tick ${widestText} measures ${widest} px`).toBeGreaterThanOrEqual(Math.ceil(widest + VALUE_TICK_GAP));
+  });
+
   it('leaves room for the measured width of the run of zeros of 4,000,000', () => {
     // Reference widths measured 2026-12-02 by canvas measureText in headless Chromium: the Inter variable font
     // (fontsource file inter-latin-wght-normal.woff2) at weight 400 and the tick size of 12 px. With max_decimals 0
