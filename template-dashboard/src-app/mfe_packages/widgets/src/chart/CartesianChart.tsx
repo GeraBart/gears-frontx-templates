@@ -23,7 +23,7 @@ const SECONDARY_AXIS_WIDTH = 44;
 // line, as does a category tick beside a horizontal chart, whose label is cut to its room instead.
 const ONE_LINE_TICK = { ...TICK, width: 10_000 };
 // INVARIANT: Recharts draws a y tick's text this far from the plot, so an axis is its longest tick text wide and this.
-const VALUE_TICK_GAP = 8;
+export const VALUE_TICK_GAP = 8;
 // The heights of a value label and of an end label line, at the micro text size, with the value label's offset.
 const VALUE_LABEL_HEIGHT = 12;
 const END_LABEL_HEIGHT = 12;

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CartesianData, CartesianRender } from '../types';
 import { CartesianChart } from './CartesianChart';
-import { TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT } from './chrome';
+import { MIN_LABEL_CHARS, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT } from './chrome';
 
 /*
  * The tick labels of a category axis with long names. The tests' charts are 640 by 320 pixels (src-app/test-setup.ts).
@@ -166,7 +166,7 @@ describe('cartesian_chart tick_angle auto', () => {
     expect(new Set(anglesOf(container))).toEqual(new Set(['0']));
     const level = ticksOf(container, 'x');
     unmount();
-    const turned = render(<CartesianChart payload={{ render: { x_axis: { tick_angle: -45 }, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    const turned = render(<CartesianChart payload={{ render: { x_axis: { ...every, tick_angle: -45 }, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
     const turnedLabels = ticksOf(turned.container, 'x');
     turned.unmount();
     expect(turnedLabels.length, 'a turned axis draws labels').toBeGreaterThan(0);
@@ -184,10 +184,17 @@ describe('cartesian_chart tick_angle auto', () => {
     expect(new Set(anglesOf(container))).toEqual(new Set(['-45']));
     const ticks = ticksOf(container, 'x');
     expect(ticks, 'every bar is labelled').toHaveLength(names.length);
-    for (const tick of ticks) expect(tick.endsWith('…'), `should be cut: ${tick}`).toBe(true);
+    for (const tick of ticks) {
+      expect(tick.endsWith('…'), `should be cut: ${tick}`).toBe(true);
+      // The equality with the explicit -45 render below shares this cut path, so a regression that shortens the
+      // turned cut passes both renders. The floor holds whatever that equality compares: a label keeps more than
+      // the ellipsis alone, and at least the characters the code itself calls the minimum a viewer reads.
+      expect(tick.length, `more than the ellipsis alone: ${tick}`).toBeGreaterThan(1);
+      expect(tick.slice(0, -1).length, `keeps the minimum a viewer reads: ${tick}`).toBeGreaterThanOrEqual(MIN_LABEL_CHARS);
+    }
     unmount();
-    // The labels the auto turn draws are the ones an explicit -45 draws for the same names.
-    const turned = render(<CartesianChart payload={{ render: { x_axis: { tick_angle: -45 }, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    // The labels the auto turn draws are the ones an explicit -45 with the same tick_labels draws for these names.
+    const turned = render(<CartesianChart payload={{ render: { x_axis: { ...every, tick_angle: -45 }, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
     expect(ticksOf(turned.container, 'x')).toEqual(ticks);
     turned.unmount();
   });

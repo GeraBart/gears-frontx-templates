@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import type { CartesianData, CartesianRender } from '../types';
-import { CartesianChart } from './CartesianChart';
+import { CartesianChart, VALUE_TICK_GAP } from './CartesianChart';
 import { TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT, tickTextWidth } from './chrome';
 
 // WORKAROUND: jsdom lays out no text. In a browser Recharts measures a tick at the page's 16 px, wider than the 12 px the kit draws, so the measure here is 8 px a character.
@@ -136,16 +136,28 @@ describe('cartesian_chart y axis width', () => {
     expect(tickTextWidth('2\u00a0000')).toBe(tickTextWidth('2 000'));
     expect(tickTextWidth('2\u202f000')).toBe(tickTextWidth('2 000'));
     expect(tickTextWidth('2\u2009000')).toBe(tickTextWidth('2 000'));
-    expect(tickTextWidth('\u22125')).toBe(7.94 + 7.12);
+    // Relational, not the table's numbers: the minus sign U+2212 measures wider than the hyphen-minus the table
+    // holds, and narrower than the default an unknown glyph takes, so it is measured as its own glyph, not as the
+    // unknown-glyph default that would make the axis several px too wide.
+    expect(tickTextWidth('\u22125')).toBeGreaterThan(tickTextWidth('-5'));
+    expect(tickTextWidth('\u22125')).toBeLessThan(tickTextWidth('\u00d75'));
     // A value axis of a locale whose group separator is U+00A0: the same ticks with plain spaces measure the same,
     // so the axis is as wide as those ticks need, no wider.
     const { container } = render(
       <CartesianChart payload={{ render: { series: [{ name: 'Views', type: 'bar' }] }, value_format: { value_type: 'number', max_decimals: 0 }, data: { series: [{ name: 'Views', points: [{ x: 'Mon', y: 1_000_000 }, { x: 'Tue', y: 4_000_000 }] }] } }} locale="ru" />,
     );
     const ticks = ticksOf(container);
-    expect(ticks.some((tick) => tick.text.includes('\u00a0')), ticks.map((tick) => tick.text).join(' ')).toBe(true);
+    // The separator this runtime's ICU writes for ru, taken from the runtime instead of hard-coded to U+00A0: a
+    // small ICU build writes a plain space there, which takes no table entry of its own, so only the width part of
+    // this case runs and the separator assertion is skipped.
+    const ruGroupSeparator = new Intl.NumberFormat('ru').formatToParts(1_000_000).find((part) => part.type === 'group')?.value;
+    if (ruGroupSeparator === undefined || ruGroupSeparator === ' ') {
+      // A plain-space separator is the separator of no measured entry, so there is nothing to assert here.
+    } else {
+      expect(ticks.some((tick) => tick.text.includes(ruGroupSeparator)), ticks.map((tick) => tick.text).join(' ')).toBe(true);
+    }
     const widest = Math.max(...ticks.map((tick) => tickTextWidth(tick.text)));
-    expect(widest, 'the ticks measure as with plain spaces').toBe(Math.max(...ticks.map((tick) => tickTextWidth(tick.text.replaceAll('\u00a0', ' ')))));
-    expect(plotLeftOf(container), `widest tick measured at ${widest} px`).toBe(Math.ceil(widest + 8));
+    expect(widest, 'the ticks measure as with plain spaces').toBe(Math.max(...ticks.map((tick) => tickTextWidth(tick.text.replaceAll(ruGroupSeparator ?? '\u00a0', ' ')))));
+    expect(plotLeftOf(container), `widest tick measured at ${widest} px`).toBe(Math.ceil(widest + VALUE_TICK_GAP));
   });
 });

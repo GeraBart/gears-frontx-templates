@@ -695,6 +695,7 @@ describe('cartesian_chart', () => {
     ['the value x axis of a scatter', 'xAxis', { x_axis: { type: 'value', value_format: { value_type: 'duration', unit: 'ms', compound: true } }, series: [{ name: 'Runs', type: 'scatter' }] }, { series: [{ name: 'Runs', points: [{ x: 1200, y: 1 }, { x: 2300, y: 2 }] }] }],
     ['the value x axis of a composed chart', 'xAxis', { x_axis: { type: 'value', value_format: { value_type: 'duration', unit: 'ms', compound: true } }, series: [{ name: 'Runs', type: 'line' }] }, { series: [{ name: 'Runs', points: [{ x: 1200, y: 1 }, { x: 2300, y: 2 }] }] }],
     ['the y axis of a scatter', 'yAxis', { x_axis: { type: 'value' }, series: [{ name: 'Latency', type: 'scatter' }] }, { series: [{ name: 'Latency', points: [{ x: 1, y: 1200 }, { x: 2, y: 2300 }] }] }],
+    // The primary y axis with bars is not here: its explicit ticks were its domain before this fix too, so the case cannot fail without the fix.
   ])('draws every whole-second tick of 1200 to 2300 ms on %s, not the one the span holds', (_, axisName, options, data) => {
     const { container } = render(
       <CartesianChart
