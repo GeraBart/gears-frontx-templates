@@ -138,6 +138,14 @@ const anchored = (anchor: FocusAnchor): HTMLElement | null => (anchor !== null &
  * microtask runs; one the viewer moved away from, still on the page, is forgotten. jsdom fires no `focusout` on a
  * removal, so there the memory is only ever a `focusin` one. A control inside a widget's shadow root is safe the
  * same way: the focus event names its host, which stays on the page.
+ *
+ * The memory holds focus the wrapper itself holds, never focus the viewer moved to the host page: a forget reads its
+ * event while it dispatches, before the wait, because an event read after the dispatch can name the shadow host in
+ * place of the control inside the tree, and then a move out of the wrapper is never cleared; the restore keeps only
+ * the active element the wrapper contains, so a move the page made before a removal is not followed either. It reads
+ * that element from the tree the wrapper belongs to, its shadow root when the dashboard sits in one, because the
+ * document's activeElement is then the outer host while focus is inside the dashboard, and a render would store the
+ * host in place of the control and lose the restore.
  */
 function useUnmountedFocus(anchor: FocusAnchor, to?: (wrapper: HTMLElement) => HTMLElement | null) {
   const last = useRef<Element | null>(null);
@@ -151,12 +159,14 @@ function useUnmountedFocus(anchor: FocusAnchor, to?: (wrapper: HTMLElement) => H
       last.current = event.target instanceof Element ? event.target : null;
     };
     const forgot = (event: FocusEvent) => {
+      // The event is read while it dispatches: read after it, in the wait below, a target inside a shadow tree no
+      // longer names the control, and the forget would then never clear the memory of a move out of the wrapper.
+      const control = event.target;
+      const moved = event.relatedTarget;
       queueMicrotask(() => {
-        const control = event.target;
         if (control instanceof Element && !control.isConnected) return;
         // The memory may have moved on while this forget waited: only the control that lost focus is its own to clear.
         if (last.current !== control) return;
-        const moved = event.relatedTarget;
         if (!(moved instanceof Node) || !element.contains(moved)) last.current = null;
       });
     };
@@ -172,9 +182,13 @@ function useUnmountedFocus(anchor: FocusAnchor, to?: (wrapper: HTMLElement) => H
     if (!element) return;
     const gone = last.current;
     const owner = element.ownerDocument;
-    const active = owner.activeElement;
+    // The document's activeElement is the outer host while focus is inside the dashboard's shadow root, so the tree
+    // the wrapper itself belongs to tells where focus is now.
+    const active = (element.getRootNode() as Document | ShadowRoot).activeElement;
     if (!gone || gone === active) return;
-    last.current = active;
+    // Only focus the wrapper holds stays remembered: focus the viewer moved to the host page is not the wrapper's to
+    // restore, and a memory of it would pull focus back when the host removes that control.
+    last.current = active && element.contains(active) ? active : null;
     if ((!active || active === owner.body) && !gone.isConnected) (to?.(element) ?? element).focus();
   });
 }

@@ -737,6 +737,104 @@ describe('CellFrame', () => {
       expect(document.activeElement).toBe(card);
     });
 
+    it('keeps focus in the cell in a shadow root when a focused action leaves after another render of the host, on the card', () => {
+      // While the action holds focus, a render of the host runs the restore effect too, and the document's
+      // activeElement is then the shadow host. The memory must stay the action's, so the removal still restores.
+      const host = document.createElement('div');
+      const mount = document.createElement('div');
+      host.attachShadow({ mode: 'open' }).append(mount);
+      document.body.append(host);
+      const actions = [{ id: 'pin', label: 'Pin', onSelect: () => undefined }];
+      const { rerender, unmount } = render(<CellFrame title="Orders" state="shown" actions={actions} />, { container: mount });
+      try {
+        const card = mount.querySelector<HTMLElement>('[data-cell-frame="card"]')!;
+        act(() => within(mount).getByRole('button', { name: 'Pin' }).focus());
+        rerender(<CellFrame title="Orders" state="shown" actions={actions} />);
+        rerender(<CellFrame title="Orders" state="shown" actions={[]} />);
+        expect((host.shadowRoot as ShadowRoot).activeElement).toBe(card);
+      } finally {
+        unmount();
+        host.remove();
+      }
+    });
+
+    it('leaves the page focus alone in a shadow root when the viewer moved it to the page before the action leaves', async () => {
+      // The viewer clicks the action, then plain page text: the memory of the action must be cleared, or the async
+      // result that drops the action pulls focus from the body back to the card.
+      const user = userEvent.setup();
+      const host = document.createElement('div');
+      const mount = document.createElement('div');
+      host.attachShadow({ mode: 'open' }).append(mount);
+      document.body.append(host);
+      // The async result the action starts drops it only when the test resolves this, so the move to the page can
+      // happen first.
+      let dropPin: () => void = () => undefined;
+      const result = new Promise<void>((resolve) => {
+        dropPin = resolve;
+      });
+      const Harness = () => {
+        const [actions, setActions] = useState<CellAction[] | undefined>([{ id: 'pin', label: 'Pin', onSelect: () => void result.then(() => setActions([])) }]);
+        return <CellFrame title="Orders" state="shown" actions={actions} />;
+      };
+      const { unmount } = render(<Harness />, { container: mount });
+      try {
+        await user.click(within(mount).getByRole('button', { name: 'Pin' }));
+        // jsdom moves the document focus on no click, so the move a click on plain text makes goes out as the blur
+        // of the button, the way the browser fires it.
+        act(() => within(mount).getByRole('button', { name: 'Pin' }).blur());
+        expect(document.activeElement).toBe(document.body);
+        act(() => dropPin());
+        await waitFor(() => expect(within(mount).queryByRole('button', { name: 'Pin' })).toBeNull());
+        expect(document.activeElement).toBe(document.body);
+        expect((host.shadowRoot as ShadowRoot).activeElement).toBeNull();
+      } finally {
+        unmount();
+        host.remove();
+      }
+    });
+
+    it('leaves focus alone when an action moves it to a control outside the card and the host removes that control', async () => {
+      // An action the host writes as `setState(); input.focus()` queues the render before the forget's microtask,
+      // and the render must not remember the input: removing it while it holds focus would pull focus to the card.
+      let removeInput: () => void = () => undefined;
+      const user = userEvent.setup();
+      const Harness = () => {
+        const [moved, setMoved] = useState(false);
+        const [gone, setGone] = useState(false);
+        removeInput = () => setGone(true);
+        return (
+          <>
+            <CellFrame
+              title="Orders"
+              state="shown"
+              actions={[
+                {
+                  id: 'pin',
+                  label: 'Pin',
+                  onSelect: () => {
+                    setMoved(true);
+                    screen.getByRole('textbox', { name: 'host input' }).focus();
+                  },
+                },
+              ]}
+            />
+            {moved ? <p>moved</p> : null}
+            {gone ? null : <input aria-label="host input" />}
+          </>
+        );
+      };
+      render(<Harness />);
+      const card = screen.getByRole('group', { name: 'Orders' });
+      await user.click(screen.getByRole('button', { name: 'Pin' }));
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'host input' }));
+      // The forget waits a microtask; the render of the host runs before it.
+      await Promise.resolve();
+      act(() => removeInput());
+      expect(screen.queryByRole('textbox', { name: 'host input' })).toBeNull();
+      expect(document.activeElement).toBe(document.body);
+      expect(document.activeElement).not.toBe(card);
+    });
+
     it('keeps focus inside the open larger view when the browser reports the removed action as focused with nowhere to go, while the frame holds no open state', async () => {
       // The dialog opens on its own internal state: no host `onOpenChange`, no re-render of the frame when it does.
       const user = userEvent.setup();
