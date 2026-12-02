@@ -189,7 +189,12 @@ function useUnmountedFocus(anchor: FocusAnchor, to?: (wrapper: HTMLElement) => H
     // Only focus the wrapper holds stays remembered: focus the viewer moved to the host page is not the wrapper's to
     // restore, and a memory of it would pull focus back when the host removes that control.
     last.current = active && element.contains(active) ? active : null;
-    if ((!active || active === owner.body) && !gone.isConnected) (to?.(element) ?? element).focus();
+    // Whether focus fell out of the dashboard at all is the document's question: the tree's own activeElement is null
+    // whenever focus sits anywhere outside it, on a control of the host page too, whose focus the restore must leave
+    // alone. The document names the outer host while focus is inside a shadow tree of the dashboard, which counts as
+    // focus the dashboard holds, and nothing, or the body, once the control that held it is gone.
+    const outer = owner.activeElement;
+    if ((!outer || outer === owner.body) && !gone.isConnected) (to?.(element) ?? element).focus();
   });
 }
 

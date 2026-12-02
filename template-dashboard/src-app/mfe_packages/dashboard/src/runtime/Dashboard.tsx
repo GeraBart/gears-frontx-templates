@@ -52,11 +52,14 @@ export interface DashboardProps {
    * that throws, or returns a promise that rejects, writes one console line and changes nothing else; a new function on
    * every render re-runs no cell, and the newest one is called. A failure seen while the prop is absent or undefined is
    * kept for the first function the host passes: at most the latest one per cell or dashboard, none across a change of
-   * the root, and only while the view still shows it. The queue keeps an entry only for the dashboard the view shows
-   * now, and drops it when the failure is over: the cell shows again or leaves, a successful load replaces a failed
-   * one, or the view leaves the dashboard. A failure on screen again after a return is reported once again when the
-   * view had left for a dashboard whose load settled, which ended the showing; a return before that load settles
-   * resumes the showing kept from before, which is not reported twice. A function the host passes hears only of the
+   * the root, and none for a dashboard the view has left once the load of the dashboard it shows has settled. The
+   * queue keeps entries only while the view may still come back to them: the flush sends the entries of the dashboard
+   * the view shows now, and a load's settle drops the entries of the dashboard left. It drops an entry when the
+   * failure is over: the cell shows again or leaves, a successful load replaces a failed one, or the view leaves the
+   * dashboard and its successor's load settles. A failure on screen again after a return is reported once again when
+   * the view had left for a dashboard whose load settled, which ended the showing; a return before that load settles
+   * resumes the showing kept from before, whose kept report the queue still holds, so a host that has since passed a
+   * function hears of it once, and no showing is reported twice. A function the host passes hears only of the
    * failures the view still shows, once each; nothing is repeated after that.
    */
   onFailure?: (report: FailureReport) => void;
@@ -151,12 +154,12 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
   // while its state does.
   const onFailureNow = useRef(onFailure);
   // A failure the view saw while the host passed no `onFailure` is kept here, at most the latest one per cell or
-  // dashboard, and sent once the host passes one. The queue keeps an entry only for the dashboard the view shows now,
-  // and only while its failure stands: a change of the root keeps none, a change of the dashboard id drops the
-  // entries of the dashboard left, a cell that shows again or leaves drops its own, and a successful load that
-  // replaces a failed one drops the load's entry. A failure the view left that is on screen again after a return is
-  // kept here again, and heard of once again. A function the host passes therefore hears only of the failures the
-  // view still shows, once each.
+  // dashboard, and sent once the host passes one. The queue keeps entries for the dashboards the view may come back
+  // to before their successor's load settles: the flush sends only the entries of the dashboard the view shows now,
+  // and the load's settle drops the ones of the dashboard left. A change of the root keeps none; a cell that shows
+  // again or leaves drops its own; a successful load that replaces a failed one drops the load's entry. A failure the
+  // view left that is on screen again after a return is kept here again, and heard of once again. A function the host
+  // passes therefore hears only of the failures the view still shows, once each.
   const pendingReports = useRef(new Map<string, FailureReport>());
   useLayoutEffect(() => {
     pendingReports.current.clear();
@@ -172,16 +175,13 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
   }, []);
   useLayoutEffect(() => {
     onFailureNow.current = onFailure;
-    // A change of the dashboard id drops the entries of the dashboard left: the view no longer shows them, and a
-    // return loads that dashboard again, whose failures report then.
-    for (const [key, failure] of pendingReports.current) {
-      if (failure.dashboardId !== dashboardId) pendingReports.current.delete(key);
-    }
     // One pass per arrival of a function, in this layout effect: an entry here names a state an earlier commit put on
-    // screen and still keeps, so sending it here is still after the state is on screen. The entries are emptied here,
-    // so a later render repeats nothing.
+    // screen and still keeps, so sending it here is still after the state is on screen. Only the entries of the
+    // dashboard the view shows now go out: the ones of a dashboard the view left, whose successor's load has not
+    // settled yet, stay queued, so a return to that dashboard before the settle still reports its failure, and the
+    // settle drops them. The entries are emptied here, so a later render repeats nothing.
     if (!onFailure || pendingReports.current.size === 0) return;
-    const pending = [...pendingReports.current];
+    const pending = [...pendingReports.current].filter(([, failure]) => failure.dashboardId === dashboardId);
     for (const [key] of pending) pendingReports.current.delete(key);
     for (const [, failure] of pending) callHost('onFailure', () => onFailure(failure));
   }, [onFailure, dashboardId]);
@@ -216,10 +216,15 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
         // over, so its kept report goes, before the commit that shows the new outcome could flush it.
         if (result.ok) pendingReports.current.delete(keyOfDashboard(dashboardId));
         // The view's move to this dashboard takes effect here, at its load settle: the dashboard shown before is no
-        // longer shown, and the outcomes its dedupe marked are forgotten, so a return to it reports what it then
-        // shows on screen once again, by the normal passive effects. A return before this settle re-shows the
-        // outcome kept in the state, whose showing goes on, and is not reported twice.
+        // longer shown, so its kept reports go, and the outcomes its dedupe marked are forgotten, so a return to it
+        // reports what it then shows on screen once again, by the normal passive effects. A return before this
+        // settle re-shows the outcome kept in the state, whose showing goes on: its kept report stays queued, and the
+        // flush sends it to a host that has since passed a function, so a failure on screen is never kept from the
+        // host, and neither showing is reported twice.
         if (shownId.current !== dashboardId) {
+          for (const [key, failure] of pendingReports.current) {
+            if (failure.dashboardId !== dashboardId) pendingReports.current.delete(key);
+          }
           reportedLoad.current = undefined;
           if (shownId.current !== undefined) reportedLayouts.delete(shownId.current);
         }
@@ -464,10 +469,16 @@ function useWidget(
       run.current = undefined;
       if (runs.get(slotId) === cell) runs.delete(slotId);
       cell.leave();
-      // The slot's kept failure goes with the slot: once it has left, nothing on screen carries it.
-      forgetReport(keyOfSlot(dashboardId, widget.id, role));
     };
   }, [root, dashboardId, widget, role, failure, shared, runs, slotId, forgetReport]);
+  // The slot's kept failure goes with the slot: once it has left, nothing on screen carries it. A layout effect, so
+  // the forget runs in the mutation phase of the commit the leave happens in: the parent's flush of that commit,
+  // which the first arrival of `onFailure` can bring, must not send the report of a slot that is already gone. The
+  // keys are the ones the slot's reports carry, so a widget that changes under a slot forgets its predecessor's entry.
+  useLayoutEffect(
+    () => () => forgetReport(keyOfSlot(dashboardId, widget.id, role)),
+    [dashboardId, widget.id, role, forgetReport],
+  );
   // A kept failure of this slot is stale once the slot no longer shows it: it shows again, or a retry runs or has
   // succeeded. A layout effect, so a slot that recovers forgets before the flush of the same commit could send the
   // stale report.

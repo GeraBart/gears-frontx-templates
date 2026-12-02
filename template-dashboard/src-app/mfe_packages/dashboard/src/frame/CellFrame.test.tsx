@@ -835,6 +835,41 @@ describe('CellFrame', () => {
       expect(document.activeElement).not.toBe(card);
     });
 
+    it('leaves focus on a host-page control when the dashboard sits in a shadow root and the action that moved it there empties in one render', async () => {
+      // An action the host writes as `setActions([]); input.focus()` removes itself and moves the focus in one render.
+      // In a shadow root the tree's own activeElement is null while the input, outside the shadow tree, holds focus,
+      // so the restore must ask the document whether focus fell out at all before it takes the focus back.
+      const host = document.createElement('div');
+      const outside = document.createElement('input');
+      outside.setAttribute('aria-label', 'host input');
+      document.body.append(host, outside);
+      const mount = document.createElement('div');
+      host.attachShadow({ mode: 'open' }).append(mount);
+      const Harness = () => {
+        const [actions, setActions] = useState<CellAction[] | undefined>([
+          {
+            id: 'pin',
+            label: 'Pin',
+            onSelect: () => {
+              setActions([]);
+              outside.focus();
+            },
+          },
+        ]);
+        return <CellFrame title="Orders" state="shown" actions={actions} />;
+      };
+      const { unmount } = render(<Harness />, { container: mount });
+      try {
+        await userEvent.setup().click(within(mount).getByRole('button', { name: 'Pin' }));
+        expect(document.activeElement).toBe(outside);
+        expect((host.shadowRoot as ShadowRoot).activeElement).toBeNull();
+      } finally {
+        unmount();
+        host.remove();
+        outside.remove();
+      }
+    });
+
     it('keeps focus inside the open larger view when the browser reports the removed action as focused with nowhere to go, while the frame holds no open state', async () => {
       // The dialog opens on its own internal state: no host `onOpenChange`, no re-render of the frame when it does.
       const user = userEvent.setup();
