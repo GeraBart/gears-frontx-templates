@@ -87,7 +87,7 @@
                             "string",
                             "null"
                           ],
-                          "description": "A scatter series only (on another type, a cross-check the widget runs): what the point is, such as a repository name. On a chart of scatter series only, the tooltip shows it over the point's values. The text alternative and the data view list it in its own column. Null or absent shows none."
+                          "description": "A scatter series only (on another type, a cross-check the widget runs): what the point is, such as a repository name. On a chart of scatter series only, the tooltip shows it over the point's values. The text alternative and the data view list it in its own column. Null, absent or blank shows none."
                         }
                       }
                     }
@@ -142,7 +142,7 @@
                       "string",
                       "null"
                     ],
-                    "description": "A scatter series only (on another type, a cross-check the widget runs): what the point is, such as a repository name. On a chart of scatter series only, the tooltip shows it over the point's values. The text alternative and the data view list it in its own column. Null or absent shows none."
+                    "description": "A scatter series only (on another type, a cross-check the widget runs): what the point is, such as a repository name. On a chart of scatter series only, the tooltip shows it over the point's values. The text alternative and the data view list it in its own column. Null, absent or blank shows none."
                   }
                 }
               }
@@ -305,7 +305,7 @@
                     "auto"
                   ],
                   "default": 0,
-                  "description": "Rotation of the tick labels in degrees; a tilted axis grows to fit them, up to a third of the chart's height, past which a category label is cut. auto turns the ticks of a category axis only as far as each category needs to keep its whole label: 0, then -45, then -90; when no turn fits every label, the turn that labels more categories, -45 on a tie; a value or time axis stays level. Without it, 0."
+                  "description": "Rotation of the tick labels in degrees; a tilted axis grows to fit them, up to a third of the chart's height, past which a category label is cut. auto keeps the angle that shows the most of each category label: an angle at which every whole label fits its band wins, and past that it compares, for 0, -45 and -90, the characters of the labels each angle keeps over the bands it names (a level label by the room of its band, a turned one by its cap of a third of the chart's height), and takes the angle that keeps the most, the lower one on a tie; a value or time axis stays level. Without it, 0."
                 }
               }
             },
@@ -376,7 +376,7 @@
                 "total"
               ],
               "default": "segments",
-              "description": "What a value label of a stacked bar shows: segments, each segment's value at its end; total, one label per stack, the sum of the delivered values of its bars at that x, at the end of the stack. A bar outside any stack writes its own value either way, and value_labels decides whether labels show. Without it, segments."
+              "description": "What a value label of a stacked bar shows: segments, each segment's value at its end; total, one label per stack, the sum of the delivered values of its bars at that x, at the drawn end of the stack, the bar whose end Recharts stacks the stack out to. A bar outside any stack writes its own value either way, and value_labels decides whether labels show. Without it, segments."
             },
             "max_bar_width": {
               "type": "integer",

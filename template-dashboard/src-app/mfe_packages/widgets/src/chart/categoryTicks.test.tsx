@@ -153,6 +153,31 @@ describe('cartesian_chart tick_angle auto', () => {
     expect(ticksOf(container, 'x')).toEqual(names.filter((_, index) => index % 2 === 0));
   });
 
+  // Once a level label is cut, level can still keep more of it than a turn does: a turned label is capped at a third
+  // of the chart's height, about 19 characters at 320 px, so the old rule, which turned as soon as a level label was
+  // cut, showed less of every name.
+  it.each<[string, number, number]>([
+    ['one name of 120 characters', 1, 120],
+    ['three names of 60 characters', 3, 60],
+    ['four names of 25 characters', 4, 25],
+  ])('keeps the ticks level when level keeps more of the label than a turn does: %s', (_case, count, chars) => {
+    const names = Array.from({ length: count }, (_, index) => `category-${String(index + 1).padStart(2, '0')}-`.padEnd(chars, 'x'));
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    expect(new Set(anglesOf(container))).toEqual(new Set(['0']));
+    // Each label keeps more than the characters a label turned 45° is cut to at this height.
+    for (const tick of ticksOf(container, 'x')) expect(tick.length, `should keep more than a turned label: ${tick}`).toBeGreaterThan(19);
+  });
+
+  it('turns to -45 when a turn keeps more of the labels than level does, and labels each bar with its cut length', () => {
+    // 22 names of 40 characters: level cuts each label to 7 characters on every other band, a -45 label keeps 18
+    // characters and its ellipsis on all of them, with the first one's cut length for the room left of it.
+    const names = Array.from({ length: 22 }, (_, index) => `integration-test-category-${String(index + 1).padStart(2, '0')}-xxxxxxxxxxx`);
+    expect(names.every((name) => name.length === 40)).toBe(true);
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    expect(new Set(anglesOf(container))).toEqual(new Set(['-45']));
+    for (const tick of ticksOf(container, 'x')) expect(tick.length, `should be cut to the turned cap: ${tick}`).toBe(19);
+  });
+
   it('labels each bar at -45 when a long first name takes only the room it needs and leaves each band wide enough', () => {
     // 26 bands of about 21.5 px: a label turned 45° needs 21.2 px.
     const names = ['synthetic-suite-01', ...Array.from({ length: 25 }, (_, index) => `name-${String(index + 2).padStart(2, '0')}`)];

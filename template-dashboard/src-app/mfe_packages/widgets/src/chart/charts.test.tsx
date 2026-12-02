@@ -156,6 +156,33 @@ describe('cartesian_chart', () => {
     expect(labelLeft, `first tick label ${first.textContent}`).toBeGreaterThanOrEqual(0);
   });
 
+  it('counts no null-x point as the leftmost one when keeping room left of a turned first label', () => {
+    // Number(null) is 0, below any epoch after 1970, so a point with a null x would win the reduce and its empty
+    // text would measure no room, running the leftmost date off the chart's left edge.
+    const points = (withNull: boolean): CartesianData => ({
+      series: [
+        {
+          name: 'a',
+          points: [
+            { x: '2026-11-09T10:00:00Z', y: 2 },
+            { x: '2026-11-12T10:00:00Z', y: 3 },
+            { x: '2026-11-15T10:00:00Z', y: 4 },
+            ...(withNull ? [{ x: null, y: 4 }] : []),
+          ],
+        },
+      ],
+    });
+    const plotLeft = (withNull: boolean) => {
+      const { container, unmount } = render(
+        <CartesianChart payload={{ render: { x_axis: { type: 'time', tick_angle: -45 }, series: [{ name: 'a', type: 'scatter' }] }, data: points(withNull) }} />,
+      );
+      const left = Number(container.querySelector('clipPath rect')?.getAttribute('x'));
+      unmount();
+      return left;
+    };
+    expect(plotLeft(true)).toBe(plotLeft(false));
+  });
+
   it('draws the series in the kit chart and offers a named text alternative of the values', () => {
     const { container } = render(<CartesianChart payload={{ render: RENDER, data: DATA }} label="Orders per day" />);
     expect(container.querySelector('[data-chart]')).not.toBeNull();
@@ -531,6 +558,17 @@ describe('cartesian_chart', () => {
     expect(ticks).toEqual(expected);
   });
 
+  // `decimals` 0 is a cap of no fraction digits like `max_decimals` 0, and gets its whole ticks: without them the
+  // compact ticks of 0 to 2000 read 0 500 1K 2K 2K, 1,500 and 2,000 rounded onto one label.
+  it('keeps the whole value ticks of decimals 0 distinct, as max_decimals 0 does', () => {
+    const data: CartesianData = { series: [{ name: 'Runs', points: [{ x: 'Mon', y: 0 }, { x: 'Tue', y: 2000 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Runs', type: 'bar' }] }, value_format: { value_type: 'number', decimals: 0 }, data }} label="Runs" />);
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+    for (const tick of ticks) expect(tick, `${tick} names a whole number`).toMatch(/^-?[\d,]+$/);
+  });
+
   // 0 to 2000 and 0 to 3000 take five whole ticks that compact notation rounds to the same thousand (2K twice), which
   // the whole-tick promise of `max_decimals` 0 rules out: no two labels round to one number.
   it.each<[string, CartesianRender, CartesianSeriesData]>([
@@ -584,10 +622,73 @@ describe('cartesian_chart', () => {
     expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
   });
 
+  // A compound duration in ms writes anything from 1 s up in whole seconds, the coarsest part it shows, so once the
+  // span reaches a second its whole ticks are whole seconds: whole milliseconds step two ticks onto one label
+  // (0..2000 ms read 0ms 500ms 1s 2s 2s). Below a second the ticks stay whole milliseconds.
+  it.each([2000, 3000])('ticks a compound duration in ms in whole seconds over 0 to %i ms, so no label repeats', (ms) => {
+    const data: CartesianData = { series: [{ name: 'Latency', points: [{ x: 'Mon', y: ms }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Latency', type: 'bar' }] }, value_format: { value_type: 'duration', unit: 'ms', compound: true }, data }} label="Latency" />);
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+    // The ticks stand in whole seconds: a 500 ms step would name a second twice.
+    expect(ticks.some((tick) => /^[0-9]+s$/.test(tick)), ticks.join(' ')).toBe(true);
+  });
+
+  it('ticks a value x axis of a compound duration in ms in whole seconds once the span reaches one', () => {
+    const data: CartesianData = { series: [{ name: 'Runs', points: [{ x: 0, y: 1 }, { x: 2000, y: 2 }] }] };
+    const { container } = render(
+      <CartesianChart payload={{ render: { x_axis: { type: 'value', value_format: { value_type: 'duration', unit: 'ms', compound: true } }, series: [{ name: 'Runs', type: 'scatter' }] }, data }} />,
+    );
+    const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+  });
+
+  // A whole-second tick can stand past the data: getNiceTickValues over 0..2400 ms in seconds takes 0, 1 s, 2 s and
+  // 3 s, and 3 s is past the highest value. Recharts 3.10.1 keeps every drawn tick inside the plot all the same: on
+  // the primary axis the explicit ticks are its domain (a number axis with explicit ticks and no domain takes their
+  // extent, and the ticks cover the data, so the first and last point stay inside it), and on a value x axis, whose
+  // domain the ticks do not set, the overhanging last tick's label is pulled back to the plot's edge. The place of a
+  // label along its axis is the one coordinate the axis positions it by, so a tick inside the plot keeps that place
+  // between the plot's edges, and the guard here is that no drawn label leaves them and no two labels share a text.
+  const plotOf = (container: HTMLElement) => {
+    const rect = container.querySelector('clipPath rect');
+    const left = Number(rect?.getAttribute('x'));
+    const top = Number(rect?.getAttribute('y'));
+    return { left, top, right: left + Number(rect?.getAttribute('width')), bottom: top + Number(rect?.getAttribute('height')) };
+  };
+  it.each<[string, 'xAxis' | 'yAxis', CartesianRender, CartesianData]>([
+    ['the primary y axis with bars', 'yAxis', { series: [{ name: 'Latency', type: 'bar' }] }, { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2400 }] }] }],
+    ['the y axis of a scatter', 'yAxis', { x_axis: { type: 'value' }, series: [{ name: 'Latency', type: 'scatter' }] }, { series: [{ name: 'Latency', points: [{ x: 1, y: 0 }, { x: 2, y: 2400 }] }] }],
+    ['the value x axis of a scatter', 'xAxis', { x_axis: { type: 'value', value_format: { value_type: 'duration', unit: 'ms', compound: true } }, series: [{ name: 'Runs', type: 'scatter' }] }, { series: [{ name: 'Runs', points: [{ x: 0, y: 1 }, { x: 2400, y: 2 }] }] }],
+    ['the value x axis of a composed chart', 'xAxis', { x_axis: { type: 'value', value_format: { value_type: 'duration', unit: 'ms', compound: true } }, series: [{ name: 'Runs', type: 'line' }] }, { series: [{ name: 'Runs', points: [{ x: 0, y: 1 }, { x: 2400, y: 2 }] }] }],
+  ])('keeps every whole-second tick of 0 to 2400 ms inside the plot on %s', (_, axisName, options, data) => {
+    const { container } = render(
+      <CartesianChart
+        payload={{ render: options, ...(axisName === 'yAxis' ? { value_format: { value_type: 'duration', unit: 'ms', compound: true } as ValueFormat } : {}), data }} label="Latency"
+      />,
+    );
+    const plot = plotOf(container);
+    const places = [...container.querySelectorAll(`.recharts-${axisName}-tick-labels .recharts-cartesian-axis-tick-value`)].map((tick) => ({
+      text: tick.textContent ?? '',
+      along: axisName === 'yAxis' ? Number(tick.getAttribute('y')) : Number(tick.getAttribute('x')),
+    }));
+    expect(places.length, places.map((place) => place.text).join(' ')).toBeGreaterThan(1);
+    expect(new Set(places.map((place) => place.text)).size, places.map((place) => place.text).join(' ')).toBe(places.length);
+    const low = axisName === 'yAxis' ? plot.top : plot.left;
+    const high = axisName === 'yAxis' ? plot.bottom : plot.right;
+    for (const place of places) {
+      expect(place.along, `${place.text} at ${place.along} is inside ${low} to ${high}`).toBeGreaterThanOrEqual(low);
+      expect(place.along, `${place.text} at ${place.along} is inside ${low} to ${high}`).toBeLessThanOrEqual(high);
+    }
+  });
+
   // A fractional x tick rounds onto a neighbour's label under a format that shows whole values only: x 7 to 9 drew
   // 7, 8, 8, 9, 9. The value x axis takes the whole-tick path of the y axis for such a format.
   it.each<[string, NonNullable<CartesianRender['x_axis']>['value_format'], number[]]>([
     ['max_decimals 0', { value_type: 'number', max_decimals: 0 }, [7, 9]],
+    ['decimals 0', { value_type: 'number', decimals: 0 }, [7, 9]],
     ['a compound duration', { value_type: 'duration', unit: 's', compound: true }, [0, 2]],
   ])('draws whole x ticks on a value axis for a format of %s', (_case, value_format, [low, high]) => {
     const data: CartesianData = { series: [{ name: 'Runs', points: [low, high].map((x) => ({ x, y: 1 })) }] };

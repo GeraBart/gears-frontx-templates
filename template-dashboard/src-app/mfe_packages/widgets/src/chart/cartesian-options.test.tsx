@@ -708,6 +708,17 @@ describe('cartesian_chart point labels', () => {
     expect(again.container.querySelector('.recharts-tooltip-wrapper > div')?.children).toHaveLength(1);
   });
 
+  it('gives an empty point label no label column and no tooltip header', async () => {
+    // An empty string is no label, as a blank name is no name: it adds neither a Label column nor a tooltip header.
+    const data: CartesianData = {
+      series: [{ name: 'Repos', points: [{ x: '2026-11-01', y: 10, size: 400, label: '' }, { x: '2026-11-02', y: 20, size: 100, label: '' }] }],
+    };
+    const { container } = render(<CartesianChart payload={{ render: RENDER, data }} label="Repos" />);
+    expect(within(alternative('Repos')).getAllByRole('columnheader', { hidden: true }).map((cell) => cell.textContent)).toEqual(['Series', 'x', 'y', 'Contributors']);
+    expect(await tooltipAt(container, 0)).toMatch(/^x/);
+    expect(container.querySelector('.recharts-tooltip-wrapper > div')?.children).toHaveLength(1);
+  });
+
   it('lists the labels of long-form points as those of the series form', () => {
     const points = REPOS.series![0].points.map((point) => ({ ...point, series: 'Repos' }));
     render(<CartesianChart payload={{ render: RENDER, data: { points } }} label="Long form" />);
@@ -775,6 +786,50 @@ describe('cartesian_chart stack totals', () => {
       expect(labels[index].x, `centred on stack ${index}`).toBeLessThan(stack.right);
       expect(labels[index].y, `over stack ${index}`).toBeLessThanOrEqual(stack.top);
     });
+  });
+
+  // The options of a two-bar stack, whichever way its bars point.
+  const pairStacked = (): CartesianSeriesOption[] => [
+    { name: 'a', type: 'bar', stack_group: 'runs' },
+    { name: 'b', type: 'bar', stack_group: 'runs' },
+  ];
+
+  it('writes the total at the drawn end of a stack whose last bar points the other way', () => {
+    // a draws 0 to 5 and b runs from 5 down to 2: the stack's drawn end is 5, and the total stands there, not at b's
+    // own end of 2, inside a's bar.
+    const data: CartesianData = { series: [{ name: 'a', points: [{ x: 'Mon', y: 5 }] }, { name: 'b', points: [{ x: 'Mon', y: -3 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: pairStacked(), value_labels: 'always', stack_labels: 'total' }, data }} />);
+    const [label] = labelsOf(container);
+    expect(label.text).toBe('2');
+    const stack = stacksOf(container)[0];
+    expect(label.x, 'centred on the stack').toBeGreaterThan(stack.left);
+    expect(label.x, 'centred on the stack').toBeLessThan(stack.right);
+    expect(label.y, `at the drawn end of the stack (${stack.top})`).toBeLessThanOrEqual(stack.top);
+  });
+
+  it('writes the total right of the drawn end of such a stack on a horizontal chart', () => {
+    const data: CartesianData = { series: [{ name: 'a', points: [{ x: 'Mon', y: 5 }] }, { name: 'b', points: [{ x: 'Mon', y: -3 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: pairStacked(), value_labels: 'always', stack_labels: 'total' }, data }} />);
+    const [label] = labelsOf(container);
+    expect(label.text).toBe('2');
+    const stack = stacksOf(container)[0];
+    expect(label.x, `at the drawn end of the stack (${stack.right})`).toBeGreaterThanOrEqual(stack.right);
+  });
+
+  it('keeps the total at the drawn end when the stack ends in the direction of its sum', () => {
+    // a draws -3 to 0 and b runs up to 2: the drawn end is 2, b's own end. a draws 0 to 5 and b runs down to -3: the
+    // drawn end is -3, b's own end.
+    const rising: CartesianData = { series: [{ name: 'a', points: [{ x: 'Mon', y: -3 }] }, { name: 'b', points: [{ x: 'Mon', y: 5 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: pairStacked(), value_labels: 'always', stack_labels: 'total' }, data: rising }} />);
+    const [up] = labelsOf(container);
+    expect(up.text).toBe('2');
+    expect(up.y, `at the drawn end of the stack (${stacksOf(container)[0].top})`).toBeLessThanOrEqual(stacksOf(container)[0].top);
+    cleanup();
+    const falling: CartesianData = { series: [{ name: 'a', points: [{ x: 'Mon', y: 5 }] }, { name: 'b', points: [{ x: 'Mon', y: -8 }] }] };
+    const { container: down } = render(<CartesianChart payload={{ render: { series: pairStacked(), value_labels: 'always', stack_labels: 'total' }, data: falling }} />);
+    const [below] = labelsOf(down);
+    expect(below.text).toBe('-3');
+    expect(below.y, `at the drawn end of the stack (${stacksOf(down)[0].bottom})`).toBeGreaterThanOrEqual(stacksOf(down)[0].bottom);
   });
 
   it('writes the totals right of the stacks on a horizontal chart', () => {
