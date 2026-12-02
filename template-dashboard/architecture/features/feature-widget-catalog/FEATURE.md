@@ -1,6 +1,6 @@
 ---
 status: accepted
-version: 2
+version: 1
 date: 2026-10-31
 description: "Feature: the widget catalog: the 15 v1 widget types, each with its render type and data shape, the rendering rules, markdown safety, and the grid's client-side sort and page."
 ---
@@ -284,7 +284,7 @@ The pie, the radar, the waterfall and the feed widgets run this check themselves
 
 The system **MUST** ship 15 widget types, each a closed derived GTS type with `unevaluatedProperties: false`, setting `entry` and (for data widgets) `data_type`, with `render` of its own render type: `summary_card`, `metric_card`, `ranked_list_card`, `progress_list_card`, `radial_progress`, `grid`, `cartesian_chart`, `pie_chart`, `radar_chart`, `treemap_chart`, `waterfall_chart`, `activity_feed`, `funnel_chart`, `heatmap` (derived from `data_widget`), and `markdown_card` (derived from the widget base, forbidding `data`, carrying its text in `render`).
 
-Each widget type has one FrontX MFE entry, a plain `entry_mf` instance with `actions` [`render_widget`] and `domainActions` []; it carries no `manifest`, `exposedModule` or `exposeAssets` field: the bundle's manifest binds the entry through its `exposes` record. The full entry instances and the entry id table are in [MFE entries](#mfe-entries).
+Each widget type has one FrontX MFE entry, a plain `entry_mf` instance with `actions` [`render_widget`] and `domainActions` []; the bundle's manifest binds the entry through its `exposes` record. The full entry instances and the entry id table are in [MFE entries](#mfe-entries).
 
 **Implements**: `cpt-frontx-dashboard-fr-widget-catalog`, `cpt-frontx-dashboard-usecase-add-fix-widget`.
 
@@ -383,7 +383,7 @@ Every schema is a full JSON block with `$schema` `https://json-schema.org/draft/
 
 ### MFE entries
 
-One `entry_mf` instance per widget type, each in its own widget bundle (`widgets/bundles/<widget_type>/mfe.json`). Each entry has `actions` [`render_widget`], `domainActions` [], and `requiredProperties` (theme and language). The entry carries no `manifest`, `exposedModule` or `exposeAssets` field; the bundle's manifest `gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.<widget_type>.v1` binds it through `exposes["./<widget_type>"].entries`, written from the bundle's `mfe.json` `exposes` build config.
+One `entry_mf` instance per widget type, each in its own widget bundle (`widgets/bundles/<widget_type>/mfe.json`). Each entry has `actions` [`render_widget`], `domainActions` [], and `requiredProperties` (theme and language). The bundle's manifest `gts.frontx.mfes.mfe.mf_manifest.v1~frontx.dashboard.widgets.<widget_type>.v1` binds it through `exposes["./<widget_type>"].entries`, written from the bundle's `mfe.json` `exposes` build config.
 
 **Entry instances:**
 
