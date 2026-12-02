@@ -51,10 +51,13 @@ export interface DashboardProps {
    * a failed `refresh` are not reported. The report's `message` may quote answer data (see `FailureReport`). A call
    * that throws, or returns a promise that rejects, writes one console line and changes nothing else; a new function on
    * every render re-runs no cell, and the newest one is called. A failure seen while the prop is absent or undefined is
-   * kept for the first function the host passes: at most the latest one per cell or dashboard, and none across a change
-   * of the root. A change of the dashboard id keeps the failures of each dashboard, and a function the host passes hears
-   * of the ones of the dashboard the view then shows, so a return to a dashboard whose failure is still on screen hears
-   * of it; nothing is repeated after that.
+   * kept for the first function the host passes: at most the latest one per cell or dashboard, none across a change of
+   * the root, and only while the view still shows it. The queue keeps an entry only for the dashboard the view shows
+   * now, and drops it when the failure is over: the cell shows again or leaves, a successful load replaces a failed
+   * one, or the view leaves the dashboard. A failure on screen again after a return is reported once again when the
+   * view had left for a dashboard whose load settled, which ended the showing; a return before that load settles
+   * resumes the showing kept from before, which is not reported twice. A function the host passes hears only of the
+   * failures the view still shows, once each; nothing is repeated after that.
    */
   onFailure?: (report: FailureReport) => void;
   /**
@@ -90,8 +93,15 @@ export interface CellActionTarget {
 /** Hands a failure to the host's `onFailure`, when it gave one, through `callHost`. */
 type Report = (failure: FailureReport) => void;
 
+/** Forgets one queued report by its key: the failure it names is over, or the view no longer shows it. */
+type ForgetReport = (key: string) => void;
+
+/** What identifies one cell or larger view in the pending queue: its slot, so a repeated failure keeps only its latest report. */
+const keyOfSlot = (dashboardId: string, widgetId: string, role: Role) => `cell ${dashboardId} ${widgetId} ${role}`;
+/** What identifies a dashboard's own failure (its load, its type or its layout check) in the pending queue. */
+const keyOfDashboard = (dashboardId: string) => `dashboard ${dashboardId}`;
 /** What identifies a failure in the pending queue: the cell or the dashboard it names, so a repeated failure keeps only its latest report. */
-const keyOfReport = (failure: FailureReport) => (failure.scope === 'cell' ? `cell ${failure.dashboardId} ${failure.widgetId} ${failure.role}` : `dashboard ${failure.dashboardId}`);
+const keyOfReport = (failure: FailureReport) => (failure.scope === 'cell' ? keyOfSlot(failure.dashboardId, failure.widgetId, failure.role) : keyOfDashboard(failure.dashboardId));
 
 /** Reports a failed layout check of one loaded outcome, once for that outcome. */
 type ReportLayout = (loaded: LoadOutcome, dashboardId: string, message: string) => void;
@@ -126,30 +136,52 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
   const [outcome, setOutcome] = useState<{ id: string; outcome: LoadOutcome }>();
   const [container, setContainer] = useState<HTMLElement | null>(null);
   const previous = useRef<string | undefined>(undefined);
+  // The dashboard whose outcome the state keeps and shows: the dedupe of a dashboard's own failures forgets it when
+  // this moves to another dashboard, at that dashboard's load settle.
+  const shownId = useRef<string | undefined>(undefined);
   // A refresh of the root that read new definitions loads the dashboard again; the one drawn stays until it settles.
   const subscribe = useCallback((listener: () => void) => root.subscribe(listener), [root]);
   const getVersion = useCallback(() => root.version, [root]);
   // The same getter on a server render: the version is a plain counter.
   const version = useSyncExternalStore(subscribe, getVersion, getVersion);
   // Read through a ref: a new function on every render re-runs nothing, and the newest one is called. Set in a layout
-  // effect, so a render React drops leaves no callback that never committed; every report runs in a passive effect,
-  // after the layout effects of its commit.
+  // effect, so a render React drops leaves no callback that never committed. A new failure reports from the passive
+  // effect that saw its state on screen; the flush of the reports kept from before runs in the layout effect below,
+  // which is still after the earlier commit that put those states on screen, since an entry sits in the queue only
+  // while its state does.
   const onFailureNow = useRef(onFailure);
   // A failure the view saw while the host passed no `onFailure` is kept here, at most the latest one per cell or
-  // dashboard, and sent once the host passes one. A change of the root keeps none; a change of the dashboard id keeps
-  // the failures of each dashboard, and a function the host passes hears of the ones of the dashboard the view then
-  // shows, so a return to a dashboard whose failure is still on screen hears of it (the root kept its loaded outcome,
-  // and its report is not sent twice), while a dashboard the view has left stays silent.
+  // dashboard, and sent once the host passes one. The queue keeps an entry only for the dashboard the view shows now,
+  // and only while its failure stands: a change of the root keeps none, a change of the dashboard id drops the
+  // entries of the dashboard left, a cell that shows again or leaves drops its own, and a successful load that
+  // replaces a failed one drops the load's entry. A failure the view left that is on screen again after a return is
+  // kept here again, and heard of once again. A function the host passes therefore hears only of the failures the
+  // view still shows, once each.
   const pendingReports = useRef(new Map<string, FailureReport>());
   useLayoutEffect(() => {
     pendingReports.current.clear();
+    // A change of the root keeps nothing of the root before: the kept reports go, and the outcomes its dedupe marked
+    // are forgotten, so what the new root shows reports under it alone.
+    reportedLoad.current = undefined;
+    reportedLayouts.clear();
+    shownId.current = undefined;
   }, [root]);
+  // Read in the cells: a slot forgets its own kept failure when it no longer shows it or when it leaves.
+  const forgetReport = useCallback<ForgetReport>((key) => {
+    pendingReports.current.delete(key);
+  }, []);
   useLayoutEffect(() => {
     onFailureNow.current = onFailure;
-    // One pass per arrival of a function: the entries of the dashboard the view shows are emptied here, so a later
-    // render repeats nothing, and the entries of other dashboards stay for a return to them.
+    // A change of the dashboard id drops the entries of the dashboard left: the view no longer shows them, and a
+    // return loads that dashboard again, whose failures report then.
+    for (const [key, failure] of pendingReports.current) {
+      if (failure.dashboardId !== dashboardId) pendingReports.current.delete(key);
+    }
+    // One pass per arrival of a function, in this layout effect: an entry here names a state an earlier commit put on
+    // screen and still keeps, so sending it here is still after the state is on screen. The entries are emptied here,
+    // so a later render repeats nothing.
     if (!onFailure || pendingReports.current.size === 0) return;
-    const pending = [...pendingReports.current].filter(([, failure]) => failure.dashboardId === dashboardId);
+    const pending = [...pendingReports.current];
     for (const [key] of pending) pendingReports.current.delete(key);
     for (const [, failure] of pending) callHost('onFailure', () => onFailure(failure));
   }, [onFailure, dashboardId]);
@@ -178,7 +210,22 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
         console.error(`[dashboard] ${message}`);
         return { ok: false, failure: { kind: 'unknown', message } };
       })
-      .then((result) => current && setOutcome({ id: dashboardId, outcome: result }));
+      .then((result) => {
+        if (!current) return;
+        // A successful load replaces a failed one (a refresh that fixes a failed load): the failure it replaces is
+        // over, so its kept report goes, before the commit that shows the new outcome could flush it.
+        if (result.ok) pendingReports.current.delete(keyOfDashboard(dashboardId));
+        // The view's move to this dashboard takes effect here, at its load settle: the dashboard shown before is no
+        // longer shown, and the outcomes its dedupe marked are forgotten, so a return to it reports what it then
+        // shows on screen once again, by the normal passive effects. A return before this settle re-shows the
+        // outcome kept in the state, whose showing goes on, and is not reported twice.
+        if (shownId.current !== dashboardId) {
+          reportedLoad.current = undefined;
+          if (shownId.current !== undefined) reportedLayouts.delete(shownId.current);
+        }
+        shownId.current = dashboardId;
+        setOutcome({ id: dashboardId, outcome: result });
+      });
     // A new dashboard id unregisters the generated extensions of the one before; leaving keeps them for a return.
     if (previous.current !== undefined && previous.current !== dashboardId) void root.release(previous.current);
     previous.current = dashboardId;
@@ -195,20 +242,29 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
     if (loaded?.ok) void root.prune(dashboardId, loaded.dashboard);
   }, [root, dashboardId, loaded]);
   // Each failed load is a new outcome, reported once it shows. An outcome kept from before shows again when the host
-  // returns to its id while the load in between has not settled: it was reported then, and is not again.
+  // returns to its id while the load in between has not settled: it was reported then, and is not again; the dedupe
+  // forgets a dashboard's outcome only when the view has shown another dashboard since, at that dashboard's load
+  // settle (in the load effect above), so a return after it reports the failure on screen once again.
   const reportedLoad = useRef<LoadOutcome | undefined>(undefined);
   useEffect(() => {
     if (!loaded || loaded.ok || !loaded.failure || reportedLoad.current === loaded) return;
     reportedLoad.current = loaded;
     report({ scope: 'dashboard', kind: loaded.failure.kind, dashboardId, message: loaded.failure.message });
   }, [loaded, dashboardId, report]);
-  // A failed layout check is reported once per loaded outcome. The loaded dashboard mounts again, with a new area, when
-  // the host returns to its id while the load in between has not settled, and the same outcome fails the same check.
-  const [reportedLayouts] = useState(() => new WeakSet<LoadOutcome>());
+  // A failed layout check is reported once per loaded outcome, per dashboard the view shows. The loaded dashboard
+  // mounts again, with a new area, when the host returns to its id while the load in between has not settled, and the
+  // same outcome fails the same check, which is not reported again; once the view has shown another dashboard, the
+  // outcome is forgotten (at that dashboard's load settle) and a return reports the failed check once again.
+  const [reportedLayouts] = useState(() => new Map<string, WeakSet<LoadOutcome>>());
   const reportLayout = useCallback<ReportLayout>(
     (failed, failedId, message) => {
-      if (reportedLayouts.has(failed)) return;
-      reportedLayouts.add(failed);
+      let marked = reportedLayouts.get(failedId);
+      if (marked === undefined) {
+        marked = new WeakSet();
+        reportedLayouts.set(failedId, marked);
+      }
+      if (marked.has(failed)) return;
+      marked.add(failed);
       report({ scope: 'dashboard', kind: 'dashboard', dashboardId: failedId, message });
     },
     [reportedLayouts, report],
@@ -228,6 +284,7 @@ export function Dashboard({ root, dashboardId, theme, language, texts, variables
           container={overlayContainer ?? container}
           values={variables}
           report={report}
+          forgetReport={forgetReport}
           reportLayout={reportLayout}
           cellActions={cellActions}
         />
@@ -247,6 +304,7 @@ function LoadedDashboard({
   container,
   values: given,
   report,
+  forgetReport,
   reportLayout,
   cellActions,
 }: {
@@ -258,6 +316,7 @@ function LoadedDashboard({
   container: HTMLElement | null;
   values?: VariableValues;
   report: Report;
+  forgetReport: ForgetReport;
   reportLayout: ReportLayout;
   cellActions: DashboardProps['cellActions'];
 }) {
@@ -315,7 +374,7 @@ function LoadedDashboard({
       onLayoutFailure={layoutFailed}
       texts={texts ?? DEFAULT_DASHBOARD_TEXTS}
       renderCell={(cell, index) => (
-        <Cell root={root} dashboardId={dashboardId} cell={cell} index={index} failed={loaded.failed} shared={shared} values={current} texts={frameTexts} container={container} runs={runs} retry={retry} layout={loaded.dashboard.layout} report={report} cellActions={cellActions} />
+        <Cell root={root} dashboardId={dashboardId} cell={cell} index={index} failed={loaded.failed} shared={shared} values={current} texts={frameTexts} container={container} runs={runs} retry={retry} layout={loaded.dashboard.layout} report={report} forgetReport={forgetReport} cellActions={cellActions} />
       )}
     />
   );
@@ -372,6 +431,7 @@ function useWidget(
   runs: Map<string, CellRun>,
   slotId: string,
   report: Report,
+  forgetReport: ForgetReport,
 ) {
   const [state, setState] = useState<CellState | 'placing'>('loading');
   // True while the cannot-be-shown state came from a failed data request: the frame then offers a retry.
@@ -404,8 +464,16 @@ function useWidget(
       run.current = undefined;
       if (runs.get(slotId) === cell) runs.delete(slotId);
       cell.leave();
+      // The slot's kept failure goes with the slot: once it has left, nothing on screen carries it.
+      forgetReport(keyOfSlot(dashboardId, widget.id, role));
     };
-  }, [root, dashboardId, widget, role, failure, shared, runs, slotId]);
+  }, [root, dashboardId, widget, role, failure, shared, runs, slotId, forgetReport]);
+  // A kept failure of this slot is stale once the slot no longer shows it: it shows again, or a retry runs or has
+  // succeeded. A layout effect, so a slot that recovers forgets before the flush of the same commit could send the
+  // stale report.
+  useLayoutEffect(() => {
+    if (state !== 'cannot-be-shown') forgetReport(keyOfSlot(dashboardId, widget.id, role));
+  }, [state, dashboardId, widget, role, forgetReport]);
   // The host hears of a failure once it is on screen, once per failure (each is a new object); a cell that left, or
   // turned to loading first, reports nothing.
   useEffect(() => {
@@ -457,6 +525,7 @@ function Cell({
   retry,
   layout,
   report,
+  forgetReport,
   cellActions,
 }: {
   root: DashboardRoot;
@@ -473,9 +542,10 @@ function Cell({
   runs: Map<string, CellRun>;
   retry: (slotId: string) => void;
   report: Report;
+  forgetReport: ForgetReport;
   cellActions: DashboardProps['cellActions'];
 }) {
-  const { state, slot, retryable } = useWidget(root, dashboardId, cell.widget, 'cell', failed.get(slotOf(index, 'cell')), shared, values, runs, slotOf(index, 'cell'), report);
+  const { state, slot, retryable } = useWidget(root, dashboardId, cell.widget, 'cell', failed.get(slotOf(index, 'cell')), shared, values, runs, slotOf(index, 'cell'), report, forgetReport);
   const [open, setOpen] = useState(false);
   // What the open larger view shows, for the host's actions on it.
   const [largerState, setLargerState] = useState<CellState>('loading');
@@ -523,6 +593,7 @@ function Cell({
                   slotId={slotOf(index, 'larger_view')}
                   retry={retry}
                   report={report}
+                  forgetReport={forgetReport}
                   onState={setLargerState}
                 />
               ) : null,
@@ -551,6 +622,7 @@ function LargerView({
   slotId,
   retry,
   report,
+  forgetReport,
   onState,
 }: {
   root: DashboardRoot;
@@ -566,10 +638,11 @@ function LargerView({
   slotId: string;
   retry: (slotId: string) => void;
   report: Report;
+  forgetReport: ForgetReport;
   /** Told what the larger view shows, for the host's actions on it. */
   onState: (state: CellState) => void;
 }) {
-  const { state, slot, retryable } = useWidget(root, dashboardId, widget, 'larger_view', failure, shared, values, runs, slotId, report);
+  const { state, slot, retryable } = useWidget(root, dashboardId, widget, 'larger_view', failure, shared, values, runs, slotId, report, forgetReport);
   const shown = state === 'placing' ? 'shown' : state;
   const asked = targetStateOf(state);
   // A layout effect, so the relay lands before paint: the header's actions must not describe a body that is no longer displayed.

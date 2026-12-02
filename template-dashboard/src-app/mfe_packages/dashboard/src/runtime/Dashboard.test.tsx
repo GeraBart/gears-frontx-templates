@@ -2958,6 +2958,21 @@ const fileWith = (cells: unknown[], requests?: Record<string, unknown>): ServedF
   instances: [...DEMO_SERVED_FILE.instances, { id: REPORTED_ID, title: 'Reported', ...(requests ? { requests } : {}), layout: { cells: [heading, ...cells] } }],
 });
 
+/** A second dashboard of its own, in the same file: a heading cell, then the given cells. */
+const SECOND_ID = 'gts.frontx.dashboard.dashboard.dashboard.v1~4a5b6c7d-8e9f-4a0b-9c1d-2e3f4a5b6c72';
+/** Dashboard ids the served file has no dashboard for, two of them. */
+const MISSING_A = 'gts.frontx.dashboard.dashboard.dashboard.v1~00000000-0000-4000-8000-000000000000';
+const MISSING_B = 'gts.frontx.dashboard.dashboard.dashboard.v1~00000000-0000-4000-8000-000000000001';
+/** The served file with two dashboards of its own: the reported one, then the second one, each a heading plus the given cells. */
+const fileWithTwo = (cells: unknown[], second: unknown[]): ServedFile => ({
+  ...DEMO_SERVED_FILE,
+  instances: [
+    ...DEMO_SERVED_FILE.instances,
+    { id: REPORTED_ID, title: 'Reported', layout: { cells: [heading, ...cells] } },
+    { id: SECOND_ID, title: 'Second', layout: { cells: [heading, ...second] } },
+  ],
+});
+
 // The host hears of every failure the viewer sees, once, after it shows; the viewer sees what they saw without it.
 describe('failure reports to the host', () => {
   const CANNOT = 'This widget cannot be shown';
@@ -3222,6 +3237,158 @@ describe('failure reports to the host', () => {
     rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={() => undefined} />);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(reports).toHaveLength(1);
+  }, 15_000);
+
+  it('sends one report for the load failure of the dashboard it returns to once the host passes onFailure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onScreen, onFailure } = recorder();
+    const { rerender, root, container } = show(createMockHost({ delayMs: 0, file: fileWithTwo([], []) }), { dashboardId: MISSING_A });
+    await screen.findByText(DASHBOARD_CANNOT, undefined, { timeout: 5000 });
+    expect(reports).toEqual([]);
+    // To the second dashboard, which settles: the queue keeps entries only for the dashboard the view shows.
+    rerender(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" />);
+    await waitFor(() => expect(shadowTexts(container).filter((text) => text.startsWith('theme light'))).toHaveLength(1), { timeout: 5000 });
+    // Back to the first missing id: it loads again, fails again, and the host hears of that once, on screen.
+    rerender(<Dashboard root={root} dashboardId={MISSING_A} theme="light" language="en" />);
+    await screen.findByText(DASHBOARD_CANNOT, undefined, { timeout: 5000 });
+    rerender(<Dashboard root={root} dashboardId={MISSING_A} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(reports).toHaveLength(1), { timeout: 5000 });
+    expect(reports).toEqual([{ scope: 'dashboard', kind: 'dashboard', dashboardId: MISSING_A, message: expect.stringContaining('no dashboard') }]);
+    expect(onScreen).toEqual([1]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toHaveLength(1);
+  }, 15_000);
+
+  it('sends one report for each showing of a layout failure while the host passes onFailure all along', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onScreen, onFailure } = recorder();
+    // Two cells name one widget id: the layout check of the loaded dashboard fails.
+    const twice = cellOf('c10b', STATIC);
+    const { rerender, root, container } = show(createMockHost({ delayMs: 0, file: fileWithTwo([twice, twice], []) }), { onFailure });
+    await screen.findByText(DASHBOARD_CANNOT, undefined, { timeout: 5000 });
+    expect(reports).toEqual([{ scope: 'dashboard', kind: 'dashboard', dashboardId: REPORTED_ID, message: expect.stringContaining('layout check failed') }]);
+    // To the second dashboard, which settles, and back: the failure is on screen once more, and is heard of once
+    // more, never twice for one showing.
+    rerender(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(shadowTexts(container).filter((text) => text.startsWith('theme light'))).toHaveLength(1), { timeout: 5000 });
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(reports).toHaveLength(2), { timeout: 5000 });
+    expect(reports[1]).toEqual({ scope: 'dashboard', kind: 'dashboard', dashboardId: REPORTED_ID, message: expect.stringContaining('layout check failed') });
+    expect(onScreen).toEqual([1, 1]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toHaveLength(2);
+  }, 15_000);
+
+  it('sends nothing kept for a cell that a retry has recovered once the host passes onFailure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onFailure } = recorder();
+    const mock = createMockHost({ delayMs: 0, file: fileWith([cellOf('c102', { request: { method: 'GET', path: '/api/demo/teams/goals' }, transform: "{'value': 1}" })]) });
+    // The first request of the cell fails; the retry's own goes to the mock and shows.
+    let calls = 0;
+    const host: DashboardHost = { loadFile: (signal) => mock.loadFile(signal), request: (request, signal) => (++calls === 1 ? Promise.reject(new Error('503')) : mock.request(request, signal)) };
+    const { rerender, root, container } = show(host, {});
+    await screen.findByRole('button', { name: /^Try again/ }, { timeout: 5000 });
+    expect(reports).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: /^Try again/ }));
+    await waitFor(() => expect(shadowTexts(container).filter((text) => text.startsWith('theme light'))).toHaveLength(2), { timeout: 5000 });
+    expect(screen.queryByText(CANNOT)).toBeNull();
+    // The failure is over: a later function hears of nothing.
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={onFailure} />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toEqual([]);
+  }, 15_000);
+
+  it('sends nothing kept for a load that a refresh has fixed once the host passes onFailure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onFailure } = recorder();
+    const mock = createMockHost({ delayMs: 0, file: fileWith([cellOf('c106', STATIC)]) });
+    let calls = 0;
+    const host: DashboardHost = { ...mock, loadFile: (signal) => (++calls === 1 ? Promise.reject(new Error('offline')) : mock.loadFile(signal)) };
+    const { rerender, root, container } = show(host, {});
+    await screen.findByText(DASHBOARD_CANNOT, undefined, { timeout: 5000 });
+    expect(reports).toEqual([]);
+    // A refresh whose file serves the dashboard: the failed load is replaced, and the dashboard shows.
+    await act(async () => expect((await root.refresh()).ok).toBe(true));
+    await waitFor(() => expect(shadowTexts(container).filter((text) => text.startsWith('theme light'))).toHaveLength(2), { timeout: 5000 });
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={onFailure} />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toEqual([]);
+  }, 15_000);
+
+  it('sends a dashboard missing report and then one report for the cell of the dashboard it returns to', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onScreen, onFailure } = recorder();
+    const { rerender, root } = show(createMockHost({ delayMs: 0, file: fileWith([cellOf('c103', BROKEN)]) }), {});
+    // A failing cell of a dashboard without the prop: kept, not sent.
+    await screen.findByRole('button', { name: /^Try again/ }, { timeout: 5000 });
+    expect(reports).toEqual([]);
+    // To a missing id with the prop: its load failure goes out, and the kept cell report of the dashboard left does not.
+    rerender(<Dashboard root={root} dashboardId={MISSING_A} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(reports).toHaveLength(1), { timeout: 5000 });
+    expect(reports[0]).toMatchObject({ scope: 'dashboard', kind: 'dashboard', dashboardId: MISSING_A });
+    // Back to the first dashboard: it loads again, its cell fails again, and the host hears of that once, on screen.
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(reports).toHaveLength(2), { timeout: 5000 });
+    expect(reports[1]).toMatchObject({ scope: 'cell', kind: 'request', dashboardId: REPORTED_ID });
+    expect(onScreen).toEqual([1, 1]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toHaveLength(2);
+  }, 15_000);
+
+  it('sends a dashboard missing report and then one report for the load failure of the dashboard it returns to', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onScreen, onFailure } = recorder();
+    const { rerender, root } = show(createMockHost({ delayMs: 0, file: fileWith([cellOf('c107', STATIC)]) }), { dashboardId: MISSING_A });
+    await screen.findByText(DASHBOARD_CANNOT, undefined, { timeout: 5000 });
+    expect(reports).toEqual([]);
+    rerender(<Dashboard root={root} dashboardId={MISSING_B} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(reports).toHaveLength(1), { timeout: 5000 });
+    expect(reports[0]).toMatchObject({ scope: 'dashboard', dashboardId: MISSING_B });
+    // Back to the first missing id: it loads again and fails again, and that new failure is its one report.
+    rerender(<Dashboard root={root} dashboardId={MISSING_A} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(reports).toHaveLength(2), { timeout: 5000 });
+    expect(reports[1]).toMatchObject({ scope: 'dashboard', dashboardId: MISSING_A });
+    expect(onScreen).toEqual([1, 1]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toHaveLength(2);
+  }, 15_000);
+
+  it('sends one report for a cell of the dashboard it returns to after another dashboard settled', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onScreen, onFailure } = recorder();
+    const { rerender, root, container } = show(createMockHost({ delayMs: 0, file: fileWithTwo([cellOf('c105', BROKEN)], [cellOf('c108', STATIC)]) }), {});
+    await screen.findByRole('button', { name: /^Try again/ }, { timeout: 5000 });
+    expect(reports).toEqual([]);
+    // To a second dashboard, which settles, where the host passes the prop: it hears of nothing there.
+    rerender(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(shadowTexts(container).filter((text) => text.startsWith('theme light'))).toHaveLength(2), { timeout: 5000 });
+    expect(reports).toEqual([]);
+    // Back to the first dashboard: its cell fails again, and that is the one report for it.
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(reports).toHaveLength(1), { timeout: 5000 });
+    expect(reports[0]).toMatchObject({ scope: 'cell', kind: 'request', dashboardId: REPORTED_ID });
+    expect(onScreen).toEqual([1]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toHaveLength(1);
+  }, 15_000);
+
+  it('sends only the failures of the dashboard on screen that still fail, across ids and a late onFailure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onFailure } = recorder();
+    const goals = { request: { method: 'GET', path: '/api/demo/teams/goals', variables: { team: 'team' } }, transform: "{'value': 1}" };
+    const { rerender, root, container } = show(createMockHost({ delayMs: 0, file: fileWithTwo([cellOf('c109', goals)], [cellOf('c10a', BROKEN)]) }), {});
+    // The first dashboard's cell fails for the missing variable, kept; the second one's request fails, kept too.
+    await screen.findByText(CANNOT, undefined, { timeout: 5000 });
+    rerender(<Dashboard root={root} dashboardId={SECOND_ID} theme="light" language="en" />);
+    await screen.findByRole('button', { name: /^Try again/ }, { timeout: 5000 });
+    expect(reports).toEqual([]);
+    // Back to the first, now with the variable: its request succeeds and shows, so nothing on screen fails.
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" variables={{ team: 'Platform' }} />);
+    await waitFor(() => expect(shadowTexts(container).filter((text) => text.startsWith('theme light'))).toHaveLength(2), { timeout: 5000 });
+    expect(screen.queryByText(CANNOT)).toBeNull();
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" variables={{ team: 'Platform' }} onFailure={onFailure} />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toEqual([]);
   }, 15_000);
 
   it('reports a load that rejects as an unknown failure of the dashboard', async () => {
