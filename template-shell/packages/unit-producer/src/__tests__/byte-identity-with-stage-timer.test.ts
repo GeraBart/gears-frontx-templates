@@ -163,22 +163,54 @@ describe('UnitProducer — instrumentation byte-identity', () => {
   it('the stage timer records non-negative timings for every stage the producer touches', async () => {
     const root = makeFixtureRoot(join(tmpRoot('timer-records'), 'app'));
     const out = join(root, 'out');
-    const stageTimer = new BuildStageTimer();
+    // Deterministic clock: every read adds 1 ms, so any measured stage
+    // records at least 1 ms and a no-op stage that is still measured
+    // shows up instead of silently reading as a wall-clock zero.
+    let ticks = 0;
+    const stageTimer = new BuildStageTimer({
+      now: () => {
+        ticks += 1;
+        return ticks;
+      },
+    });
     const errors = await produce(root, out, { stageTimer });
     expect(errors).toEqual([]);
 
     const timings = stageTimer.toRecord();
-    // The producer always resolves the shared set and computes at
-    // least one entry set; both Rollup and Terser run for a fresh
-    // build; cache-read runs (a miss is a load attempt too); and
-    // cache-write runs because cacheDir is unset here so no store
-    // happens — that stage stays 0 by design.
+    // Every stage the producer touches is measured and records a
+    // non-negative time: shared-set resolution, per-package cache
+    // reads, entry-set computation, the Rollup build, the inline
+    // Terser pass and cache write. With the deterministic clock above
+    // (1 ms per read) any stage the producer actually wraps measures
+    // at least 1 ms, so these assertions hold without consulting the
+    // wall clock: a fast or slow machine cannot change what the test
+    // sees.
     expect(timings['shared-set-resolution']).toBeGreaterThanOrEqual(0);
     expect(timings['entry-set-computation']).toBeGreaterThanOrEqual(0);
     expect(timings['rollup']).toBeGreaterThanOrEqual(0);
     expect(timings['terser']).toBeGreaterThanOrEqual(0);
     expect(timings['cache-read']).toBeGreaterThanOrEqual(0);
-    expect(timings['cache-write']).toBe(0);
+    expect(timings['cache-write']).toBeGreaterThanOrEqual(0);
+    // With cacheDir unset the producer builds no PackageBuildCache, so
+    // the measured cache-write stage is a no-op and nothing is stored.
+    // That fact is observed on the filesystem, not through a duration
+    // (the measured no-op still records the clock's 1 ms): the cache
+    // store writes only a name@version directory holding a
+    // manifest.json and chunk copies. The emitted output legitimately
+    // carries name@version directories of its own, so the check looks
+    // everywhere under the fixture root (which holds the output)
+    // except the output, and no cache artifact is there after produce.
+    expect(
+      readdirSync(root, { recursive: true, encoding: 'utf-8' })
+        .map((p) => p.split('\\').join('/'))
+        .filter((p) => p !== 'out' && !p.startsWith('out/'))
+        .filter((p) => p.includes('@1.0.0') || p.endsWith('manifest.json')),
+      'no cache entry (name@version directory or manifest.json) may ' +
+        'exist outside the output after produce'
+    ).toEqual([]);
+    // vite-build is measured by the plugins (buildStart to
+    // closeBundle), never by produce, so it stays 0 whatever the
+    // clock reads.
     expect(timings['vite-build']).toBe(0);
   }, 240000);
 
