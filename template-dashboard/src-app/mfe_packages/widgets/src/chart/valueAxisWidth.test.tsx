@@ -32,19 +32,22 @@ const ticksOf = (container: HTMLElement) =>
 const plotLeftOf = (container: HTMLElement) => Number(container.querySelector('clipPath rect')?.getAttribute('x'));
 
 describe('cartesian_chart y axis width', () => {
-  it.each<[string, CartesianRender, CartesianData]>([
-    ['a bar chart', { series: [{ name: 'Lead time', type: 'bar' }] }, LEAD],
-    ['a bar chart with a y axis title', { series: [{ name: 'Lead time', type: 'bar' }], y_axis: { label: 'Lead time' } }, LEAD],
-    ['a scatter chart', { x_axis: { type: 'value' }, series: [{ name: 'Review', type: 'scatter' }] }, SCATTER],
-    ['a bar chart with a reference line above its data', { series: [{ name: 'Lead time', type: 'bar' }], reference_lines: [{ value: 300, label: 'Limit' }] }, LEAD],
-  ])('writes each two-part duration tick of %s on one line, in an axis as wide as its longest tick', (_case, chart, data) => {
+  // The measured width of the widest tick of each case, from the 2026-12-02 measurement of the kit font (the Inter
+  // variable fontsource file inter-latin-wght-normal.woff2, weight 400, 12 px, canvas measureText in headless
+  // Chromium): the axis must leave that plus the 8 px tick gap, so no tick is cut at its first character.
+  it.each<[string, CartesianRender, CartesianData, string, number]>([
+    ['a bar chart', { series: [{ name: 'Lead time', type: 'bar' }] }, LEAD, '2d 12h', 37.34],
+    ['a bar chart with a y axis title', { series: [{ name: 'Lead time', type: 'bar' }], y_axis: { label: 'Lead time' } }, LEAD, '2d 12h', 37.34],
+    ['a scatter chart', { x_axis: { type: 'value' }, series: [{ name: 'Review', type: 'scatter' }] }, SCATTER, '2d 12h', 37.34],
+    ['a bar chart with a reference line above its data', { series: [{ name: 'Lead time', type: 'bar' }], reference_lines: [{ value: 300, label: 'Limit' }] }, LEAD, '12d 12h', 42.22],
+  ])('writes each two-part duration tick of %s on one line, in an axis as wide as its widest tick', (_case, chart, data, widest, measured) => {
     const { container } = render(<CartesianChart payload={{ render: chart, value_format: COMPOUND, data }} />);
     const ticks = ticksOf(container);
     expect(ticks.some((tick) => tick.text.includes(' ')), 'some ticks have two parts').toBe(true);
     for (const tick of ticks) expect(tick.lines, `one line: ${tick.text}`).toBe(1);
-    const longest = Math.max(...ticks.map((tick) => tick.text.length));
     const title = chart.y_axis?.label ? 16 : 0;
-    expect(plotLeftOf(container) - title).toBeGreaterThanOrEqual(longest * TICK_CHAR_WIDTH + 8);
+    expect(ticks.map((tick) => tick.text), `the widest tick ${widest}`).toContain(widest);
+    expect(plotLeftOf(container) - title, `tick ${widest} measured at ${measured} px`).toBeGreaterThanOrEqual(Math.ceil(measured + 8));
   });
 
   it('sizes the axis by the ticks of a stack, its members summed per x', () => {
@@ -53,7 +56,8 @@ describe('cartesian_chart y axis width', () => {
     const ticks = ticksOf(container);
     expect(ticks.map((tick) => tick.text)).toContain('12d 12h');
     for (const tick of ticks) expect(tick.lines, `one line: ${tick.text}`).toBe(1);
-    expect(plotLeftOf(container)).toBeGreaterThanOrEqual(Math.max(...ticks.map((tick) => tick.text.length)) * TICK_CHAR_WIDTH + 8);
+    // The widest tick 12d 12h measured at 42.22 px (the 2026-12-02 measurement of the kit font, as above) plus the 8 px tick gap.
+    expect(plotLeftOf(container)).toBeGreaterThanOrEqual(Math.ceil(42.22 + 8));
   });
 
   it('sizes the axis by the ticks of a stack that crosses zero, whose parts run as one signed total', () => {
@@ -70,19 +74,21 @@ describe('cartesian_chart y axis width', () => {
   });
 
   it('leaves room for the measured width of the widest tick texts of the kit font', () => {
-    // Measured in Chromium at the kit's 12 px tick text: the estimate must cover the text plus the 8 px tick gap.
+    // Reference widths measured 2026-12-02 by canvas measureText in headless Chromium: the Inter variable font
+    // (fontsource file inter-latin-wght-normal.woff2) at weight 400 and the tick size of 12 px. The estimate must
+    // cover the text plus the 8 px tick gap.
     const zero: CartesianData = { series: [{ name: 'Fall', points: [{ x: 'Mon', y: -0.005 }] }, { name: 'Rise', points: [{ x: 'Mon', y: 0.01 }] }] };
     const stacked: CartesianData = { series: ['Review', 'Build'].map((name) => ({ name, points: [{ x: 'Mon', y: 100 }, { x: 'Tue', y: 150 }] })) };
     const cases: [string, number, ReactElement][] = [
       [
         '-0.25%',
-        41.8,
+        42.46,
         <CartesianChart payload={{ render: { series: [{ name: 'Fall', type: 'bar', stack_group: 'all' }, { name: 'Rise', type: 'bar', stack_group: 'all' }] }, value_format: { value_type: 'percent' }, data: zero }} />,
       ],
-      ['2d 12h', 37.8, <CartesianChart payload={{ render: { series: [{ name: 'Lead time', type: 'bar' }] }, value_format: COMPOUND, data: LEAD }} />],
+      ['2d 12h', 37.34, <CartesianChart payload={{ render: { series: [{ name: 'Lead time', type: 'bar' }] }, value_format: COMPOUND, data: LEAD }} />],
       [
         '12d 12h',
-        43.4,
+        42.22,
         <CartesianChart payload={{ render: { series: [{ name: 'Review', type: 'bar', stack_group: 'all' }, { name: 'Build', type: 'bar', stack_group: 'all' }] }, value_format: COMPOUND, data: stacked }} />,
       ],
     ];
@@ -92,6 +98,30 @@ describe('cartesian_chart y axis width', () => {
       expect(plotLeftOf(container), `tick ${text} measured at ${measured} px`).toBeGreaterThanOrEqual(Math.ceil(measured + 8));
       unmount();
     }
+  });
+
+  it('leaves room for the measured width of the m of a two-part duration in seconds', () => {
+    // Reference widths measured 2026-12-02 by canvas measureText in headless Chromium: the Inter variable font
+    // (fontsource file inter-latin-wght-normal.woff2) at weight 400 and the tick size of 12 px. The m of a duration
+    // is far wider than one character of the old estimate, so a bar chart in seconds with compound true, whose
+    // longest tick is 20h 50m at 50.56 px, needs the text plus the 8 px tick gap of room.
+    const runs: CartesianData = { series: [{ name: 'Build', points: [{ x: 'Mon', y: 20000 }, { x: 'Tue', y: 60000 }, { x: 'Wed', y: 100000 }] }] };
+    const format: ValueFormat = { value_type: 'duration', unit: 's', compound: true };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Build', type: 'bar' }] }, value_format: format, data: runs }} />);
+    expect(ticksOf(container).map((tick) => tick.text), 'the chart draws 20h 50m').toContain('20h 50m');
+    expect(plotLeftOf(container), 'tick 20h 50m measured at 50.56 px').toBeGreaterThanOrEqual(Math.ceil(50.56 + 8));
+  });
+
+  it('leaves room for the measured width of the run of zeros of 4,000,000', () => {
+    // Reference widths measured 2026-12-02 by canvas measureText in headless Chromium: the Inter variable font
+    // (fontsource file inter-latin-wght-normal.woff2) at weight 400 and the tick size of 12 px. With max_decimals 0
+    // the axis draws every whole tick, so the run of zeros of 4,000,000, measured at 58.77 px, needs the text plus
+    // the 8 px tick gap of room.
+    const millions: CartesianData = { series: [{ name: 'Views', points: [{ x: 'Mon', y: 1000000 }, { x: 'Tue', y: 4000000 }] }] };
+    const format: ValueFormat = { value_type: 'number', max_decimals: 0 };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Views', type: 'bar' }] }, value_format: format, data: millions }} />);
+    expect(ticksOf(container).map((tick) => tick.text), 'the chart draws 4,000,000').toContain('4,000,000');
+    expect(plotLeftOf(container), 'tick 4,000,000 measured at 58.77 px').toBeGreaterThanOrEqual(Math.ceil(58.77 + 8));
   });
 
   it('keeps the 44 px axis for ticks that fit it, as before', () => {

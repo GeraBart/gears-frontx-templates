@@ -32,38 +32,41 @@ export const MIN_LABEL_CHARS = 4;
 export const charsIn = (room: number) => Math.max(0, Math.floor(room / TICK_CHAR_WIDTH));
 
 /**
- * The width of one glyph of tick text at the kit chart's tick size, calibrated on the kit font at 12 px: the digits,
- * the dot and comma of fractions, the minus sign, the percent sign, the space of a two-part duration, and the unit
- * letters of durations and compact suffixes. A glyph the ticks do not otherwise use takes the default.
+ * The width of one glyph of tick text at the kit chart's tick size, the measured advances of the kit font at 12 px:
+ * Inter variable (the fontsource file inter-latin-wght-normal.woff2) at weight 400, read with canvas measureText in
+ * headless Chromium on 2026-12-02. The digits, the dot and comma of fractions, the hyphen-minus the value ticks write
+ * for a negative number, the percent sign, the space of a two-part duration, and the unit letters of durations and
+ * compact suffixes. A glyph the ticks do not otherwise use takes the default, as wide as the widest measured glyph
+ * rounded up, so an unknown glyph is never measured too narrow.
  */
 const TICK_GLYPH_WIDTH: Record<string, number> = {
-  '0': 7,
-  '1': 7,
-  '2': 7,
-  '3': 7,
-  '4': 7,
-  '5': 7,
-  '6': 7,
-  '7': 7,
-  '8': 7,
-  '9': 7,
-  '.': 3.5,
-  ',': 3.5,
-  ' ': 3.5,
-  '-': 8,
-  '%': 11,
-  d: 7,
-  h: 7,
-  m: 7,
-  s: 7,
-  K: 7,
-  M: 7,
-  B: 7,
+  '0': 7.57,
+  '1': 4.88,
+  '2': 7.32,
+  '3': 7.41,
+  '4': 7.75,
+  '5': 7.12,
+  '6': 7.44,
+  '7': 6.79,
+  '8': 7.42,
+  '9': 7.44,
+  '.': 3.46,
+  ',': 3.46,
+  ' ': 3.38,
+  '-': 5.52,
+  '%': 11.78,
+  d: 7.35,
+  h: 7.1,
+  m: 10.51,
+  s: 6.33,
+  K: 8.06,
+  M: 10.84,
+  B: 7.85,
 };
 
 /** The estimated width of `text` in pixels at the kit chart's tick size, from its glyphs. */
 export const tickTextWidth = (text: string) =>
-  Array.from(text).reduce((width, glyph) => width + (TICK_GLYPH_WIDTH[glyph] ?? 8), 0);
+  Array.from(text).reduce((width, glyph) => width + (TICK_GLYPH_WIDTH[glyph] ?? 12), 0);
 
 /** One grapheme segmenter for every label, made on first use. */
 let graphemes: Intl.Segmenter | undefined;
