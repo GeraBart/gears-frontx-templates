@@ -3265,6 +3265,49 @@ describe('failure reports to the host', () => {
     expect(reports).toHaveLength(1);
   }, 15_000);
 
+  it('sends a layout failure kept across a refresh that leaves the definitions as they were once the host passes onFailure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onScreen, onFailure } = recorder();
+    // Two cells name one widget id: the layout check of the loaded dashboard fails while no host listens.
+    const twice = cellOf('c10f', STATIC);
+    const { rerender, root } = show(createMockHost({ delayMs: 0, file: fileWith([twice, twice]) }), {});
+    await screen.findByText(DASHBOARD_CANNOT, undefined, { timeout: 5000 });
+    expect(reports).toEqual([]);
+    // A refresh that reads the same definitions: the load effect runs again on the version it bumps and receives
+    // the outcome given before, which still shows the same failed check.
+    await act(async () => expect(await root.refresh()).toEqual({ ok: true }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByText(DASHBOARD_CANNOT)).toBeTruthy();
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={onFailure} />);
+    await waitFor(() => expect(reports).toHaveLength(1), { timeout: 5000 });
+    // The failure still on screen is the one the host hears of, once.
+    expect(reports).toEqual([{ scope: 'dashboard', kind: 'dashboard', dashboardId: REPORTED_ID, message: expect.stringContaining('layout check failed') }]);
+    expect(onScreen).toEqual([1]);
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={() => undefined} />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toHaveLength(1);
+  }, 15_000);
+
+  it('sends nothing kept for a layout check that a refresh has fixed once the host passes onFailure', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { reports, onFailure } = recorder();
+    // Two cells name one widget id: the layout check of the loaded dashboard fails while no host listens.
+    const twice = cellOf('c110', STATIC);
+    let file = fileWith([twice, twice]);
+    const mock = createMockHost({ delayMs: 0 });
+    const host: DashboardHost = { ...mock, loadFile: () => Promise.resolve(file) };
+    const { rerender, root, container } = show(host, {});
+    await screen.findByText(DASHBOARD_CANNOT, undefined, { timeout: 5000 });
+    expect(reports).toEqual([]);
+    // A refresh whose file serves a layout that passes the check: the dashboard shows, and the kept report goes.
+    file = fileWith([twice]);
+    await act(async () => expect(await root.refresh()).toEqual({ ok: true }));
+    await waitFor(() => expect(shadowTexts(container).filter((text) => text.startsWith('theme light'))).toHaveLength(2), { timeout: 5000 });
+    rerender(<Dashboard root={root} dashboardId={REPORTED_ID} theme="light" language="en" onFailure={onFailure} />);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reports).toEqual([]);
+  }, 15_000);
+
   it('sends one report for the load failure of the dashboard it returns to once the host passes onFailure', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { reports, onScreen, onFailure } = recorder();
