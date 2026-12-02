@@ -1,7 +1,6 @@
 ---
 status: accepted
-version: 2
-changelog: "v2 (#716): exposes[K] = { entries, module, css } written from mfe.json exposes, entries are pure GTS entities, units and lists always present, no shared[], ownChunks complete"
+version: 1
 date: 2026-11-20
 description: "Feature: the MFE build plugin's fetch-list assembly: one list per exposed module and per lazy target, keyed where the runtime looks it up, own chunks per list, the union for a target two parents reach, the shared-import check, the lazy-import call, and the opaque-import report."
 ---
@@ -67,7 +66,7 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 **Actor**: Build author
 
 **Success Scenarios**:
-- The build author builds a microfrontend; the manifest carries `id`, `exposes`, `metaData`, `units` and `lists` only (no `shared`, `remoteEntry` or `name`), one list per exposed module and per lazy target, and the runtime loads each in one round.
+- The build author builds a microfrontend; the manifest carries `id`, `exposes`, `metaData`, `units` and `lists` only, one list per exposed module and per lazy target, and the runtime loads each in one round.
 
 **Error Scenarios**:
 - A fully opaque `import(expr)` is reached: the build reports it with its emitted file and line and leaves the call native.
@@ -86,7 +85,7 @@ The runtime loads an exposed module or a lazy target in one round only when its 
 4. [x] - `p1` - Read a rewrite the barrel fallback turned back under its barrel specifier and name, and leave a unit that records no export names unchecked - `inst-read-reverted-imports`
 5. [x] - `p1` - Name every own chunk file after the content hash of its final text, a chunk the barrel fallback rewrote included, and keep every list and import consistent with the final file names - `inst-own-chunk-content-hash`
 6. [x] - `p1` - Compose the lists (`cpt-template-mfe-algo-mfe-fetch-list-assembly-compose`) - `inst-compose`
-7. [x] - `p1` - Record `units` and `lists`, always present, in the manifest, and no `shared` entry, older-producer field or whole-package file; write `exposes[K] = { entries, module, css }` for each exposed module K from the `exposes` build config of `mfe.json`, whose entries are pure GTS entities with no `manifest`, `exposedModule` or `exposeAssets` - `inst-record-units-lists`
+7. [x] - `p1` - Record `units` and `lists`, always present, in the manifest, and no `shared` entry or whole-package file; write `exposes[K] = { entries, module, css }` for each exposed module K from the `exposes` build config of `mfe.json`, which names the GTS entries each module serves - `inst-record-units-lists`
 8. [x] - `p1` - **RETURN** the manifest and the opaque-import report - `inst-return-manifest`
 
 ## 3. Processes / Business Logic (CDSL)

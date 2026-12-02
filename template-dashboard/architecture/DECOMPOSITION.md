@@ -1,6 +1,6 @@
 ---
 status: accepted
-version: 2
+version: 1
 date: 2026-10-31
 description: "Decomposition of the dashboard template DESIGN into four features: the dashboard model, the dashboard runtime, the widget contract, and the widget catalog, with their scope, dependency order, and coverage of PRD and DESIGN identifiers."
 ---
@@ -197,7 +197,7 @@ Each feature is delivered as a single phase; no sub-decomposition is needed at t
   - The `widgets` domain instance and its extension type; the domain's theme and language shared properties are FrontX's, referenced by id.
   - The manifest of each widget bundle, one per widget type.
   - The id rules: the generated-extension id rule, the stamped-data id rule, and the UUIDv5 namespace constant they share.
-  - The entry declaration (a plain FrontX `entry_mf` instance: `requiredProperties`, `actions`, `domainActions`; no `manifest`, `exposedModule` or `exposeAssets` field, since the bundle's manifest binds the entry through its `exposes` record).
+  - The entry declaration (a plain FrontX `entry_mf` instance: `requiredProperties`, `actions`, `domainActions`; the bundle's manifest binds the entry through its `exposes` record).
   - The widget-author obligations (renders `render` and `data`, makes no requests, theme mapping, ui-kit tokens, formats, text not markup, no cut-off, no meaning by colour alone, keyboard-operable).
   - The shared-dependency and budget rules (ADR-0010).
   - The request type, the render base and the value_format type (part of the bundle).
