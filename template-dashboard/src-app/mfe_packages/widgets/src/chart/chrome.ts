@@ -36,8 +36,14 @@ export const charsIn = (room: number) => Math.max(0, Math.floor(room / TICK_CHAR
  * Inter variable (the fontsource file inter-latin-wght-normal.woff2) at weight 400, read with canvas measureText in
  * headless Chromium on 2026-12-02. The digits, the dot and comma of fractions, the hyphen-minus the value ticks write
  * for a negative number, the percent sign, the space of a two-part duration, and the unit letters of durations and
- * compact suffixes. A glyph the ticks do not otherwise use takes the default, as wide as the widest measured glyph
- * rounded up, so an unknown glyph is never measured too narrow.
+ * compact suffixes. The entries at the space's 3.38 px are the separators Intl.NumberFormat writes: the group
+ * separators U+00A0 (ru, sv, fi, nb) and U+202F (fr) and the thin space U+2009. None of the three was measured on
+ * its own; each is given the measured width of the plain space, and since U+202F and U+2009 are narrower in the
+ * font, the space width can only measure them a little too wide, never too narrow. In node 25.1.0 (ICU 77.1) ru, sv,
+ * fi and nb separate the groups of 1000000 with U+00A0 and fr with U+202F, and for -5 ru and fr write the
+ * hyphen-minus while sv, fi and nb write the minus sign U+2212, whose measured 7.94 px the table keeps. A glyph the
+ * ticks do not otherwise use takes the default, as wide as the widest measured glyph rounded up, so an unknown glyph
+ * is never measured too narrow.
  */
 const TICK_GLYPH_WIDTH: Record<string, number> = {
   '0': 7.57,
@@ -53,7 +59,11 @@ const TICK_GLYPH_WIDTH: Record<string, number> = {
   '.': 3.46,
   ',': 3.46,
   ' ': 3.38,
+  '\u00a0': 3.38,
+  '\u2009': 3.38,
+  '\u202f': 3.38,
   '-': 5.52,
+  '\u2212': 7.94,
   '%': 11.78,
   d: 7.35,
   h: 7.1,

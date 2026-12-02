@@ -162,10 +162,17 @@ describe('cartesian_chart tick_angle auto', () => {
     ['four names of 25 characters', 4, 25],
   ])('keeps the ticks level when level keeps more of the label than a turn does: %s', (_case, count, chars) => {
     const names = Array.from({ length: count }, (_, index) => `category-${String(index + 1).padStart(2, '0')}-`.padEnd(chars, 'x'));
-    const { container } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    const { container, unmount } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
     expect(new Set(anglesOf(container))).toEqual(new Set(['0']));
-    // Each label keeps more than the characters a label turned 45° is cut to at this height.
-    for (const tick of ticksOf(container, 'x')) expect(tick.length, `should keep more than a turned label: ${tick}`).toBeGreaterThan(19);
+    const level = ticksOf(container, 'x');
+    unmount();
+    const turned = render(<CartesianChart payload={{ render: { x_axis: { tick_angle: -45 }, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    const turnedLabels = ticksOf(turned.container, 'x');
+    turned.unmount();
+    expect(turnedLabels.length, 'a turned axis draws labels').toBeGreaterThan(0);
+    // Each label keeps more than the turned cut keeps of the same names, whatever that cut is at this height.
+    const turnedCap = Math.max(...turnedLabels.map((tick) => tick.length));
+    for (const tick of level) expect(tick.length, `should keep more than a turned label: ${tick}`).toBeGreaterThan(turnedCap);
   });
 
   it('turns to -45 when a turn keeps more of the labels than level does, and labels each bar with its cut length', () => {
@@ -173,9 +180,16 @@ describe('cartesian_chart tick_angle auto', () => {
     // characters and its ellipsis on all of them, with the first one's cut length for the room left of it.
     const names = Array.from({ length: 22 }, (_, index) => `integration-test-category-${String(index + 1).padStart(2, '0')}-xxxxxxxxxxx`);
     expect(names.every((name) => name.length === 40)).toBe(true);
-    const { container } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    const { container, unmount } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
     expect(new Set(anglesOf(container))).toEqual(new Set(['-45']));
-    for (const tick of ticksOf(container, 'x')) expect(tick.length, `should be cut to the turned cap: ${tick}`).toBe(19);
+    const ticks = ticksOf(container, 'x');
+    expect(ticks, 'every bar is labelled').toHaveLength(names.length);
+    for (const tick of ticks) expect(tick.endsWith('…'), `should be cut: ${tick}`).toBe(true);
+    unmount();
+    // The labels the auto turn draws are the ones an explicit -45 draws for the same names.
+    const turned = render(<CartesianChart payload={{ render: { x_axis: { tick_angle: -45 }, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    expect(ticksOf(turned.container, 'x')).toEqual(ticks);
+    turned.unmount();
   });
 
   it('labels each bar at -45 when a long first name takes only the room it needs and leaves each band wide enough', () => {

@@ -812,8 +812,11 @@ describe('cartesian_chart stack totals', () => {
     const { container } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: pairStacked(), value_labels: 'always', stack_labels: 'total' }, data }} />);
     const [label] = labelsOf(container);
     expect(label.text).toBe('2');
-    const stack = stacksOf(container)[0];
-    expect(label.x, `at the drawn end of the stack (${stack.right})`).toBeGreaterThanOrEqual(stack.right);
+    // A horizontal stack is one box per bar segment, so its right edge is the largest over every segment, as in the
+    // test of the stacks below: the first segment's own right edge is not the stack's drawn end.
+    const ends = [...container.querySelectorAll('.recharts-bar-rectangle')].map((rect) => rectOf(rect.querySelector('.recharts-rectangle') ?? rect)).filter((box) => box.width > 0);
+    const right = Math.max(...ends.map((box) => box.x + box.width));
+    expect(label.x, `at the drawn end of the stack (${right})`).toBeGreaterThanOrEqual(right);
   });
 
   it('keeps the total at the drawn end when the stack ends in the direction of its sum', () => {

@@ -6,7 +6,7 @@ import type { ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
 import type { CartesianData, CartesianRender } from '../types';
 import { CartesianChart } from './CartesianChart';
-import { TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT } from './chrome';
+import { TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT, tickTextWidth } from './chrome';
 
 // WORKAROUND: jsdom lays out no text. In a browser Recharts measures a tick at the page's 16 px, wider than the 12 px the kit draws, so the measure here is 8 px a character.
 const MEASURED_CHAR_WIDTH = 8;
@@ -127,5 +127,25 @@ describe('cartesian_chart y axis width', () => {
   it('keeps the 44 px axis for ticks that fit it, as before', () => {
     const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Runs', type: 'bar' }] }, data: { series: [{ name: 'Runs', points: [{ x: 'Mon', y: 120 }, { x: 'Tue', y: 80 }] }] } }} />);
     expect(plotLeftOf(container)).toBe(44);
+  });
+
+  it('measures the separators Intl writes at their own widths, not the width of an unknown glyph', () => {
+    // Intl.NumberFormat writes the group separators U+00A0 (ru, sv) and U+202F (fr) and the thin space U+2009, and
+    // some locales its minus sign U+2212 (sv, fi, nb). The separators take the measured width of the plain space, and
+    // the minus sign U+2212 its own measured 7.94 px, so an axis of such a locale is not several px too wide.
+    expect(tickTextWidth('2\u00a0000')).toBe(tickTextWidth('2 000'));
+    expect(tickTextWidth('2\u202f000')).toBe(tickTextWidth('2 000'));
+    expect(tickTextWidth('2\u2009000')).toBe(tickTextWidth('2 000'));
+    expect(tickTextWidth('\u22125')).toBe(7.94 + 7.12);
+    // A value axis of a locale whose group separator is U+00A0: the same ticks with plain spaces measure the same,
+    // so the axis is as wide as those ticks need, no wider.
+    const { container } = render(
+      <CartesianChart payload={{ render: { series: [{ name: 'Views', type: 'bar' }] }, value_format: { value_type: 'number', max_decimals: 0 }, data: { series: [{ name: 'Views', points: [{ x: 'Mon', y: 1_000_000 }, { x: 'Tue', y: 4_000_000 }] }] } }} locale="ru" />,
+    );
+    const ticks = ticksOf(container);
+    expect(ticks.some((tick) => tick.text.includes('\u00a0')), ticks.map((tick) => tick.text).join(' ')).toBe(true);
+    const widest = Math.max(...ticks.map((tick) => tickTextWidth(tick.text)));
+    expect(widest, 'the ticks measure as with plain spaces').toBe(Math.max(...ticks.map((tick) => tickTextWidth(tick.text.replaceAll('\u00a0', ' ')))));
+    expect(plotLeftOf(container), `widest tick measured at ${widest} px`).toBe(Math.ceil(widest + 8));
   });
 });
