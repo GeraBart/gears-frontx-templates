@@ -29,8 +29,8 @@ export class SpecifiersDeriver {
 
   /**
    * Reached specifiers per exposed entry, keyed by the expose path
-   * (e.g. `'./lifecycle'`), matching `exposedModule` on the MFE
-   * entries.
+   * (e.g. `'./lifecycle'`), the key of `exposes` and of `lists` in the
+   * manifest.
    */
   static entrySpecifiers(params: {
     exposes: ReadonlyArray<{
