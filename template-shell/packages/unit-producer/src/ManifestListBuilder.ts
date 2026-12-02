@@ -15,6 +15,15 @@
  * every key a list names is held by the manifest; the build fails
  * otherwise. Two parents that reach one lazy target with different deltas
  * leave the key holding the union of their lists.
+ *
+ * The result is always a unit table and a `lists` record — empty when no
+ * root is given, never absent — and nothing else: the producer emits no
+ * `exposes`, `shared`, `remoteEntry` or `name` field. The build writes
+ * `exposes[K] = { entries, module, css }` from the `exposes` build config of
+ * `mfe.json`. Each list's `ownChunks` is passed through as the caller
+ * built it, so the caller's obligation to name every own chunk the target
+ * reaches statically beyond what an ancestor list delivers carries to the
+ * manifest unchanged.
  */
 
 import type {

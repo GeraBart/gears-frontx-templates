@@ -92,8 +92,8 @@ export interface VitePluginMfeGtsOptions {
    */
   exclude?: string[];
   /**
-   * The MFE's `exposes` map (`'./name'` → module path). When absent,
-   * `mfe.json`'s `exposes` field supplies it.
+   * The MFE's `exposes` map (`'./name'` → module path). `mfe.json`'s
+   * `exposes` names each exposed module's entry ids instead.
    */
   exposes?: Record<string, string>;
   /**
@@ -368,7 +368,7 @@ export class MfeGtsPlugin {
           `plugin(s): ${[...new Set(foreign)].join(', ')}. Remove ` +
           `federation() from vite.config.ts (federation sharing is ` +
           `always {}; pass the MFE's exposes to ` +
-          `vitePluginMfeGts({ exposes }) or declare them in mfe.json).`
+          `vitePluginMfeGts({ exposes })).`
       );
     }
   }
