@@ -309,6 +309,33 @@ describe('cartesian_chart', () => {
     await hover(340, { tooltip: 'Nov 9, 2026, 10:05 AMRequests7', dots: 1 });
   });
 
+  it('shows a scatter series in the tooltip of a composed chart on a category axis, a labelled point named before its value', async () => {
+    // A bar series beside a scatter one: the composed tooltip, not the scatter chart's own.
+    const data: CartesianData = {
+      series: [
+        { name: 'Orders', points: [{ x: 'Mon', y: 12 }, { x: 'Tue', y: 7 }, { x: 'Wed', y: 9 }] },
+        { name: 'Repos', points: [{ x: 'Mon', y: 3, label: 'Repository A' }, { x: 'Tue', y: 5 }, { x: 'Wed', y: 8, label: '   ' }] },
+      ],
+    };
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'category' }, series: [{ name: 'Orders', type: 'bar' }, { name: 'Repos', type: 'scatter' }] }, data }} label="Orders" />);
+    const rows = () => [...container.querySelectorAll('.recharts-tooltip-wrapper [class*="tooltipRow"]')].map((row) => row.textContent);
+    // Recharts handles the pointer on a later frame, so each hover waits for the category it aims at.
+    const hover = (x: number, header: string) => {
+      fireEvent.mouseMove(container.querySelector('.recharts-wrapper')!, { clientX: x, clientY: 100, pageX: x, pageY: 100 });
+      return waitFor(() => expect(container.querySelector('.recharts-tooltip-wrapper')?.textContent ?? '').toContain(header));
+    };
+    // The chart is 640px wide in the tests: the three bands of its 624px plot sit near 112, 320 and 528.
+    await hover(112, 'Mon');
+    // The labelled point names itself in its series' entry, under the category header.
+    expect(rows()).toEqual(['Orders12', 'ReposRepository A 3']);
+    await hover(320, 'Tue');
+    // An unlabelled point shows its value alone.
+    expect(rows()).toEqual(['Orders7', 'Repos5']);
+    await hover(528, 'Wed');
+    // A blank label is no label, as in the Label column.
+    expect(rows()).toEqual(['Orders9', 'Repos8']);
+  });
+
   it('stacks line series that share a stack group', () => {
     const data: CartesianData = { series: [{ name: 'A', points: [{ x: 'Mon', y: 1 }, { x: 'Tue', y: 1 }] }, { name: 'B', points: [{ x: 'Mon', y: 1 }, { x: 'Tue', y: 1 }] }] };
     const lines = (stack_group?: string) => {

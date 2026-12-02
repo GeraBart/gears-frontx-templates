@@ -1267,15 +1267,18 @@ export function CartesianChart({
                       return xText(x === undefined ? (value as string | number) : x);
                     }}
                     // The delivered value, not the drawn one, which is a running total on a stacked line or a share under a
-                    // percent stack; there the share follows it, and a sized point's size.
+                    // percent stack; there the share follows it, and a sized point's size. A labelled scatter point names
+                    // itself before its value, as the scatter chart names it over its values; an empty or blank label is no
+                    // label, as in the Label column.
                     formatter={tooltipFormatter((key, value, item) => {
                       const row = (item as { payload?: Row } | undefined)?.payload;
                       const index = Number(key.slice(1));
                       const delivered = row?.[`v${index}`];
                       const text = formatSeries(index)(typeof delivered === 'number' ? delivered : value);
+                      const label = labelledSeries.includes(index) && saysSomething(row?.[`label${index}`]) ? String(row?.[`label${index}`]) : '';
                       const part = row?.[`p${index}`];
                       const size = row?.[`size${index}`];
-                      return [text, typeof part === 'number' ? `(${formatShare(share, part)})` : '', typeof size === 'number' ? `${sizeLabel} ${formatSize(size)}` : ''].filter(Boolean).join(' ');
+                      return [label, text, typeof part === 'number' ? `(${formatShare(share, part)})` : '', typeof size === 'number' ? `${sizeLabel} ${formatSize(size)}` : ''].filter(Boolean).join(' ');
                     })}
                   />
                 )}
@@ -1352,7 +1355,9 @@ export function CartesianChart({
                       </Area>
                     );
                   case 'scatter':
-                    return <Scatter key={key} {...axes} zAxisId={sizedSeries.includes(index) ? `z${index}` : undefined} dataKey={key} fill={`var(--color-${key})`} isAnimationActive={false} />;
+                    // Named by its key like the scatter chart's own points: without a name Recharts builds the
+                    // tooltip entry of a scatter with no name at all, and the tooltip's payload filter drops it.
+                    return <Scatter key={key} {...axes} name={key} zAxisId={sizedSeries.includes(index) ? `z${index}` : undefined} dataKey={key} fill={`var(--color-${key})`} isAnimationActive={false} />;
                   default:
                     return (
                       <Line key={key} {...axes} dataKey={key} type="monotone" stroke={`var(--color-${key})`} strokeDasharray={dash} strokeWidth={2} dot={loneDot} activeDot={activeDot} isAnimationActive={false}>
