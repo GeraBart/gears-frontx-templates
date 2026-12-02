@@ -1,6 +1,7 @@
 ---
 status: accepted
-version: 1
+version: 2
+changelog: "v2 (#716): units and lists always present, no older-producer fields or shared[], ownChunks complete, exposes[K] written by the build from mfe.json exposes, host delivers manifests via provideManifest"
 date: 2026-11-20
 description: "Feature: the output of the unit producer: shared chunks and their unit table, the fetch-list emission, the alias unit for an unhashed cycle location, the opaque-import report, and the producer's own tests that verify the output against the FrontX unit format contract."
 ---
@@ -83,8 +84,8 @@ The FrontX runtime shares fetched text under the content identity a producer dec
 
 **Steps**:
 1. [x] - `p1` - The producer emits, for each exposed module and each lazy target, the shared chunks and the fetch list that describes them, following `cpt-template-shell-algo-unit-producer-output-emit-fetch-lists`; chunk bytes are fixed by `package@version` alone - `inst-produce-output`
-2. [x] - `p1` - The producer returns the unit table and the fetch lists for the build to record in the manifest as `units` and `lists`, so every list references units by content identity that the unit table holds - `inst-record-manifest-entries`
-3. [x] - `p1` - The producer describes shared code only through `units` and `lists`: it emits no `shared` entry and no whole-package file, so every shared file of its output is a unit that a list references - `inst-emit-no-whole-package`
+2. [x] - `p1` - The producer returns the unit table and the fetch lists for the build to record in the manifest as `units` and `lists`; the build writes each `exposes[K] = { entries, module, css }` of the manifest from the `exposes` build config of `mfe.json`, so the producer emits no `exposes`, `shared`, `remoteEntry` or `name` field itself, and the shell host registers entities eagerly and supplies each manifest on demand through `provideManifest` rather than registering manifests at boot, so every list references units by content identity that the unit table holds - `inst-record-manifest-entries`
+3. [x] - `p1` - The producer describes shared code only through `units` and `lists`, both always present in the manifest: it emits no `shared` entry, no older-producer field and no whole-package file, so every shared file of its output is a unit that a list references - `inst-emit-no-whole-package`
 4. [x] - `p1` - The producer verifies its own output against the producer output obligations (`cpt-template-shell-dod-unit-producer-output-obligations`) in its own tests - `inst-verify-own-output`
 5. [x] - `p1` - **RETURN** output the FrontX runtime loads with content-keyed reuse - `inst-return-output`
 
@@ -114,7 +115,7 @@ The FrontX runtime shares fetched text under the content identity a producer dec
    2. [x] - `p1` - Answer every specifier a unit imports by exactly one unit on the combined lists of the module or target and its parent chain - `inst-answer-every-import`
    3. [x] - `p1` - Form no import cycle among the units of a load - `inst-no-unit-cycle`
 5. [x] - `p1` - Return to the build, outside the manifest, the names each emitted unit exports, so a consumer import bound to a unit stands only when the unit exports the imported name - `inst-return-export-names`
-6. [x] - `p1` - Carry on each fetch list `ownChunks`, the locations of the microfrontend's own chunks the exposed module or lazy target reaches statically, relative to `metaData.publicPath` or absolute http(s) URLs, with no content identity - `inst-emit-own-chunks`
+6. [x] - `p1` - Carry on each fetch list `ownChunks`, the locations of the microfrontend's own chunks the exposed module or lazy target reaches statically, relative to `metaData.publicPath` or absolute http(s) URLs, with no content identity, and complete: every own chunk the target reaches statically is named, because the runtime fails the load when one is omitted - `inst-emit-own-chunks`
 7. [x] - `p1` - Key each fetch list by emitted chunk location, relative to the base that chunk resolves against - `inst-emit-lazy-lists`
    1. [x] - `p1` - Hold every lazy target (an own lazy chunk, or the target of a literal dynamic import inside a shared chunk) as a list of its own under the target's chunk location - `inst-lazy-key-location`
    2. [x] - `p1` - Hold the target of a bare dynamic import of a shared package (`import('pkg/sub')`) as a list of its own under that bare specifier - `inst-lazy-key-bare`
