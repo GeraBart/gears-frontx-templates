@@ -1,6 +1,6 @@
 ---
 status: accepted
-version: 2
+version: 1
 date: 2026-10-31
 description: "Feature: the widget contract: the widget base and its entry trait, the render base, data_widget with the binding, value_format and data_type trait, the value_format type, the request type, the widget-data base, the render_widget action, the widgets extension type and domain instance, the theme and language shared properties, the widgets manifest, the entry declaration, generated extension id derivation, widget-author obligations, and shared-dependency and budget rules."
 ---
@@ -707,13 +707,13 @@ The domain also shares the template's own property `gts.frontx.mfes.comm.shared_
 
 - [ ] `p1` - **ID**: `cpt-frontx-dashboard-dod-widget-contract-entry`
 
-A widget's entry **MUST** be a plain instance of the FrontX entry type `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~`, with no derived type and no extra field. The widget author writes `id`, `requiredProperties`, `actions` and `domainActions`; the entry carries no `manifest`, `exposedModule` or `exposeAssets` field, because the bundle's manifest binds it through `exposes`. Its `mount` resolves only after it has registered its `render_widget` handler. The entry is authored in its bundle's `widgets/bundles/<widget_type>/mfe.json`, completed by the FrontX manifest pipeline, carried by the served GTS file, and registered by the root from it. The 15 entries of the catalog are written out in full in the widget catalog FEATURE (MFE entries).
+A widget's entry **MUST** be a plain instance of the FrontX entry type `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~`, with no derived type and no extra field. The widget author writes `id`, `requiredProperties`, `actions` and `domainActions`; the bundle's manifest binds the entry through `exposes`. Its `mount` resolves only after it has registered its `render_widget` handler. The entry is authored in its bundle's `widgets/bundles/<widget_type>/mfe.json`, completed by the FrontX manifest pipeline, carried by the served GTS file, and registered by the root from it. The 15 entries of the catalog are written out in full in the widget catalog FEATURE (MFE entries).
 
 The template's choices for the entry fields:
 - `requiredProperties`: theme and language. Each widget maps the host theme id to the light or dark scope of `@gears-frontx/ui-kit` and follows a theme switch without a request. The language value is the widget's `locale`: it formats values, numbers and dates for the host language. The wording a widget owns (its cannot-be-shown state, its empty states, the default chart name) is English: the renderer gets only `locale`, the shadow-root container and the payload, with the cell's title but no text table, so a widget's own words do not follow the host language yet (gears-frontx-templates#105).
 - `actions`: `render_widget`, the one extension action the domain sends to its widgets, so only entries that handle it are admitted. `markdown_card` lists it too, although it never receives `data`.
 - `domainActions`: empty. Widgets make no requests and send no action to the domain.
-- The binding: the entry's own widget bundle manifest lists it under `exposes["./<widget_type>"].entries`, where `<widget_type>` is the widget type segment; the entry itself holds no manifest reference.
+- The binding: the entry's own widget bundle manifest lists it under `exposes["./<widget_type>"].entries`, where `<widget_type>` is the widget type segment.
 - The same entry serves a cell and the larger view.
 
 **Implements**: `cpt-frontx-dashboard-fr-add-fix-widget`.
@@ -740,7 +740,7 @@ The system **MUST** ship one manifest per widget type, `gts.frontx.mfes.mfe.mf_m
 | `units` | produced by the manifest pipeline, always present | each shared unit once: `location`, `contentHash`, `answers` and `imports` |
 | `lists` | produced by the manifest pipeline, always present | each exposed module's fetch list, naming units by `contentHash`, with its `ownChunks` and its nested `lazy` and `patterns` lists |
 
-The served manifest carries exactly `id`, `exposes`, `metaData` (`publicPath`, `sharedBase?`), `units` and `lists`, the closed manifest contract of FrontX; it carries no `shared[]`, `remoteEntry` or `name`, and the runtime rejects a manifest from an older producer, so only that bundle fails to load. A served entry carries only its base fields: no `manifest`, `exposedModule` or `exposeAssets`. Each list's `ownChunks` is complete: it names every own chunk the exposed module reaches statically, and the load fails when one is omitted. A full JSON instance block is not shown because the manifest pipeline produces the manifest from the build; only `id` and the `exposes` build config (module to entry ids) are authored in `mfe.json`.
+The served manifest carries exactly `id`, `exposes`, `metaData` (`publicPath`, `sharedBase?`), `units` and `lists`, the closed manifest contract of FrontX; the runtime rejects a manifest outside this contract, so only that bundle fails to load. A served entry carries only its base fields. Each list's `ownChunks` is complete: it names every own chunk the exposed module reaches statically, and the load fails when one is omitted. A full JSON instance block is not shown because the manifest pipeline produces the manifest from the build; only `id` and the `exposes` build config (module to entry ids) are authored in `mfe.json`.
 
 **Implements**: `cpt-frontx-dashboard-nfr-bundle-budget` (manifest side).
 
@@ -843,9 +843,9 @@ A walkthrough with someone who did not build the template verifies the guide. A 
 - [ ] The `widgets` extension type narrows `domain` to the `widgets` domain id and adds no field; a generated extension's `entry` is the entry named by the widget type's `entry` trait.
 - [ ] The `widgets` domain instance declares `sharedProperties` theme, language and overlay container, `actions` `mount_ext` and `unmount_ext`, `extensionsActions` `render_widget`, `extensionsTypeId` the `widget_ext` extension type, `defaultActionTimeout` 30000, and both lifecycle-stage lists empty.
 - [ ] The domain and every entry refer to the FrontX theme and language ids; the root registers the template's minimal schema for each only when the type store has none under that id, and never replaces a schema already registered.
-- [ ] In each bundle's `mfe.json` the widget author writes the manifest's `id` and the `exposes` build config (module to entry ids); the FrontX manifest pipeline produces the served manifest's remaining fields (`exposes[K] = { entries, module, css }`, `metaData`, `units`, `lists`), and the entry stays free of `manifest`, `exposedModule` and `exposeAssets`.
+- [ ] In each bundle's `mfe.json` the widget author writes the manifest's `id` and the `exposes` build config (module to entry ids); the FrontX manifest pipeline produces the served manifest's remaining fields (`exposes[K] = { entries, module, css }`, `metaData`, `units`, `lists`), and the entry holds only its base fields.
 - [ ] A generated extension id is the `widget_ext` type followed by `UUIDv5(namespace, widget id | role | entry id)`; a stamped data id is the data type followed by `UUIDv5(namespace, widget id | role)`; a stamped render id is the render type (or the render base) followed by `UUIDv5(namespace, widget id | role | render)`; name parts are joined with `|`, in UTF-8, with ids in lowercase; ids are never persisted.
-- [ ] A widget entry is a plain FrontX `entry_mf` instance with no derived type and no extra field, written without `manifest`, `exposedModule` or `exposeAssets`; its `mount` resolves only after it registers its `render_widget` handler.
+- [ ] A widget entry is a plain FrontX `entry_mf` instance with no derived type and no extra field, holding only its base fields; its `mount` resolves only after it registers its `render_widget` handler.
 - [ ] A widget entry follows the obligations: no requests, theme mapping, ui-kit tokens, formats, text not markup, no cut-off, no meaning by colour alone, keyboard-operable, and usable with a screen reader (name, role and state on each control; empty and cannot-be-shown states as text; a text alternative for values shown only as graphics).
 - [ ] A widget entry resolves its `render_widget` handler before drawing; a widget whose drawing fails shows its own cannot-be-shown state in its area; an action that ends in fallback or times out makes the cell cannot-be-shown. The guide states the limit that a widget that fails without showing anything leaves its cell blank.
 - [ ] Given a widget whose drawing fails, or whose own check fails, when it shows its own cannot-be-shown state, then the state shows the static text "This widget cannot be shown" (English, like every widget-owned wording; gears-frontx-templates#105), the same words as the cell placeholder's default, with no error text; a screen reader reads that text; and the cell frame stays.
