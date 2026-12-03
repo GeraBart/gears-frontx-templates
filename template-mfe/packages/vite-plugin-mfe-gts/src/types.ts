@@ -132,6 +132,13 @@ export interface CapturedChunk {
   /** Deliverable stylesheet module ids, for the undeclared-CSS guard. */
   cssModules: string[];
   /**
+   * The statically bounded pattern dynamic imports the chunk's own code
+   * makes, as emitted lazy-import calls: each fixed prefix and suffix of
+   * its template literal. The prefix is relative to the chunk, the base
+   * the runtime resolves the computed path against.
+   */
+  patternCalls?: Array<{ prefix: string; suffix: string }>;
+  /**
    * Set on the entry recorded for a CSS-only chunk Vite removed: it
    * carries the chunk's CSS linkage but no JavaScript file was emitted
    * for it, so it is never an own chunk to fetch.

@@ -57,8 +57,17 @@ export class ManifestListBuilder {
     // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-write-units-lists-only
     const table = new Map<string, SharedDepUnit>();
     const lists: Record<string, SharedDepFetchList> = {};
+    // A list being converted is not converted again: lists naming each
+    // other by key (pattern files whose calls reach one another) are a
+    // cycle of keys the flat record holds, never a cycle of conversions.
+    const placing = new Set<ProducedFetchList>();
     const place = (key: string, list: ProducedFetchList): void => {
+      // @cpt-begin:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-key-cycle
+      if (placing.has(list)) return;
+      placing.add(list);
+      // @cpt-end:cpt-template-shell-algo-unit-producer-output-emit-fetch-lists:p1:inst-key-cycle
       const converted = ManifestListBuilder.convert(list, table, place);
+      placing.delete(list);
       const held = lists[key];
       lists[key] = held === undefined ? converted : ManifestListBuilder.merge(held, converted);
     };

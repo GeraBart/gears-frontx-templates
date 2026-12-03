@@ -645,8 +645,29 @@ export class MfeGtsPlugin {
       );
       this.transformKeptLazyChunks(ctx, fileName, output, bundle, state);
       this.captureChunkLinkage(fileName, output, imports, state);
+      this.capturePatternCalls(ctx, fileName, output, state);
       this.captureOpaqueImports(ctx, fileName, output, state);
     }
+  }
+
+  /**
+   * Records, on the captured chunk, every statically bounded pattern
+   * dynamic import its own code makes (an emitted `__frontx_lazy` call
+   * over a template literal): the fetch lists of the files each can name
+   * are emitted from them. Federation's own control chunks are not the
+   * MFE's code.
+   */
+  private capturePatternCalls(
+    ctx: PluginContext,
+    fileName: string,
+    output: OutputChunk,
+    state: MfeGtsBuildState
+  ): void {
+    if (FederationChunkFilter.isFederationControlChunk(output.moduleIds)) return;
+    if (!output.code.includes('__frontx_lazy')) return;
+    const calls = LazyImportTransformer.lazyPatternCalls(ctx.parse(output.code));
+    const captured = state.capturedChunks.get(fileName);
+    if (captured !== undefined && calls.length > 0) captured.patternCalls = calls;
   }
 
   /**
@@ -1029,9 +1050,18 @@ export class MfeGtsPlugin {
       chunks: state.capturedChunks,
       sharedDepNames,
     });
+    const ownPatterns = SpecifiersDeriver.ownPatternLists({
+      exposes: mfManifest.exposes,
+      chunks: state.capturedChunks,
+      sharedDepNames,
+      onError: (message) => ctx.error({ message }),
+    });
     // Every own chunk a list names must be a file the build emitted: a
     // list entry with no file would fail the load at runtime.
-    for (const owner of [exposeOwnChunks, lazyChunkOwnChunks]) {
+    const patternOwnChunks = Object.fromEntries(
+      Object.entries(ownPatterns.targets).map(([key, t]) => [key, t.ownChunks])
+    );
+    for (const owner of [exposeOwnChunks, lazyChunkOwnChunks, patternOwnChunks]) {
       for (const [key, chunks] of Object.entries(owner)) {
         for (const chunk of chunks) {
           if (!fs.existsSync(path.join(distDir, chunk))) {
@@ -1066,6 +1096,8 @@ export class MfeGtsPlugin {
       ),
       exposeOwnChunks: new Map(Object.entries(exposeOwnChunks)),
       lazyChunkOwnChunks: new Map(Object.entries(lazyChunkOwnChunks)),
+      patternTargets: new Map(Object.entries(ownPatterns.targets)),
+      patternCallers: new Map(Object.entries(ownPatterns.callers)),
       onError: (message) => ctx.error({ message }),
     });
     // @cpt-end:cpt-template-mfe-flow-mfe-fetch-list-assembly-assemble:p1:inst-compose
