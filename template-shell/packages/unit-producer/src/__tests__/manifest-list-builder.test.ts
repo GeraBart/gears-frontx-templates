@@ -37,6 +37,19 @@ describe('ManifestListBuilder', () => {
     expect(built.lists['assets/lazy.js']).toEqual({ units: [b.contentHash], ownChunks: ['assets/own.js'] });
   });
 
+  it('holds lists that name each other by key, a list naming itself included', () => {
+    const first: ProducedFetchList = { items: [a], ownChunks: [] };
+    const second: ProducedFetchList = { items: [b], ownChunks: [] };
+    first.patterns = { 'assets/first.js': first, 'assets/second.js': second };
+    second.patterns = { 'assets/first.js': first };
+    const built = ManifestListBuilder.build(
+      { './one': { items: [], ownChunks: [], patterns: { 'assets/first.js': first } } },
+      fail
+    );
+    expect(built.lists['assets/first.js']!.patterns).toEqual(['assets/first.js', 'assets/second.js']);
+    expect(built.lists['assets/second.js']!.patterns).toEqual(['assets/first.js']);
+  });
+
   it('returns exactly units and lists, both present and empty for no roots, with no exposes, shared, remoteEntry or name field', () => {
     const built = ManifestListBuilder.build({}, fail);
     expect(built).toEqual({ units: [], lists: {} });
