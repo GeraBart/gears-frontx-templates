@@ -18,6 +18,8 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitReturns": true,
+    "erasableSyntaxOnly": true,
+    "declaration": true,
     "types": [
       "vitest/globals",
       "vite/client"

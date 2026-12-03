@@ -1,5 +1,5 @@
 import { GtsPlugin } from '@gears-frontx/gts-plugin';
-import { MfeHandlerMF, type MfeEntryLifecycle, type MfeEntryMF } from '@gears-frontx/mfes';
+import { MfeBridgeFactory, MfeHandlerMF, type MfeEntryLifecycle, type MfeEntryMF } from '@gears-frontx/mfes';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IN_BUNDLE_PARTS } from '@gears-frontx/frontx-dashboard-widgets/testing';
@@ -141,6 +141,11 @@ describe('WidgetEntryHandler', () => {
     const entry: MfeEntryMF = { ...entryOf('metric_card', manifest.id), exposeAssets: { js: { sync: ['assets/x.js'] }, css: { sync: ['data:text/css,*{}'], async: [] } } };
     await expect(handler.load(entry, 'ext-6')).rejects.toThrow(/names data:text\/css/);
     expect(load).not.toHaveBeenCalled();
+  });
+
+  it('carries a bridge factory from the moment it is constructed', () => {
+    const handler = new WidgetEntryHandler({}, new Set([globalThis.location.origin]));
+    expect(handler.bridgeFactory).toBeInstanceOf(MfeBridgeFactory);
   });
 
   it('gives each root its own load key for the same extension, and the same key within one root', async () => {

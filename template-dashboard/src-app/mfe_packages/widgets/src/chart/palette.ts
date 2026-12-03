@@ -1,3 +1,5 @@
+import type { Tone } from '../types';
+
 /*
  * The series colours of every chart that colours by series, slice, tile or group: one place for all of them.
  *
@@ -128,3 +130,13 @@ export function seriesHex(position: number, scheme: Scheme): string {
 export function seriesColor(position: number): string {
   return `var(--dashboard-chart-${position + 1}, light-dark(${seriesHex(position, 'light')}, ${seriesHex(position, 'dark')}))`;
 }
+
+// The colour of a series of each tone: the kit's status colours, and its muted text colour for neutral. A tone takes a
+// series out of the positional palette, so it reads the same whatever the set of series around it.
+export const TONE_COLORS: Record<Tone, string> = {
+  neutral: 'var(--muted-foreground)',
+  success: 'var(--success)',
+  warning: 'var(--warning)',
+  danger: 'var(--danger)',
+  info: 'var(--info)',
+};

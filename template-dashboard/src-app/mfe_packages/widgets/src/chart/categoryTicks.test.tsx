@@ -1,0 +1,248 @@
+import { render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { CartesianData, CartesianRender } from '../types';
+import { CartesianChart } from './CartesianChart';
+import { MIN_LABEL_CHARS, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT } from './chrome';
+
+/*
+ * The tick labels of a category axis with long names. The tests' charts are 640 by 320 pixels (src-app/test-setup.ts).
+ * jsdom lays out no text, so the chart library would measure every label as 0 px wide and skip none: here a text is as
+ * wide as the chart's own estimate, TICK_CHAR_WIDTH per character, so `auto` skips the labels that collide, as a
+ * browser does.
+ */
+beforeEach(() => {
+  const measure = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.id !== 'recharts_measurement_span') return measure.call(this);
+    const width = (this.textContent ?? '').length * TICK_CHAR_WIDTH;
+    return { width, height: TICK_TEXT_HEIGHT, x: 0, y: 0, top: 0, left: 0, right: width, bottom: TICK_TEXT_HEIGHT, toJSON: () => ({}) };
+  });
+  return () => vi.restoreAllMocks();
+});
+
+const WORDS = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliett', 'kilo', 'lima'];
+// 12 names of 34 to 38 characters that differ from their first character.
+const LONG = WORDS.map((word) => `${word}-service-integration-test-suite`);
+// 10 names of 80 characters that differ only in their last 2 characters.
+const SHARED = Array.from({ length: 10 }, (_, index) => `${'Example shared prefix for a very long category name'.padEnd(72, '.')} item ${String(index + 1).padStart(2, '0')}`);
+
+const dataOf = (names: string[]): CartesianData => ({ series: [{ name: 'Runs', points: names.map((x, index) => ({ x, y: index + 1 })) }] });
+const ticksOf = (container: HTMLElement, axis: 'x' | 'y') => [...container.querySelectorAll(`.recharts-${axis}Axis-tick-labels .recharts-cartesian-axis-tick-value`)].map((tick) => tick.textContent ?? '');
+/** The x column of the chart's text alternative. */
+const namesOf = (label: string) =>
+  within(within(screen.getByRole('figure', { name: label })).getByRole('table', { hidden: true }))
+    .getAllByRole('row', { hidden: true })
+    .slice(1)
+    .map((row) => within(row).getAllByRole('cell', { hidden: true })[0].textContent);
+/** The names a tick label can stand for: a whole name, or each name a cut label (its text before the ellipsis) begins. */
+const namesTickedBy = (tick: string, names: string[]) => names.filter((name) => name === tick || (tick.endsWith('…') && name.startsWith(tick.slice(0, -1))));
+
+describe('cartesian_chart long category names', () => {
+  it.each<[string, CartesianRender['x_axis']]>([
+    ['auto', undefined],
+    ['every', { tick_labels: 'every' }],
+  ])('cuts the long names of a vertical bar chart with an ellipsis, so tick_labels %s labels at least half of the bars', (_mode, x_axis) => {
+    const { container } = render(<CartesianChart payload={{ render: { x_axis, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(LONG) }} label="Runs" />);
+    const ticks = ticksOf(container, 'x');
+    expect(ticks.length).toBeGreaterThanOrEqual(LONG.length / 2);
+    for (const tick of ticks) {
+      expect(tick.endsWith('…'), `should be cut: ${tick}`).toBe(true);
+      expect(namesTickedBy(tick, LONG), `should stand for one name: ${tick}`).toHaveLength(1);
+    }
+    expect(namesOf('Runs')).toEqual(LONG);
+  });
+
+  it('cuts the long names of a horizontal bar chart to its category column, a third of the chart wide', () => {
+    const { container } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(LONG) }} label="Runs" />);
+    const ticks = ticksOf(container, 'y');
+    expect(ticks).toHaveLength(LONG.length);
+    ticks.forEach((tick, index) => {
+      expect(tick.endsWith('…'), `should be cut: ${tick}`).toBe(true);
+      expect(tick.length * TICK_CHAR_WIDTH, `should fit the column: ${tick}`).toBeLessThanOrEqual(640 / 3);
+      expect(namesTickedBy(tick, LONG), `should stand for its own name: ${tick}`).toEqual([LONG[index]]);
+    });
+    expect(namesOf('Runs')).toEqual(LONG);
+  });
+
+  // What draws as before: names that fit their room, names of 10 characters or fewer, turned ticks, and value and time axes.
+  it.each<[string, CartesianRender, string[]]>([
+    ['names that fit their bands', {}, ['alpha-service-test-suite', 'bravo-service-test-suite', 'charlie-service-test-suite']],
+    ['names that fit the column of a horizontal chart', { orientation: 'horizontal' }, ['alpha-service-test-suite', 'bravo-service-test-suite']],
+  ])('writes %s whole', (_case, chart, names) => {
+    const axis = chart.orientation === 'horizontal' ? 'y' : 'x';
+    const { container } = render(<CartesianChart payload={{ render: { ...chart, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    const ticks = ticksOf(container, axis);
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const tick of ticks) expect(names, `should be a whole name: ${tick}`).toContain(tick);
+  });
+
+  it.each<[string, CartesianRender['x_axis'], number]>([
+    ['-90', { tick_angle: -90 }, 1],
+    ['-45', { tick_angle: -45 }, Math.SQRT1_2],
+    ['auto', { tick_labels: 'every', tick_angle: 'auto' }, Math.SQRT1_2],
+  ])('cuts long names on ticks turned %s, so the x axis takes a third of the chart height at most', (_angle, x_axis, sine) => {
+    const { container } = render(<CartesianChart payload={{ render: { x_axis, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(LONG) }} label="Runs" />);
+    const ticks = ticksOf(container, 'x');
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const tick of ticks) {
+      expect(tick.endsWith('…'), `should be cut: ${tick}`).toBe(true);
+      expect(tick.length * TICK_CHAR_WIDTH * sine + 16, `should fit a third of the height: ${tick}`).toBeLessThanOrEqual(320 / 3);
+      expect(namesTickedBy(tick, LONG), `should stand for one name: ${tick}`).toHaveLength(1);
+    }
+    expect(namesOf('Runs')).toEqual(LONG);
+  });
+
+  it.each<[string, CartesianRender['x_axis'], number]>([
+    ['-90', { tick_angle: -90 }, 1],
+    ['-45', { tick_angle: -45 }, Math.SQRT1_2],
+    ['auto', { tick_labels: 'every', tick_angle: 'auto' }, Math.SQRT1_2],
+  ])('draws the bars of names with a long common beginning on ticks turned %s, the names cut to a third of the chart height', (_angle, x_axis, sine) => {
+    const { container } = render(<CartesianChart payload={{ render: { x_axis, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(SHARED) }} label="Runs" />);
+    expect(container.querySelectorAll('.recharts-bar-rectangle')).toHaveLength(SHARED.length);
+    const ticks = ticksOf(container, 'x');
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const tick of ticks) expect(tick.length * TICK_CHAR_WIDTH * sine + 16, `should fit a third of the height: ${tick}`).toBeLessThanOrEqual(320 / 3);
+    expect(namesOf('Runs')).toEqual(SHARED);
+  });
+
+  it('cuts names with a long common beginning to the category column of a horizontal chart, a third of the chart wide', () => {
+    const { container } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(SHARED) }} label="Runs" />);
+    expect(container.querySelectorAll('.recharts-bar-rectangle')).toHaveLength(SHARED.length);
+    const ticks = ticksOf(container, 'y');
+    expect(ticks).toHaveLength(SHARED.length);
+    for (const tick of ticks) expect(tick.length * TICK_CHAR_WIDTH, `should fit the column: ${tick}`).toBeLessThanOrEqual(640 / 3);
+    expect(namesOf('Runs')).toEqual(SHARED);
+  });
+
+  it.each<[string, CartesianData]>([
+    ['value', { series: [{ name: 'Runs', points: Array.from({ length: 60 }, (_, index) => ({ x: 1_000_000_000 + index * 123_456_789, y: index })) }] }],
+    ['time', { series: [{ name: 'Runs', points: Array.from({ length: 60 }, (_, index) => ({ x: `2026-10-01T${String(index % 24).padStart(2, '0')}:${String(index).padStart(2, '0')}:07Z`, y: index })) }] }],
+  ])('cuts no tick of a %s axis', (type, data) => {
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: type as 'value' | 'time' }, series: [{ name: 'Runs', type: 'line' }] }, data }} />);
+    const ticks = ticksOf(container, 'x');
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const tick of ticks) expect(tick, `should be whole: ${tick}`).not.toContain('…');
+  });
+});
+
+describe('cartesian_chart tick_angle auto', () => {
+  const anglesOf = (container: HTMLElement) => [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => /rotate\((-?\d+)/.exec(tick.getAttribute('transform') ?? '')?.[1] ?? '0');
+  const every: CartesianRender['x_axis'] = { tick_labels: 'every', tick_angle: 'auto' };
+  // 32 names of 7 characters: a band of the 640 px chart is narrower than a label turned 45° needs, and as wide as one turned 90° needs.
+  const MANY = Array.from({ length: 32 }, (_, index) => `name-${String(index + 1).padStart(2, '0')}`);
+
+  it.each<[string, string[], string]>([
+    ['level, when every whole name fits its band', ['alpha-service-test-suite', 'bravo-service-test-suite', 'charlie-service-test-suite'], '0'],
+    ['at -45, when a name does not fit its band level', WORDS.map((word) => `${word}-service-test`.slice(0, 16)), '-45'],
+    ['at -90, when a band is narrower than a label turned 45° needs', MANY, '-90'],
+  ])('labels each bar with its whole name %s', (_case, names, angle) => {
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    expect(ticksOf(container, 'x')).toEqual(names);
+    expect(new Set(anglesOf(container))).toEqual(new Set([angle]));
+  });
+
+  // A band of 51 names is 11.5 px wide: a label needs two bands at 45° and at 90°. A band of 60 names needs three at 45° and two at 90°.
+  it.each<[number, string]>([
+    [51, '-45'],
+    [60, '-90'],
+  ])('labels every other one of %i bars that no turn fits, at %s', (count, angle) => {
+    const names = Array.from({ length: count }, (_, index) => `name-${String(index + 1).padStart(2, '0')}`);
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    expect(new Set(anglesOf(container))).toEqual(new Set([angle]));
+    expect(ticksOf(container, 'x')).toEqual(names.filter((_, index) => index % 2 === 0));
+  });
+
+  // Once a level label is cut, level can still keep more of it than a turn does: a turned label is capped at a third
+  // of the chart's height, about 19 characters at 320 px, so the old rule, which turned as soon as a level label was
+  // cut, showed less of every name.
+  it.each<[string, number, number]>([
+    ['one name of 120 characters', 1, 120],
+    ['three names of 60 characters', 3, 60],
+    ['four names of 25 characters', 4, 25],
+  ])('keeps the ticks level when level keeps more of the label than a turn does: %s', (_case, count, chars) => {
+    const names = Array.from({ length: count }, (_, index) => `category-${String(index + 1).padStart(2, '0')}-`.padEnd(chars, 'x'));
+    const { container, unmount } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    expect(new Set(anglesOf(container))).toEqual(new Set(['0']));
+    const level = ticksOf(container, 'x');
+    unmount();
+    const turned = render(<CartesianChart payload={{ render: { x_axis: { ...every, tick_angle: -45 }, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    const turnedLabels = ticksOf(turned.container, 'x');
+    turned.unmount();
+    expect(turnedLabels.length, 'a turned axis draws labels').toBeGreaterThan(0);
+    // Each label keeps more than the turned cut keeps of the same names, whatever that cut is at this height.
+    const turnedCap = Math.max(...turnedLabels.map((tick) => tick.length));
+    for (const tick of level) expect(tick.length, `should keep more than a turned label: ${tick}`).toBeGreaterThan(turnedCap);
+  });
+
+  it('turns to -45 when a turn keeps more of the labels than level does, and labels each bar with its cut length', () => {
+    // 22 names of 40 characters: level cuts each label to 7 characters on every other band, a -45 label keeps 18
+    // characters and its ellipsis on all of them, with the first one's cut length for the room left of it.
+    const names = Array.from({ length: 22 }, (_, index) => `integration-test-category-${String(index + 1).padStart(2, '0')}-xxxxxxxxxxx`);
+    expect(names.every((name) => name.length === 40)).toBe(true);
+    const { container, unmount } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    expect(new Set(anglesOf(container))).toEqual(new Set(['-45']));
+    const ticks = ticksOf(container, 'x');
+    expect(ticks, 'every bar is labelled').toHaveLength(names.length);
+    for (const tick of ticks) {
+      expect(tick.endsWith('…'), `should be cut: ${tick}`).toBe(true);
+      // The equality with the explicit -45 render below shares this cut path, so a regression that shortens the
+      // turned cut passes both renders. The floor holds whatever that equality compares: a label keeps more than
+      // the ellipsis alone, and at least the characters the code itself calls the minimum a viewer reads.
+      expect(tick.length, `more than the ellipsis alone: ${tick}`).toBeGreaterThan(1);
+      expect(tick.slice(0, -1).length, `keeps the minimum a viewer reads: ${tick}`).toBeGreaterThanOrEqual(MIN_LABEL_CHARS);
+    }
+    unmount();
+    // The labels the auto turn draws are the ones an explicit -45 with the same tick_labels draws for these names.
+    const turned = render(<CartesianChart payload={{ render: { x_axis: { ...every, tick_angle: -45 }, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    expect(ticksOf(turned.container, 'x')).toEqual(ticks);
+    turned.unmount();
+  });
+
+  it('labels each bar at -45 when a long first name takes only the room it needs and leaves each band wide enough', () => {
+    // 26 bands of about 21.5 px: a label turned 45° needs 21.2 px.
+    const names = ['synthetic-suite-01', ...Array.from({ length: 25 }, (_, index) => `name-${String(index + 2).padStart(2, '0')}`)];
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(names) }} />);
+    expect(ticksOf(container, 'x')).toEqual(names);
+    expect(new Set(anglesOf(container))).toEqual(new Set(['-45']));
+  });
+
+  it('writes the categories of a horizontal chart level', () => {
+    const { container } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', x_axis: every, series: [{ name: 'Runs', type: 'bar' }] }, data: dataOf(LONG) }} />);
+    expect(container.querySelector('.recharts-yAxis-tick-labels [transform*="rotate(-"]')).toBeNull();
+  });
+
+  it('keeps the ticks of a value axis level', () => {
+    const data: CartesianData = { series: [{ name: 'Runs', points: Array.from({ length: 60 }, (_, index) => ({ x: 1_000_000_000 + index * 123_456_789, y: index })) }] };
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'value', tick_angle: 'auto' }, series: [{ name: 'Runs', type: 'line' }] }, data }} />);
+    expect(new Set(anglesOf(container))).toEqual(new Set(['0']));
+  });
+});
+
+describe('cartesian_chart room left of a turned first label', () => {
+  // 10 names of `chars` characters each.
+  const namesOf = (chars: number) => Array.from({ length: 10 }, (_, index) => `team-${String(index + 1).padStart(2, '0')}-`.padEnd(chars, 'x'));
+  const drawn = (names: string[], tick_angle: -45 | 0, type: 'bar' | 'line' = 'bar') => {
+    const { container, unmount } = render(<CartesianChart payload={{ render: { x_axis: { tick_angle }, series: [{ name: 'Runs', type }] }, data: dataOf(names) }} />);
+    const first = container.querySelector('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')!;
+    const plotLeft = Number(container.querySelector('.recharts-cartesian-grid-horizontal line')?.getAttribute('x1'));
+    // A label turned 45° ends at its tick and runs left by its estimated width times cos 45°.
+    const labelLeft = Number(first.getAttribute('x')) - (first.textContent ?? '').length * TICK_CHAR_WIDTH * Math.SQRT1_2;
+    unmount();
+    return { plotLeft, labelLeft };
+  };
+
+  it('adds no room when the first label fits within the y axis and half a band', () => {
+    // A 14-character label turned 45° runs about 64 px left: past the 44 px y axis, within the y axis and half of a 59 px band.
+    const turned = drawn(namesOf(14), -45);
+    expect(turned.plotLeft).toBe(drawn(namesOf(14), 0).plotLeft);
+    expect(turned.labelLeft).toBeGreaterThanOrEqual(0);
+  });
+
+  // A bar chart's first tick stands in the middle of its band, a line chart's on the plot's left edge.
+  it.each(['bar', 'line'] as const)('adds only the room that a longer first label of a %s chart needs, so it ends at the left edge of the chart', (type) => {
+    const { labelLeft } = drawn(namesOf(19), -45, type);
+    expect(labelLeft).toBeGreaterThanOrEqual(0);
+    expect(labelLeft).toBeLessThan(2);
+  });
+});

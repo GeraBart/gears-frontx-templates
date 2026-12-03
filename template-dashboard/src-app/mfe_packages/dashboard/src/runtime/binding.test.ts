@@ -144,6 +144,32 @@ describe('cell failures', () => {
   });
 });
 
+// The kind the root hands the host's onFailure: the step that failed, carried by the failure itself.
+describe('the kind of each binding failure', () => {
+  const kindOf = async (pending: Promise<unknown>) => {
+    const error = await pending.then(() => undefined, (failure: unknown) => failure);
+    return error instanceof CellFailure ? error.kind : 'not a cell failure';
+  };
+  const shared = { far: { method: 'GET', path: '//other/s' }, named: { method: 'GET', path: '/s', variables: { team: 'team' } }, down: { method: 'GET', path: '/s' } } as Record<string, DashboardRequest>;
+
+  it.each([
+    ['a method other than GET or POST', 'request_refused', { request: { method: 'PUT' as 'GET', path: '/x' }, transform: 'response' }],
+    ['a path that is not same-origin', 'request_refused', { request: { method: 'GET', path: '//other/x' }, transform: 'response' }],
+    ['a variable the host does not give', 'request_refused', { request: { method: 'GET', path: '/x', variables: { team: 'team' } }, transform: 'response' }],
+    ['a POST body that is not an object', 'request_refused', { request: { method: 'POST', path: '/x', body: [1], variables: { team: 'period' } }, transform: 'response' }],
+    ['an unknown shared source', 'request_refused', { source: 'nowhere', transform: 'response' }],
+    ['a shared request whose path is not same-origin', 'request_refused', { source: 'far', transform: 'response' }],
+    ['a shared request that names a variable the host does not give', 'request_refused', { source: 'named', transform: 'response' }],
+    ['an own request the host rejects', 'request', { request: { method: 'GET', path: '/x' }, transform: 'response' }],
+    ['a shared request the host rejects', 'request', { source: 'down', transform: 'response' }],
+    ['a transform that does not parse', 'transform', { params: {}, transform: "{'a': }" }],
+    ['a transform whose evaluation fails', 'transform', { params: {}, transform: "{'a': 1 / 0}" }],
+  ] as [string, string, Binding][])('gives %s the kind %s', async (_name, kind, binding) => {
+    const { host } = hostOf({ '/x': new Error('503'), '/s': new Error('network down') });
+    expect(await kindOf(run(binding, host, shared, undefined, { period: '7d' }))).toBe(kind);
+  });
+});
+
 describe('which failures are a failed request (the retry button)', () => {
   const kindOf = async (pending: Promise<unknown>) => {
     const error = await pending.then(() => undefined, (failure: unknown) => failure);
@@ -231,6 +257,37 @@ describe('which failures are a failed request (the retry button)', () => {
   });
 });
 
+// A rejection the host gives with no usable toString (Object.create(null)) must not break the failure itself:
+// the cell gets the same failed request a rejection with an Error gives, with a readable text.
+describe('a rejection with no usable toString', () => {
+  /** A host whose request for every path rejects with the given value. */
+  const rejecting = (rejection: unknown): DashboardHost => ({
+    loadFile: async () => ({ types: [], instances: [] }),
+    request: async () => {
+      throw rejection;
+    },
+  });
+  const failureOf = async (pending: Promise<unknown>) => {
+    const error = await pending.then(() => undefined, (failure: unknown) => failure);
+    return {
+      kind: error instanceof CellFailure ? error.kind : 'not a cell failure',
+      text: error instanceof Error ? error.message : 'no text',
+      retryable: error instanceof RequestFailed,
+    };
+  };
+  const requests = { s: { method: 'GET', path: '/x' } } as Record<string, DashboardRequest>;
+
+  it.each([
+    ['an own request', { request: { method: 'GET', path: '/x' }, transform: 'response' } as Binding],
+    ['a shared request', { source: 's', transform: 'response' } as Binding],
+  ])('gives %s rejected with a value that has no text the failure any rejected request gives', async (_name, binding) => {
+    const plain = await failureOf(run(binding, rejecting(new Error('503')), requests));
+    expect(plain).toEqual({ kind: 'request', text: expect.stringContaining('failed: 503'), retryable: true });
+    const silent = await failureOf(run(binding, rejecting(Object.create(null)), requests));
+    expect(silent).toEqual({ kind: 'request', text: expect.stringContaining('failed: a value that cannot be shown'), retryable: true });
+  });
+});
+
 describe('requests built from the host variable values', () => {
   const PERIOD = { period: 'a&b=c#d e' };
   const own = (request: DashboardRequest): Binding => ({ request, transform: 'response' });
@@ -265,7 +322,7 @@ describe('requests built from the host variable values', () => {
     const { host, sent } = hostOf({});
     const values = { period: value } as unknown as VariableValues;
     await expect(run(own({ method: 'GET', path: '/n', variables: { period: 'period' } }), host, {}, undefined, values)).rejects.toThrow(
-      new CellFailure('request GET /n: the value of the variable period is not a string, a finite number or a boolean'),
+      new CellFailure('request GET /n: the value of the variable period is not a string, a finite number or a boolean', 'request_refused'),
     );
     expect(sent).toEqual([]);
   });
@@ -447,6 +504,13 @@ describe('fetchHost', () => {
     const init = vi.mocked(fetch).mock.calls[0][1]!;
     expect(init.method).toBe('POST');
     expect(init.body).toBe('{"a":1}');
+  });
+
+  it('keeps a fetch rejection with no usable toString from breaking the network failure line', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw Object.create(null);
+    }));
+    await expect(request()).rejects.toThrow(/network error: a value that cannot be shown/);
   });
 });
 

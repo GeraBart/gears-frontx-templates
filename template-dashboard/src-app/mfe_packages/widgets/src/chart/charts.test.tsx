@@ -2,10 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CartesianData, CartesianRender, FunnelData, FunnelRender, RadarData, RadarRender, TreemapData, TreemapRender, WaterfallData, WaterfallRender } from '../types';
+import type { CartesianData, CartesianRender, CartesianSeriesData, FunnelData, FunnelRender, RadarData, RadarRender, TreemapData, TreemapRender, WaterfallData, WaterfallRender } from '../types';
 import type { ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 import { DEFAULT_WIDGET_TEXTS, type WidgetTexts } from '../states';
 import { CartesianChart, checkCartesian } from './CartesianChart';
+import { TICK_CHAR_WIDTH } from './chrome';
 import { PieChart, checkPie } from './PieChart';
 import { FunnelChart, checkFunnel } from './FunnelChart';
 import { RadarChart, checkRadar } from './RadarChart';
@@ -96,6 +97,92 @@ describe('cartesian_chart', () => {
     expect(firstTickX(-45)).toBeGreaterThan(firstTickX(0));
   });
 
+  // The value x axis ticks at round values around the data, which run past it (1 to 9 draws 0 to 12), so the room
+  // under the plot and left of it is measured by the ticks the axis draws, not by the delivered x values.
+  const roomOf = (chart: CartesianRender, data: CartesianData) => {
+    const { container, unmount } = render(<CartesianChart payload={{ render: chart, data }} />);
+    // The lowest line of the grid stands at the plot's bottom, so the axis room is what is left of the chart's 320 px.
+    const gridBottom = Math.max(...[...container.querySelectorAll('.recharts-cartesian-grid-horizontal line')].map((line) => Number(line.getAttribute('y1'))));
+    const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')];
+    const angle = Number(/rotate\((-?\d+)/.exec(ticks[0]?.getAttribute('transform') ?? '')?.[1] ?? 0);
+    const longest = Math.max(...ticks.map((tick) => (tick.textContent ?? '').length));
+    unmount();
+    return { room: 320 - gridBottom, longest, sine: Math.abs(Math.sin((angle * Math.PI) / 180)) };
+  };
+  it.each<[string, CartesianRender, CartesianData]>([
+    [
+      'x 1 to 9 at -90',
+      { x_axis: { type: 'value', tick_angle: -90 }, series: [{ name: 'a', type: 'scatter' }] },
+      { series: [{ name: 'a', points: [1, 3, 5, 7, 9].map((x) => ({ x, y: 2 })) }] },
+    ],
+    [
+      'x 1 to 9 at -45',
+      { x_axis: { type: 'value', tick_angle: -45 }, series: [{ name: 'a', type: 'scatter' }] },
+      { series: [{ name: 'a', points: [1, 3, 5, 7, 9].map((x) => ({ x, y: 2 })) }] },
+    ],
+    [
+      'percents of 0.01 to 0.09 at -90',
+      { x_axis: { type: 'value', tick_angle: -90, value_format: { value_type: 'percent' } }, series: [{ name: 'a', type: 'scatter' }] },
+      { series: [{ name: 'a', points: [0.01, 0.03, 0.05, 0.07, 0.09].map((x) => ({ x, y: 2 })) }] },
+    ],
+    [
+      'compound hours of 1 to 9 at -90',
+      { x_axis: { type: 'value', tick_angle: -90, value_format: { value_type: 'duration', unit: 'h', compound: true } }, series: [{ name: 'a', type: 'scatter' }] },
+      { series: [{ name: 'a', points: [1, 3, 5, 7, 9].map((x) => ({ x, y: 2 })) }] },
+    ],
+  ])('leaves the x axis room for its longest drawn tick, %s', (_case, options, data) => {
+    const { room, longest, sine } = roomOf(options, data);
+    expect(room, `longest drawn tick ${longest} characters`).toBeGreaterThanOrEqual(Math.ceil(longest * TICK_CHAR_WIDTH * sine) + 16);
+  });
+
+  it('leaves room left of a value x axis for the first tick it draws, which runs past the smallest x', () => {
+    // The axis draws -100,000,000 at its left edge, past the smallest delivered x of -95,000,000.
+    const data: CartesianData = { series: [{ name: 'a', points: [{ x: -95_000_000, y: 2 }, { x: -5_000_000, y: 3 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'value', tick_angle: -45 }, series: [{ name: 'a', type: 'scatter' }] }, data }} />);
+    const first = container.querySelector('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')!;
+    expect(first.textContent).toBe('-100,000,000');
+    // A label turned 45° ends at its tick and runs left by its estimated width times cos 45°.
+    const labelLeft = Number(first.getAttribute('x')) - (first.textContent ?? '').length * TICK_CHAR_WIDTH * Math.SQRT1_2;
+    expect(labelLeft, `first tick label ${first.textContent}`).toBeGreaterThanOrEqual(0);
+  });
+
+  it('leaves room left of a time-axis scatter for the label of its leftmost point, not the first delivered one', () => {
+    // The points arrive newest-first, and the older date's text is the longer one.
+    const data: CartesianData = { series: [{ name: 'a', points: [{ x: '2027-01-01T10:00:00Z', y: 3 }, { x: '2026-12-31T10:00:00Z', y: 2 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'time', tick_angle: -45 }, series: [{ name: 'a', type: 'scatter' }] }, data }} />);
+    const first = container.querySelector('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')!;
+    // A label turned 45° ends at its tick and runs left by its estimated width times cos 45°.
+    const labelLeft = Number(first.getAttribute('x')) - (first.textContent ?? '').length * TICK_CHAR_WIDTH * Math.SQRT1_2;
+    expect(labelLeft, `first tick label ${first.textContent}`).toBeGreaterThanOrEqual(0);
+  });
+
+  it('counts no null-x point as the leftmost one when keeping room left of a turned first label', () => {
+    // Number(null) is 0, below any epoch after 1970, so a point with a null x would win the reduce and its empty
+    // text would measure no room, running the leftmost date off the chart's left edge.
+    const points = (withNull: boolean): CartesianData => ({
+      series: [
+        {
+          name: 'a',
+          points: [
+            { x: '2026-11-09T10:00:00Z', y: 2 },
+            { x: '2026-11-12T10:00:00Z', y: 3 },
+            { x: '2026-11-15T10:00:00Z', y: 4 },
+            ...(withNull ? [{ x: null, y: 4 }] : []),
+          ],
+        },
+      ],
+    });
+    const plotLeft = (withNull: boolean) => {
+      const { container, unmount } = render(
+        <CartesianChart payload={{ render: { x_axis: { type: 'time', tick_angle: -45 }, series: [{ name: 'a', type: 'scatter' }] }, data: points(withNull) }} />,
+      );
+      const left = Number(container.querySelector('clipPath rect')?.getAttribute('x'));
+      unmount();
+      return left;
+    };
+    expect(plotLeft(true)).toBe(plotLeft(false));
+  });
+
   it('draws the series in the kit chart and offers a named text alternative of the values', () => {
     const { container } = render(<CartesianChart payload={{ render: RENDER, data: DATA }} label="Orders per day" />);
     expect(container.querySelector('[data-chart]')).not.toBeNull();
@@ -173,6 +260,14 @@ describe('cartesian_chart', () => {
     expect(ticks.map((tick) => tick.getAttribute('fill'))).toEqual(ticks.map(() => 'var(--muted-foreground)'));
   });
 
+  it('marks a line point with no delivered point beside it, which has no segment to show it', () => {
+    const ys = [1, null, 2, null, 3, 4];
+    const data: CartesianData = { series: [{ name: 'Cost', points: ys.map((y, day) => ({ x: `Nov ${day + 1}`, y })) }] };
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'category' }, series: [{ name: 'Cost', type: 'line' }] }, data }} label="Cost per day" />);
+
+    expect(container.querySelectorAll('.recharts-line-dots circle')).toHaveLength(2);
+  });
+
   it('draws lines and areas on a time axis through their own points when the series are sampled at different times', () => {
     const data: CartesianData = {
       series: [
@@ -212,6 +307,33 @@ describe('cartesian_chart', () => {
     // The chart is 640px wide in the tests: 200px is nearest 10:02, 340px nearest 10:05.
     await hover(200, { tooltip: 'Nov 9, 2026, 10:02 AMErrors1', dots: 1 });
     await hover(340, { tooltip: 'Nov 9, 2026, 10:05 AMRequests7', dots: 1 });
+  });
+
+  it('shows a scatter series in the tooltip of a composed chart on a category axis, a labelled point named before its value', async () => {
+    // A bar series beside a scatter one: the composed tooltip, not the scatter chart's own.
+    const data: CartesianData = {
+      series: [
+        { name: 'Orders', points: [{ x: 'Mon', y: 12 }, { x: 'Tue', y: 7 }, { x: 'Wed', y: 9 }] },
+        { name: 'Repos', points: [{ x: 'Mon', y: 3, label: 'Repository A' }, { x: 'Tue', y: 5 }, { x: 'Wed', y: 8, label: '   ' }] },
+      ],
+    };
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'category' }, series: [{ name: 'Orders', type: 'bar' }, { name: 'Repos', type: 'scatter' }] }, data }} label="Orders" />);
+    const rows = () => [...container.querySelectorAll('.recharts-tooltip-wrapper [class*="tooltipRow"]')].map((row) => row.textContent);
+    // Recharts handles the pointer on a later frame, so each hover waits for the category it aims at.
+    const hover = (x: number, header: string) => {
+      fireEvent.mouseMove(container.querySelector('.recharts-wrapper')!, { clientX: x, clientY: 100, pageX: x, pageY: 100 });
+      return waitFor(() => expect(container.querySelector('.recharts-tooltip-wrapper')?.textContent ?? '').toContain(header));
+    };
+    // The chart is 640px wide in the tests: the three bands of its 624px plot sit near 112, 320 and 528.
+    await hover(112, 'Mon');
+    // The labelled point names itself in its series' entry, under the category header.
+    expect(rows()).toEqual(['Orders12', 'ReposRepository A 3']);
+    await hover(320, 'Tue');
+    // An unlabelled point shows its value alone.
+    expect(rows()).toEqual(['Orders7', 'Repos5']);
+    await hover(528, 'Wed');
+    // A blank label is no label, as in the Label column.
+    expect(rows()).toEqual(['Orders9', 'Repos8']);
   });
 
   it('stacks line series that share a stack group', () => {
@@ -390,6 +512,240 @@ describe('cartesian_chart', () => {
     );
     const rows = within(alternative('Spread')).getAllByRole('row', { hidden: true });
     expect(rows.slice(1).map((row) => row.textContent)).toEqual(['Share150%', 'Load240 rps']);
+  });
+
+  it('writes at most max_decimals fraction digits in the value ticks and the text alternative, a whole number with none', () => {
+    const data: CartesianData = { series: [{ name: 'Hours', points: [{ x: 'Mon', y: 47.25 }, { x: 'Tue', y: 1234 }] }] };
+    render(<CartesianChart payload={{ render: { series: [{ name: 'Hours', type: 'bar' }] }, value_format: { value_type: 'number', max_decimals: 1 }, data }} label="Hours" />);
+    const rows = within(alternative('Hours')).getAllByRole('row', { hidden: true });
+    expect(rows.slice(1).map((row) => row.textContent)).toEqual(['Mon47.3', 'Tue1,234']);
+    cleanup();
+    const small: CartesianData = { series: [{ name: 'Hours', points: [{ x: 'Mon', y: 0.4 }, { x: 'Tue', y: 1.25 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Hours', type: 'bar' }] }, value_format: { value_type: 'number', max_decimals: 1 }, data: small }} label="Hours" />);
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+    // The ticks stand at 0, 0.35, 0.7, 1.05 and 1.4; each label is the tick rounded to the cap.
+    expect(ticks).toEqual(['0', '0.4', '0.7', '1.1', '1.4']);
+    const smallRows = within(alternative('Hours')).getAllByRole('row', { hidden: true });
+    expect(smallRows.slice(1).map((row) => row.textContent)).toEqual(['Mon0.4', 'Tue1.3']);
+  });
+
+  it.each([
+    ['bar', 'vertical'],
+    ['line', 'vertical'],
+    ['area', 'vertical'],
+    ['bar', 'horizontal'],
+    ['line', 'horizontal'],
+    ['area', 'horizontal'],
+    ['scatter', 'vertical'],
+    ['scatter on a value x axis', 'vertical'],
+  ] as const)('draws only whole value ticks for max_decimals 0 on a small range, %s %s', (type, orientation) => {
+    const onValues = type === 'scatter on a value x axis';
+    const data: CartesianData = { series: [{ name: 'Runs', points: [{ x: onValues ? 1 : 'Mon', y: 0.4 }, { x: onValues ? 2 : 'Tue', y: 1.6 }] }] };
+    const options: CartesianRender = type === 'scatter on a value x axis' ? { x_axis: { type: 'value' }, series: [{ name: 'Runs', type: 'scatter' }] } : { orientation, series: [{ name: 'Runs', type }] };
+    const { container } = render(<CartesianChart payload={{ render: options, value_format: { value_type: 'number', max_decimals: 0 }, data }} label="Runs" />);
+    const axis = orientation === 'vertical' ? 'yAxis' : 'xAxis';
+    const ticks = [...container.querySelectorAll(`.recharts-${axis}-tick-labels .recharts-cartesian-axis-tick-value`)].map((tick) => tick.textContent);
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+  });
+
+  // Without `x_axis.value_format` the value x axis writes plain numbers, as the schema says; with a format its ticks
+  // are compact, as the y ticks are. Compact notation turned years 2020 to 2026 into five ticks that all read 2K.
+  it('writes plain x ticks on a value axis without a value format, and compact ones with it', () => {
+    const data: CartesianData = { series: [{ name: 'Years', points: [2020, 2022, 2024, 2026].map((x) => ({ x, y: 1 })) }] };
+    const ticksOf = (value_format?: NonNullable<CartesianRender['x_axis']>['value_format']) => {
+      const { container, unmount } = render(
+        <CartesianChart payload={{ render: { x_axis: { type: 'value', ...(value_format ? { value_format } : {}) }, series: [{ name: 'Years', type: 'scatter' }] }, data }} />,
+      );
+      const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+      unmount();
+      return ticks;
+    };
+    const plain = ticksOf();
+    expect(plain.length).toBeGreaterThan(1);
+    expect(new Set(plain).size, plain.join(' ')).toBe(plain.length);
+    for (const tick of plain) expect(tick, `plain number: ${tick}`).toMatch(/^-?[\d,]+$/);
+    const compact = ticksOf({ value_type: 'number' });
+    expect(compact.length).toBeGreaterThan(1);
+    // Compact as the y ticks are: it rounds, so close years may share a label, and none is a plain number.
+    expect(compact.join(' '), `compact ticks: ${compact.join(' ')}`).toMatch(/K|M|B/);
+  });
+
+  const seriesOf = (name: string, ys: number[], x: (at: number) => string | number = (at) => `d${at}`): CartesianSeriesData['series'][number] => ({ name, points: ys.map((y, at) => ({ x: x(at), y })) });
+  it.each<[string, CartesianRender, CartesianSeriesData['series'], 'xAxis' | 'yAxis', string[]]>([
+    ['bars below 1', { series: [{ name: 'A', type: 'bar' }] }, [seriesOf('A', [0.2, 0.6])], 'yAxis', ['0', '1']],
+    ['horizontal bars below 1', { orientation: 'horizontal', series: [{ name: 'A', type: 'bar' }] }, [seriesOf('A', [0.2, 0.6])], 'xAxis', ['0', '1']],
+    ['negative bars above -1', { series: [{ name: 'A', type: 'bar' }] }, [seriesOf('A', [-0.2, -0.6])], 'yAxis', ['-1', '0']],
+    ['scatter below 1 on a value x axis', { x_axis: { type: 'value' }, series: [{ name: 'A', type: 'scatter' }] }, [seriesOf('A', [0.2, 0.6], (at) => at)], 'yAxis', ['0', '1']],
+    ['a bar stack that sums to 1.3', { series: [{ name: 'A', type: 'bar', stack_group: 'g' }, { name: 'B', type: 'bar', stack_group: 'g' }] }, [seriesOf('A', [0.6, 0.1]), seriesOf('B', [0.7, 0.1])], 'yAxis', ['0', '1', '2']],
+    ['bars up to 7', { series: [{ name: 'A', type: 'bar' }] }, [seriesOf('A', [3, 7])], 'yAxis', ['0', '2', '4', '6', '8']],
+  ])('keeps the whole value ticks of max_decimals 0 to the span of the values, %s', (_, options, series, axis, expected) => {
+    const { container } = render(<CartesianChart payload={{ render: options, value_format: { value_type: 'number', max_decimals: 0 }, data: { series } }} label="Runs" />);
+    const ticks = [...container.querySelectorAll(`.recharts-${axis}-tick-labels .recharts-cartesian-axis-tick-value`)].map((tick) => tick.textContent);
+    expect(ticks).toEqual(expected);
+  });
+
+  // `decimals` 0 is a cap of no fraction digits like `max_decimals` 0, and gets its whole ticks: without them the
+  // compact ticks of 0 to 2000 read 0 500 1K 2K 2K, 1,500 and 2,000 rounded onto one label.
+  it('keeps the whole value ticks of decimals 0 distinct, as max_decimals 0 does', () => {
+    const data: CartesianData = { series: [{ name: 'Runs', points: [{ x: 'Mon', y: 0 }, { x: 'Tue', y: 2000 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Runs', type: 'bar' }] }, value_format: { value_type: 'number', decimals: 0 }, data }} label="Runs" />);
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+    for (const tick of ticks) expect(tick, `${tick} names a whole number`).toMatch(/^-?[\d,]+$/);
+  });
+
+  // 0 to 2000 and 0 to 3000 take five whole ticks that compact notation rounds to the same thousand (2K twice), which
+  // the whole-tick promise of `max_decimals` 0 rules out: no two labels round to one number.
+  it.each<[string, CartesianRender, CartesianSeriesData]>([
+    ['bars', { series: [{ name: 'Runs', type: 'bar' }] }, { series: [seriesOf('Runs', [0, 2000])] }],
+    ['a line', { series: [{ name: 'Runs', type: 'line' }] }, { series: [seriesOf('Runs', [0, 3000])] }],
+    ['scatter', { x_axis: { type: 'value' }, series: [{ name: 'Runs', type: 'scatter' }] }, { series: [{ name: 'Runs', points: [{ x: 0, y: 0 }, { x: 1, y: 2000 }] }] }],
+  ])('keeps the compact value ticks of max_decimals 0 distinct in the thousands, %s on the primary axis', (_, options, data) => {
+    const { container } = render(<CartesianChart payload={{ render: options, value_format: { value_type: 'number', max_decimals: 0 }, data }} label="Runs" />);
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+  });
+
+  it('writes a compound duration as its two largest parts in the value ticks and the text alternative', () => {
+    const data: CartesianData = { series: [{ name: 'Lead time', points: [{ x: 'Mon', y: 52 }, { x: 'Tue', y: 3.5 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Lead time', type: 'bar' }] }, value_format: { value_type: 'duration', unit: 'h', compound: true }, data }} label="Lead time" />);
+    const rows = within(alternative('Lead time')).getAllByRole('row', { hidden: true });
+    expect(rows.slice(1).map((row) => row.textContent)).toEqual(['Mon2d 4h', 'Tue3h 30m']);
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+    expect(ticks).toEqual(['0h', '15h', '1d 6h', '1d 21h', '2d 12h']);
+  });
+
+  // A compound duration rounds every part to a whole unit, so a fractional tick repeats a neighbour's label
+  // (1.5 s and 2 s both read 2s) or names a value no tick stands at (1s at 1.3 s). The axis draws whole ticks
+  // of its unit instead, which name a whole unit and read in the two largest parts, as a wide span's ticks
+  // do: a tick at 25000 s reads 6h 57m, not the exact value its tick stands at. Labels stay apart while the
+  // span is wide against the smallest part shown; a narrow span far from zero can repeat (86400 to 86402 s
+  // all read 1d).
+  const secondsOf = (label: string) =>
+    label
+      .split(' ')
+      .reduce((seconds, part) => seconds + Number(part.slice(0, -1)) * ({ d: 86_400, h: 3_600, m: 60, s: 1 })[part.slice(-1) as 'd' | 'h' | 'm' | 's'], 0);
+  /** A compound duration label in its milliseconds: below a second the formatter writes whole milliseconds. */
+  const msOf = (label: string) => (label.endsWith('ms') ? Number(label.slice(0, -2)) : secondsOf(label) * 1000);
+  it.each<[string, 'xAxis' | 'yAxis', CartesianRender, CartesianData]>([
+    ['bars over 0 to 2 s', 'yAxis', { series: [{ name: 'Latency', type: 'bar' }] }, { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2 }] }] }],
+    ['bars over 0 to 2.6 s', 'yAxis', { series: [{ name: 'Latency', type: 'bar' }] }, { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2.6 }] }] }],
+    ['horizontal bars over 0 to 2 s', 'xAxis', { orientation: 'horizontal', series: [{ name: 'Latency', type: 'bar' }] }, { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 2 }] }] }],
+    ['scatter on a value x axis over 0.3 to 2.6 s', 'yAxis', { x_axis: { type: 'value' }, series: [{ name: 'Latency', type: 'scatter' }] }, { series: [{ name: 'Latency', points: [{ x: 1, y: 0.3 }, { x: 2, y: 2.6 }] }] }],
+  ])('draws whole ticks of its unit on a compound duration axis for %s', (_, axisName, options, data) => {
+    const { container } = render(<CartesianChart payload={{ render: options, value_format: { value_type: 'duration', unit: 's', compound: true }, data }} label="Latency" />);
+    const ticks = [...container.querySelectorAll(`.recharts-${axisName}-tick-labels .recharts-cartesian-axis-tick-value`)].map((tick) => tick.textContent ?? '');
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+    for (const tick of ticks) expect(Number.isInteger(secondsOf(tick)), `${tick} names a whole second`).toBe(true);
+  });
+
+  it('draws whole millisecond ticks on a compound duration axis over 0 to 3 ms', () => {
+    const data: CartesianData = { series: [{ name: 'Latency', points: [{ x: 'Mon', y: 3 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: [{ name: 'Latency', type: 'bar' }] }, value_format: { value_type: 'duration', unit: 'ms', compound: true }, data }} label="Latency" />);
+    const ticks = [...container.querySelectorAll('.recharts-yAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+  });
+
+  // A whole-second tick can stand past the data: getNiceTickValues over 0..2400 ms in seconds takes 0, 1 s, 2 s and
+  // 3 s, and 3 s is past the highest value, as over the neighbouring spans of 2000 and 3000 ms. Every axis that
+  // takes the whole-second ticks takes their extent as its domain (on the primary axis of a composed chart Recharts
+  // 3.10.1 takes a number axis's explicit ticks as its domain when no domain is set, and the value x axis and the
+  // scatter's axes are given it), so the ticks cover the
+  // values and none is drawn past the plot's edge. The place of a label along its axis is the one coordinate the
+  // axis positions it by, so the guard here is that no drawn label leaves the plot, no two labels share a text, and
+  // each label stands where its value puts it.
+  const plotOf = (container: HTMLElement) => {
+    const rect = container.querySelector('clipPath rect');
+    const left = Number(rect?.getAttribute('x'));
+    const top = Number(rect?.getAttribute('y'));
+    return { left, top, right: left + Number(rect?.getAttribute('width')), bottom: top + Number(rect?.getAttribute('height')) };
+  };
+  /** The tick labels of an axis, each checked to lie in the plot and to stand at the place its value puts it. */
+  const tickPlacesOf = (container: HTMLElement, axisName: 'xAxis' | 'yAxis') => {
+    const plot = plotOf(container);
+    const places = [...container.querySelectorAll(`.recharts-${axisName}-tick-labels .recharts-cartesian-axis-tick-value`)].map((tick) => ({
+      text: tick.textContent ?? '',
+      along: axisName === 'yAxis' ? Number(tick.getAttribute('y')) : Number(tick.getAttribute('x')),
+    }));
+    expect(places.length, places.map((place) => place.text).join(' ')).toBeGreaterThan(1);
+    expect(new Set(places.map((place) => place.text)).size, places.map((place) => place.text).join(' ')).toBe(places.length);
+    const low = axisName === 'yAxis' ? plot.top : plot.left;
+    const high = axisName === 'yAxis' ? plot.bottom : plot.right;
+    for (const place of places) {
+      expect(place.along, `${place.text} at ${place.along} is inside ${low} to ${high}`).toBeGreaterThanOrEqual(low);
+      expect(place.along, `${place.text} at ${place.along} is inside ${low} to ${high}`).toBeLessThanOrEqual(high);
+    }
+    // The places grow with the values at one rate, so a label drawn at another's place (a 3 s pulled back to where
+    // 2.4 s is) fails: it breaks the rate of the labels between the first and the last.
+    const first = places[0];
+    const last = places[places.length - 1];
+    for (const place of places) {
+      const expected = first.along + ((msOf(place.text) - msOf(first.text)) / (msOf(last.text) - msOf(first.text))) * (last.along - first.along);
+      expect(place.along, `${place.text} at ${place.along}, its value puts it at ${expected}`).toBeGreaterThanOrEqual(expected - 1);
+      expect(place.along, `${place.text} at ${place.along}, its value puts it at ${expected}`).toBeLessThanOrEqual(expected + 1);
+    }
+    return places;
+  };
+  /** Each axis the whole-second ticks are drawn on, with the data that spans the table's span in ms from 0 on it. */
+  const wholeSecondCases: [string, 'xAxis' | 'yAxis', CartesianRender, (span: number) => CartesianData][] = [
+    ['the primary y axis with bars', 'yAxis', { series: [{ name: 'Latency', type: 'bar' }] }, (span) => ({ series: [{ name: 'Latency', points: [{ x: 'Mon', y: span }] }] })],
+    ['the y axis of a scatter', 'yAxis', { x_axis: { type: 'value' }, series: [{ name: 'Latency', type: 'scatter' }] }, (span) => ({ series: [{ name: 'Latency', points: [{ x: 1, y: 0 }, { x: 2, y: span }] }] })],
+    ['the value x axis of a scatter', 'xAxis', { x_axis: { type: 'value', value_format: { value_type: 'duration', unit: 'ms', compound: true } }, series: [{ name: 'Runs', type: 'scatter' }] }, (span) => ({ series: [{ name: 'Runs', points: [{ x: 0, y: 1 }, { x: span, y: 2 }] }] })],
+    ['the value x axis of a composed chart', 'xAxis', { x_axis: { type: 'value', value_format: { value_type: 'duration', unit: 'ms', compound: true } }, series: [{ name: 'Runs', type: 'line' }] }, (span) => ({ series: [{ name: 'Runs', points: [{ x: 0, y: 1 }, { x: span, y: 2 }] }] })],
+  ];
+  type WholeSecondCase = [number, string, 'xAxis' | 'yAxis', CartesianRender, (span: number) => CartesianData];
+  it.each(
+    [2000, 2400, 3000].flatMap((span): WholeSecondCase[] => wholeSecondCases.map(([name, axisName, options, dataOf]): WholeSecondCase => [span, name, axisName, options, dataOf])),
+  )('keeps every whole-second tick of 0 to %i ms inside the plot, each at its place, on %s', (span, _case, axisName, options, dataOf) => {
+    const { container } = render(
+      <CartesianChart
+        payload={{ render: options, ...(axisName === 'yAxis' ? { value_format: { value_type: 'duration', unit: 'ms', compound: true } as ValueFormat } : {}), data: dataOf(span) }} label="Latency"
+      />,
+    );
+    const places = tickPlacesOf(container, axisName);
+    // A compound duration in ms writes anything from 1 s up in whole seconds, the coarsest part it shows: whole
+    // milliseconds step two ticks onto one label (0..2000 ms read 0ms 500ms 1s 2s 2s). Below a second the ticks stay
+    // whole milliseconds, so this holds on every span here, and each of them reaches a second.
+    for (const place of places) expect(place.text === '0ms' || /^[0-9]+s$/.test(place.text), `${place.text} names a whole second`).toBe(true);
+  });
+
+  // A span a little over a second that sits on no whole second, such as 1200 to 2300 ms, holds one whole-second tick
+  // (2s) alone: an axis that kept only the ticks the span holds would draw the single label 2s and measure its room
+  // by it. Every axis that takes the whole-second ticks takes their extent as its domain instead, so all of them are
+  // drawn, none lands outside the plot, and each label stands where its value puts it.
+  it.each<[string, 'xAxis' | 'yAxis', CartesianRender, CartesianData]>([
+    ['the value x axis of a scatter', 'xAxis', { x_axis: { type: 'value', value_format: { value_type: 'duration', unit: 'ms', compound: true } }, series: [{ name: 'Runs', type: 'scatter' }] }, { series: [{ name: 'Runs', points: [{ x: 1200, y: 1 }, { x: 2300, y: 2 }] }] }],
+    ['the value x axis of a composed chart', 'xAxis', { x_axis: { type: 'value', value_format: { value_type: 'duration', unit: 'ms', compound: true } }, series: [{ name: 'Runs', type: 'line' }] }, { series: [{ name: 'Runs', points: [{ x: 1200, y: 1 }, { x: 2300, y: 2 }] }] }],
+    ['the y axis of a scatter', 'yAxis', { x_axis: { type: 'value' }, series: [{ name: 'Latency', type: 'scatter' }] }, { series: [{ name: 'Latency', points: [{ x: 1, y: 1200 }, { x: 2, y: 2300 }] }] }],
+    // The primary y axis with bars is not here: its explicit ticks were its domain before this fix too, so the case cannot fail without the fix.
+  ])('draws every whole-second tick of 1200 to 2300 ms on %s, not the one the span holds', (_, axisName, options, data) => {
+    const { container } = render(
+      <CartesianChart
+        payload={{ render: options, ...(axisName === 'yAxis' ? { value_format: { value_type: 'duration', unit: 'ms', compound: true } as ValueFormat } : {}), data }} label="Latency"
+      />,
+    );
+    tickPlacesOf(container, axisName);
+  });
+
+  // A fractional x tick rounds onto a neighbour's label under a format that shows whole values only: x 7 to 9 drew
+  // 7, 8, 8, 9, 9. The value x axis takes the whole-tick path of the y axis for such a format.
+  it.each<[string, NonNullable<CartesianRender['x_axis']>['value_format'], number[]]>([
+    ['max_decimals 0', { value_type: 'number', max_decimals: 0 }, [7, 9]],
+    ['decimals 0', { value_type: 'number', decimals: 0 }, [7, 9]],
+    ['a compound duration', { value_type: 'duration', unit: 's', compound: true }, [0, 2]],
+  ])('draws whole x ticks on a value axis for a format of %s', (_case, value_format, [low, high]) => {
+    const data: CartesianData = { series: [{ name: 'Runs', points: [low, high].map((x) => ({ x, y: 1 })) }] };
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'value', value_format }, series: [{ name: 'Runs', type: 'scatter' }] }, data }} />);
+    const ticks = [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent ?? '');
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(new Set(ticks).size, ticks.join(' ')).toBe(ticks.length);
+    if (value_format?.value_type === 'duration') for (const tick of ticks) expect(Number.isInteger(secondsOf(tick)), `${tick} names a whole second`).toBe(true);
+    else for (const tick of ticks) expect(tick, `${tick} names a whole number`).toMatch(/^-?\d+$/);
   });
 
   it('shows the empty state and its own cannot-be-shown state', () => {
@@ -670,7 +1026,10 @@ const stubSizedObserver = () => {
   const original = globalThis.ResizeObserver;
   const sized = (width: number, height: number, list?: { width: number; height: number }) => {
     globalThis.ResizeObserver = class {
-      constructor(private readonly callback: ResizeObserverCallback) {}
+      private readonly callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+      }
       observe(target: Element) {
         const contentRect = list && target.tagName === 'OL' ? list : { width, height };
         this.callback([{ target, contentRect } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
@@ -1553,10 +1912,11 @@ describe('treemap_chart', () => {
       { label: 'x', value: 1, group: null },
     ];
     const { container } = draw(items);
-    // The first tile of 120 by 120 fits no label (an estimated 128 px with its padding); the second of 120 by 40
-    // fits the label's line and padding (32 px) but not the value's second line (50 px).
-    expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapLabel"]')?.textContent ?? null)).toEqual([null, 'x']);
-    expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapValue"]')?.textContent ?? null)).toEqual([null, null]);
+    // The first tile of 120 by 120 is narrower than its label (an estimated 128 px with its padding): the label is
+    // written for the styles to cut, and the value fits under it. The second of 120 by 40 fits the label's line and
+    // padding (32 px) but not the value's second line (50 px).
+    expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapLabel"]')?.textContent ?? null)).toEqual(['Long label here', 'x']);
+    expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapValue"]')?.textContent ?? null)).toEqual(['3', null]);
     // The tooltip and the text alternative keep both anyway.
     expect(tiles(container).at(0)?.getAttribute('title')).toBe('Long label here: 3');
     expect(rowsOf().slice(1)).toEqual([
@@ -1566,7 +1926,7 @@ describe('treemap_chart', () => {
     cleanup();
     // A second tile of 120 by 30 is too low for even the label's line with its padding.
     sized(120, 120);
-    expect(tiles(draw(items).container).map((tile) => tile.querySelector('[class*="treemapLabel"]')?.textContent ?? null)).toEqual([null, null]);
+    expect(tiles(draw(items).container).map((tile) => tile.querySelector('[class*="treemapLabel"]')?.textContent ?? null)).toEqual(['Long label here', null]);
     cleanup();
     sized(600, 300);
     const wide = draw(items).container;
@@ -1642,6 +2002,12 @@ describe('treemap_chart', () => {
     const { container } = draw(items, { show_share: true });
     expect(heads(container).map((head) => head.textContent)).toEqual(['Web, 6 60%', 'Data, 4 40%']);
     expect(heads(container).map((head) => head.querySelector('[class*="treemapShare"]')?.textContent)).toEqual(['60%', '40%']);
+    // The header is a flex box, which drops the spaces at the edges of its text runs: the text stands in one inline
+    // run, so the spaces around the separator stay.
+    expect(heads(container).map((head) => [head.childNodes.length, head.firstElementChild?.textContent])).toEqual([
+      [1, 'Web, 6 60%'],
+      [1, 'Data, 4 40%'],
+    ]);
     cleanup();
     expect(heads(draw(items).container).map((head) => head.textContent)).toEqual(['Web, 6', 'Data, 4']);
     cleanup();
@@ -1664,18 +2030,31 @@ describe('treemap_chart', () => {
     expect(heads(container).map((head) => head.getAttribute('title'))).toEqual(['Web, 100% of the total']);
   });
 
-  it('hides the labels a low cell cannot fit, and keeps them in the tooltip and the text alternative', () => {
+  it('cuts a label longer than its tile and still writes the value under it, and keeps the whole label in the tooltip and the text alternative', () => {
     sized(240, 90);
     const items: TreemapData['items'] = [
       { label: 'A long repository name here', value: 3, group: null },
       { label: 'b', value: 1, group: null },
     ];
     const { container } = draw(items);
-    // Tiles of 180 by 90 and 60 by 90: the long label (an estimated 233 px) fits neither, the short one fits.
-    expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapLabel"]')?.textContent ?? null)).toEqual([null, 'b']);
-    expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapValue"]')?.textContent ?? null)).toEqual([null, '1']);
+    // Tiles of 180 by 90 and 60 by 90: the long label (an estimated 233 px) is wider than its tile and is written for
+    // the styles to cut; both values fit under their labels.
+    expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapLabel"]')?.textContent ?? null)).toEqual(['A long repository name here', 'b']);
+    expect(tiles(container).map((tile) => tile.querySelector('[class*="treemapValue"]')?.textContent ?? null)).toEqual(['3', '1']);
     expect(tiles(container).at(0)?.getAttribute('title')).toBe('A long repository name here: 3');
     expect(rowsOf().slice(1).map((row) => row[0])).toEqual(['A long repository name here', 'b']);
+  });
+
+  it('writes no text in a tile narrower than the first three characters of its label and the ellipsis', () => {
+    // Tiles of 160 by 100 and 40 by 100: the second fits a short label whole (an estimated 7 px and its 16 px of
+    // padding) but not the start of a long one (four characters, an estimated 30 px, and its padding).
+    sized(200, 100);
+    const label = (items: TreemapData['items']) => tiles(draw(items).container).map((tile) => tile.querySelector('[class*="treemapLabel"]')?.textContent ?? null);
+    expect(label([{ label: 'a', value: 4, group: null }, { label: 'b', value: 1, group: null }])).toEqual(['a', 'b']);
+    cleanup();
+    expect(label([{ label: 'a', value: 4, group: null }, { label: 'billing', value: 1, group: null }])).toEqual(['a', null]);
+    expect(tiles(document.body).at(1)?.querySelector('[class*="treemapValue"]')).toBeNull();
+    expect(tiles(document.body).at(1)?.getAttribute('title')).toBe('billing: 1');
   });
 
   it('is a figure named by its label, with a text alternative of every item, formatted by value_format', () => {

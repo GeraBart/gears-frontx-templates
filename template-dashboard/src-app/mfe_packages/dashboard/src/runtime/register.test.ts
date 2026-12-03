@@ -232,6 +232,91 @@ describe('registration order under reference lookup', () => {
     expect(stamped('45', { points: [{ x: 'Mon', y: 10, series: 'ok', name: 'ok' }] })).toThrow();
   });
 
+  it('accepts a markdown_card render with text_width reading or full, and fails one with another value', () => {
+    const type = shipped.find((id) => id.endsWith('.markdown_card.v1~'))!;
+    const { types } = loaded();
+    const result = registerDashboard(types, dashboardOf([
+      { size: 'large', widget: { id: `${type}1a2b3c4d-0000-4000-8000-0000000000e1`, render: { body: 'A paragraph.', text_width: 'reading' } } },
+      { size: 'large', widget: { id: `${type}1a2b3c4d-0000-4000-8000-0000000000e2`, render: { body: 'A paragraph.', text_width: 'full' } } },
+      { size: 'large', widget: { id: `${type}1a2b3c4d-0000-4000-8000-0000000000e3`, render: { body: 'A paragraph.', text_width: 'narrow' } } },
+    ]));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(2, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(2, 'cell'))).toMatch(/\/render\/text_width/);
+  });
+
+  it('accepts a markdown_card render with heading_style section or default, and fails one with another value', () => {
+    const type = shipped.find((id) => id.endsWith('.markdown_card.v1~'))!;
+    const { types } = loaded();
+    const result = registerDashboard(types, dashboardOf([
+      { size: 'large', frame: false, widget: { id: `${type}1a2b3c4d-0000-4000-8000-0000000000d1`, render: { body: '## Delivery', heading_style: 'section' } } },
+      { size: 'large', frame: false, widget: { id: `${type}1a2b3c4d-0000-4000-8000-0000000000d2`, render: { body: '## Delivery', heading_style: 'default' } } },
+      { size: 'large', frame: false, widget: { id: `${type}1a2b3c4d-0000-4000-8000-0000000000d3`, render: { body: '## Delivery', heading_style: 'loud' } } },
+    ]));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(2, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(2, 'cell'))).toMatch(/\/render\/heading_style/);
+  });
+
+  it('accepts a markdown_card render with each shared tone, and fails one with a tone outside them', () => {
+    const type = shipped.find((id) => id.endsWith('.markdown_card.v1~'))!;
+    const { types } = loaded();
+    const tones = ['neutral', 'success', 'warning', 'danger', 'info', 'destructive'];
+    const result = registerDashboard(types, dashboardOf(tones.map((tone, index) => ({ size: 'medium', widget: { id: `${type}1a2b3c4d-0000-4000-8000-0000000000c${index}`, render: { body: 'A note.', tone } } }))));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(5, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(5, 'cell'))).toMatch(/\/render\/tone/);
+  });
+
+  it('accepts a data widget empty_text of 1 to 160 characters, and fails only the cell whose empty_text is empty, longer or not a string', () => {
+    const type = shipped.find((id) => id.endsWith('.metric_card.v1~'))!;
+    const metric = demoWidgets.find((widget) => widget.id.startsWith(type))!;
+    const { types } = loaded();
+    const texts: unknown[] = ['x', 'x'.repeat(160), '', 'x'.repeat(161), 7];
+    const result = registerDashboard(types, dashboardOf(texts.map((emptyText, index) => ({ size: 'small', widget: { ...metric, id: `${type}1a2b3c4d-0000-4000-8000-0000000000b${index}`, empty_text: emptyText } }))));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(2, 'cell'), slotOf(3, 'cell'), slotOf(4, 'cell')]);
+    for (const index of [2, 3, 4]) expect(result.ok && result.failed.get(slotOf(index, 'cell'))).toMatch(/\/empty_text/);
+  });
+
+  it('fails a markdown_card that carries an empty_text, which only a data widget takes', () => {
+    const type = shipped.find((id) => id.endsWith('.markdown_card.v1~'))!;
+    const { types } = loaded();
+    const result = registerDashboard(types, dashboardOf([
+      { size: 'medium', widget: { id: `${type}1a2b3c4d-0000-4000-8000-0000000000a1`, render: { body: 'A note.' } } },
+      { size: 'medium', widget: { id: `${type}1a2b3c4d-0000-4000-8000-0000000000a2`, render: { body: 'A note.' }, empty_text: 'Nothing yet.' } },
+    ]));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(1, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(1, 'cell'))).toMatch(/unevaluated property `#\/empty_text`/);
+  });
+
+  it('accepts a metric_card render with null_value empty or dash, and fails one with another value', () => {
+    const type = shipped.find((id) => id.endsWith('.metric_card.v1~'))!;
+    const metric = demoWidgets.find((widget) => widget.id.startsWith(type))!;
+    const { types } = loaded();
+    const result = registerDashboard(types, dashboardOf(['empty', 'dash', 'blank'].map((nullValue, index) => ({ size: 'small', widget: { ...metric, id: `${type}1a2b3c4d-0000-4000-8000-0000000000f${index}`, render: { ...metric.render, null_value: nullValue } } }))));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(2, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(2, 'cell'))).toMatch(/\/render\/null_value/);
+  });
+
+  it('accepts a metric_card reference_display change with a reference_label, and fails one without it, with another display or with a blank one', () => {
+    const type = shipped.find((id) => id.endsWith('.metric_card.v1~'))!;
+    const metric = demoWidgets.find((widget) => widget.id.startsWith(type))!;
+    const { reference_label: _label, ...unlabelled } = metric.render as Record<string, unknown>;
+    const renders = [
+      { ...unlabelled, reference_display: 'change', reference_label: 'since the previous period' },
+      { ...unlabelled, reference_display: 'values' },
+      { ...unlabelled },
+      { ...unlabelled, reference_display: 'change' },
+      { ...unlabelled, reference_display: 'delta', reference_label: 'since the previous period' },
+      // A label of no visible character draws the change alone: the change form requires one with a non-space character.
+      { ...unlabelled, reference_display: 'change', reference_label: '' },
+      { ...unlabelled, reference_display: 'change', reference_label: '  ' },
+    ];
+    const { types } = loaded();
+    const result = registerDashboard(types, dashboardOf(renders.map((render, index) => ({ size: 'small', widget: { ...metric, id: `${type}1a2b3c4d-0000-4000-8000-0000000000d${index}`, render } }))));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(3, 'cell'), slotOf(4, 'cell'), slotOf(5, 'cell'), slotOf(6, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(3, 'cell'))).toMatch(/\/render must have required property 'reference_label'/);
+    expect(result.ok && result.failed.get(slotOf(4, 'cell'))).toMatch(/\/render\/reference_display/);
+    for (const index of [5, 6]) expect(result.ok && result.failed.get(slotOf(index, 'cell'))).toMatch(/\/render\/reference_label/);
+  });
+
   it('accepts a metric_card render with better neutral, and fails one with a direction outside the catalog values', () => {
     const type = shipped.find((id) => id.endsWith('.metric_card.v1~'))!;
     const metric = demoWidgets.find((widget) => widget.id.startsWith(type))!;
@@ -314,6 +399,66 @@ describe('registration order under reference lookup', () => {
     expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(2, 'cell'), slotOf(3, 'cell')]);
     expect(result.ok && result.failed.get(slotOf(2, 'cell'))).toMatch(/\/render\/page_size/);
     expect(result.ok && result.failed.get(slotOf(3, 'cell'))).toMatch(/\/render\/page_size/);
+  });
+
+  it('accepts a grid column_widths of shared or content, and fails any other value', () => {
+    const type = shipped.find((id) => id.endsWith('.grid.v1~'))!;
+    const grid = demoWidgets.find((widget) => widget.id.startsWith(type))!;
+    const { types } = loaded();
+    const values = ['shared', 'content', 'auto', true];
+    const result = registerDashboard(types, dashboardOf(values.map((value, index) => withRender(type, grid, 'column_widths', `b${index}`, value))));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(2, 'cell'), slotOf(3, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(2, 'cell'))).toMatch(/\/render\/column_widths/);
+  });
+
+  it('accepts a cartesian_chart stack_labels of segments or total, and fails any other value', () => {
+    const type = shipped.find((id) => id.endsWith('.cartesian_chart.v1~'))!;
+    const chart = demoWidgets.find((widget) => widget.id.startsWith(type))!;
+    const { types } = loaded();
+    const values = ['segments', 'total', 'sum', true];
+    const result = registerDashboard(types, dashboardOf(values.map((value, index) => withRender(type, chart, 'stack_labels', `d${index}`, value))));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(2, 'cell'), slotOf(3, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(2, 'cell'))).toMatch(/\/render\/stack_labels/);
+  });
+
+  it('accepts a cartesian_chart max_bar_width of a whole number of pixels from 1, and fails any other value', () => {
+    const type = shipped.find((id) => id.endsWith('.cartesian_chart.v1~'))!;
+    const chart = demoWidgets.find((widget) => widget.id.startsWith(type))!;
+    const { types } = loaded();
+    const values = [1, 24, 0, 2.5, '24'];
+    const result = registerDashboard(types, dashboardOf(values.map((value, index) => withRender(type, chart, 'max_bar_width', `e${index}`, value))));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(2, 'cell'), slotOf(3, 'cell'), slotOf(4, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(2, 'cell'))).toMatch(/\/render\/max_bar_width/);
+  });
+
+  it('accepts a cartesian_chart series_tones of the shared tones, and fails a tone outside them', () => {
+    const type = shipped.find((id) => id.endsWith('.cartesian_chart.v1~'))!;
+    const chart = demoWidgets.find((widget) => widget.id.startsWith(type))!;
+    const { types } = loaded();
+    const values = [{ failed: 'danger', ok: 'success' }, {}, { failed: 'red' }];
+    const result = registerDashboard(types, dashboardOf(values.map((value, index) => withRender(type, chart, 'series_tones', `c${index}`, value))));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(2, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(2, 'cell'))).toMatch(/\/render\/series_tones/);
+  });
+
+  it('accepts a cartesian_chart x_axis.tick_angle of auto, and fails a rotation outside its closed values', () => {
+    const type = shipped.find((id) => id.endsWith('.cartesian_chart.v1~'))!;
+    const chart = demoWidgets.find((widget) => widget.id.startsWith(type))!;
+    const { types } = loaded();
+    const values = ['auto', -45, -30, 'AUTO'];
+    const result = registerDashboard(types, dashboardOf(values.map((value, index) => withRender(type, chart, 'x_axis', `d${index}`, { ...(chart.render.x_axis as object), tick_angle: value }))));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(2, 'cell'), slotOf(3, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(2, 'cell'))).toMatch(/\/render\/x_axis\/tick_angle/);
+  });
+
+  it('accepts a cartesian_chart x_axis.value_format of the shared value_format type, and fails one outside its closed values', () => {
+    const type = shipped.find((id) => id.endsWith('.cartesian_chart.v1~'))!;
+    const chart = demoWidgets.find((widget) => widget.id.startsWith(type))!;
+    const { types } = loaded();
+    const values = [{ value_type: 'percent', decimals: 1 }, { value_type: 'money' }, { value_type: 'percent', unit: 's' }];
+    const result = registerDashboard(types, dashboardOf(values.map((value, index) => withRender(type, chart, 'x_axis', `f${index}`, { ...(chart.render.x_axis as object), type: 'value', value_format: value }))));
+    expect(result.ok && [...result.failed.keys()]).toEqual([slotOf(1, 'cell'), slotOf(2, 'cell')]);
+    expect(result.ok && result.failed.get(slotOf(1, 'cell'))).toMatch(/\/render\/x_axis\/value_format/);
   });
 
   it('accepts ranked status tones from the shared tones type, and fails a tone outside its closed values or an empty status', () => {
@@ -1506,6 +1651,32 @@ describe('the radar_chart data type', () => {
   });
 });
 
+// The cartesian_chart data type on the real store: the optional label of a point.
+describe('the cartesian_chart data type', () => {
+  const CARTESIAN_DATA = 'gts.frontx.dashboard.widget_data.widget_data.v1~frontx.dashboard.widget_data.cartesian_chart.v1~';
+  const problemOf = problemOfFor(CARTESIAN_DATA, 'ab');
+  const withPoint = (point: Record<string, unknown>) => ({ series: [{ name: 'Repos', points: [{ x: 1, y: 2, ...point }] }] });
+
+  it.each([
+    ['a point without a label', withPoint({})],
+    ['a point with a label', withPoint({ label: 'web', size: 3 })],
+    ['a point with only a label', withPoint({ label: 'a' })],
+    ['a point with a null label', withPoint({ label: null })],
+    ['a long-form point with a label', { points: [{ x: 1, y: 2, series: 'Repos', size: 3, label: 'web' }] }],
+  ])('takes %s', (_name, data) => {
+    expect(problemOf(data)).toBeNull();
+  });
+
+  it.each([
+    ['a number label', withPoint({ label: 7 }), /\/series\/0\/points\/0\/label is not of type/],
+    ['an extra point field', withPoint({ name: 'web' }), /\/series\/0\/points\/0 Additional property `name`/],
+    ['an extra point field color', withPoint({ color: 'red' }), /\/series\/0\/points\/0 Additional property `color`/],
+    ['a number label on a long-form point', { points: [{ x: 1, y: 2, series: 'Repos', label: 7 }] }, /\/points\/0\/label is not of type/],
+  ])('fails %s', (_name, data, reason) => {
+    expect(problemOf(data)).toMatch(reason);
+  });
+});
+
 // The funnel_chart data type on the real store: what a transform result must carry, as the root registers it.
 describe('the funnel_chart data type', () => {
   const FUNNEL_DATA = 'gts.frontx.dashboard.widget_data.widget_data.v1~frontx.dashboard.widget_data.funnel_chart.v1~';
@@ -1629,6 +1800,36 @@ describe('the activity_feed data type', () => {
   });
 });
 
+// The grid data type on the real store: the row cap, and the full count of a result the rows are the first part of.
+describe('the grid data type', () => {
+  const GRID_DATA = 'gts.frontx.dashboard.widget_data.widget_data.v1~frontx.dashboard.widget_data.grid.v1~';
+  const problemOf = problemOfFor(GRID_DATA, '9a');
+  const rows = (count: number) => Array.from({ length: count }, (_, index) => [`r${index}`]);
+
+  it.each([
+    ['500 rows', { rows: rows(500) }],
+    ['500 rows of a result of 650', { rows: rows(500), total_rows: 650 }],
+    ['a null total_rows', { rows: rows(2), total_rows: null }],
+  ])('takes %s', (_name, data) => {
+    expect(problemOf(data)).toBeNull();
+  });
+
+  it.each([
+    ['501 rows, even with total_rows', { rows: rows(501), total_rows: 650 }, /\/rows Too many items in `#\/rows`, should be `500` at most/],
+    ['a fractional total_rows', { rows: rows(2), total_rows: 2.5 }, /\/total_rows is not of type/],
+    ['a string total_rows', { rows: rows(2), total_rows: '650' }, /\/total_rows is not of type/],
+    ['a negative total_rows', { rows: rows(2), total_rows: -1 }, /\/total_rows Value in `#\/total_rows` is `-1`, but should be `0` at minimum/],
+    ['an extra top field', { rows: rows(2), total: 650 }, /Invalid unevaluated property `#\/total`/],
+  ])('fails %s', (_name, data, reason) => {
+    expect(problemOf(data)).toMatch(reason);
+  });
+
+  // The schema says only integer: the widget cross-check fails a count below the rows delivered.
+  it('takes a total_rows below the rows at the schema, which the widget cross-check fails the cell for', () => {
+    expect(problemOf({ rows: rows(2), total_rows: 1 })).toBeNull();
+  });
+});
+
 // Why every catalog widget checks its numbers itself: a transform can compute NaN or an infinity (CEL `0.0/0.0`,
 // `1.0/0.0`), and the store takes them in a `number` field, and NaN even in an `integer` one.
 describe('numbers that are not finite, on the real store', () => {
@@ -1654,5 +1855,34 @@ describe('numbers that are not finite, on the real store', () => {
     [-Infinity, false],
   ])('takes %s in an integer field of a render type: %s', (value, taken) => {
     expect(validOf({ id: `${GRID_RENDER}1a2b3c4d-0000-4000-8000-0000000000a2`, columns: [{ key: 'a' }], frozen_columns: value })).toBe(taken);
+  });
+});
+
+// A store that rejects a registration with a value that has no usable toString: the failure still gets a readable line.
+describe('a registration rejected with a value that has no usable toString', () => {
+  const refusing = {
+    register: () => {
+      throw Object.create(null);
+    },
+  };
+  it('fails the dashboard with a readable problem instead of a TypeError of its own', () => {
+    expect(registerDashboard(refusing as never, dashboardOf([{ size: 'small', widget: pie('1a2b3c4d-0000-4000-8000-0000000000aa') }]))).toEqual({
+      ok: false,
+      problem: 'the dashboard fails its type: a value that cannot be shown',
+    });
+  });
+});
+
+describe('a registration rejected with a thrown string of several lines', () => {
+  const stringThrowing = {
+    register: () => {
+      throw 'no types today\nat the store\n[dashboard] faked';
+    },
+  };
+  it('keeps two lines of it, as of an Error', () => {
+    expect(registerDashboard(stringThrowing as never, dashboardOf([{ size: 'small', widget: pie('1a2b3c4d-0000-4000-8000-0000000000bb') }]))).toEqual({
+      ok: false,
+      problem: 'the dashboard fails its type: no types today at the store',
+    });
   });
 });

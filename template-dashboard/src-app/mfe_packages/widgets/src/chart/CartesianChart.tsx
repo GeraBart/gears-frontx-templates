@@ -1,15 +1,16 @@
-import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, Text, XAxis, YAxis, ZAxis, usePlotArea, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
+import { Area, Bar, CartesianGrid, ComposedChart, LabelList, Line, ReferenceLine, Scatter, ScatterChart, Text, XAxis, YAxis, ZAxis, getNiceTickValues, usePlotArea, useYAxisScale, type LabelProps, type TextProps } from 'recharts';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@gears-frontx/ui-kit';
-import type { RenderWidgetPayload } from '@gears-frontx/frontx-dashboard-root/contract';
+import type { RenderWidgetPayload, ValueFormat } from '@gears-frontx/frontx-dashboard-root/contract';
 
-import { formatShare, formatValue, textOf, nonFiniteProblemOf } from '../format';
+import { compoundDurationUnitOf, formatShare, formatValue, textOf, nonFiniteProblemOf } from '../format';
 import { legendOf, seriesColor } from './legend';
+import { TONE_COLORS } from './palette';
 import { dateFormatOf, timeOf as timeOfText } from '../time';
-import { DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
+import { accessibleNameOf, DEFAULT_WIDGET_TEXTS, ValuesText, WidgetCannotBeShown, WidgetEmpty, type WidgetTexts } from '../states';
 import type { CartesianData, CartesianRender, CartesianSeriesData, CartesianSeriesOption, ReferenceLineOption } from '../types';
 import styles from '../widgets.module.css';
 import { ChartShell } from './ChartShell';
-import { charsIn, cutLabel, FILL, MIN_LABEL_CHARS, pickIndexOf, TICK, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT } from './chrome';
+import { charsIn, cutLabel, FILL, MIN_LABEL_CHARS, pickIndexOf, TICK, TICK_CHAR_WIDTH, TICK_TEXT_HEIGHT, tickTextWidth } from './chrome';
 import type { ValuesTable } from './DataView';
 import { isCompact, isLaidOut, useElementSize } from './size';
 
@@ -17,9 +18,12 @@ import { isCompact, isLaidOut, useElementSize } from './size';
 const MIN_LABELLED_BAR = 28;
 const PRIMARY_AXIS_WIDTH = 44;
 const SECONDARY_AXIS_WIDTH = 44;
-// A rotated tick, and a category tick beside a horizontal chart, stays on one line: Recharts wraps tick text to the slot
-// width, which breaks a rotated label into overlapping lines; the category label is cut to its room instead.
+// WORKAROUND: Recharts measures tick text at the page's font size, larger than the kit's tick size, and wraps it at the
+// axis width: a rotated label breaks into overlapping lines and a two-part duration onto two. These ticks stay on one
+// line, as does a category tick beside a horizontal chart, whose label is cut to its room instead.
 const ONE_LINE_TICK = { ...TICK, width: 10_000 };
+// INVARIANT: Recharts draws a y tick's text this far from the plot, so an axis is its longest tick text wide and this.
+export const VALUE_TICK_GAP = 8;
 // The heights of a value label and of an end label line, at the micro text size, with the value label's offset.
 const VALUE_LABEL_HEIGHT = 12;
 const END_LABEL_HEIGHT = 12;
@@ -156,8 +160,10 @@ function checkSeriesForm(render: CartesianRender, { data, pointAt, seriesAt }: S
   // @cpt-begin:cpt-frontx-dashboard-algo-widget-catalog-cartesian-checks:p2:inst-wc-cart-size
   for (const [seriesIndex, series] of data.series.entries()) {
     if ((optionOf(series.name)?.type ?? 'bar') === 'scatter') continue;
-    const index = series.points.findIndex((point) => point.size !== undefined && point.size !== null);
-    if (index >= 0) return `cartesian_chart: ${pointAt(seriesIndex, index)} has a size, and only a scatter series takes one`;
+    for (const field of ['size', 'label'] as const) {
+      const index = series.points.findIndex((point) => point[field] !== undefined && point[field] !== null);
+      if (index >= 0) return `cartesian_chart: ${pointAt(seriesIndex, index)} has a ${field}, and only a scatter series takes one`;
+    }
   }
   // @cpt-end:cpt-frontx-dashboard-algo-widget-catalog-cartesian-checks:p2:inst-wc-cart-size
   const sideOf = (name: string | null) => (optionOf(name)?.y_axis === 'secondary' ? 'secondary' : 'primary');
@@ -446,6 +452,69 @@ function drawnValues(
   });
 }
 
+/** The lowest and highest of the values a value axis draws its whole ticks over: a reference line on it extends them. */
+function rangeOf(values: number[], referenceLines?: ReferenceLineOption[]): { low: number; high: number } | null {
+  let low = Infinity;
+  let high = -Infinity;
+  const take = (value: unknown) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return;
+    low = Math.min(low, value);
+    high = Math.max(high, value);
+  };
+  values.forEach(take);
+  for (const line of referenceLines ?? []) if ((line.axis ?? 'y') === 'y') take(line.value);
+  return low > high ? null : { low, high };
+}
+
+/**
+ * The tick count of a value axis with whole ticks: one per whole number from the floor of its lowest to the ceiling of
+ * its highest value, from 2 to the Recharts default of 5. At 5 the whole ticks of a span below 4 step by 1 past its values
+ * (0.2 and 0.6 would take 0 to 4); a wider span keeps the default. A compound duration in `ms` counts whole seconds
+ * once its span reaches one (`msUnit`): its formatter writes anything from 1 s up in whole seconds, the coarsest part
+ * it shows, so whole milliseconds step two ticks onto one label (0..2000 ms read 0ms 500ms 1s 2s 2s).
+ */
+function wholeTickCountOf(values: number[], referenceLines?: ReferenceLineOption[], msUnit = false): number {
+  const range = rangeOf(values, referenceLines);
+  if (!range) return 5;
+  const scale = msUnit && range.high - range.low >= 1000 ? 1000 : 1;
+  return Math.min(5, Math.max(2, Math.ceil(range.high / scale) - Math.floor(range.low / scale) + 1));
+}
+
+/** Whether a format draws whole ticks: no fraction digits (`decimals` like `max_decimals` 0, never a percent) or a compound duration, whose ticks name whole units. */
+const wholeTicksOf = (format: ValueFormat | undefined, unit = compoundDurationUnitOf(format)) =>
+  (format?.value_type !== 'percent' && (format?.decimals ?? format?.max_decimals) === 0) || unit !== null;
+
+/**
+ * The whole-second ticks of a compound duration in `ms` whose span reaches a second, at their milliseconds: the axis
+ * takes them explicitly, since ranging the span itself by the whole-tick count can still step inside a second
+ * (0..2400 ms would take 0, 800, 1600, 2400, whose labels read 0ms 1s 2s 2s). Ranging the span in seconds, the
+ * coarsest part the formatter shows, keeps every tick on its own second. Null below a second, where the axis ranges
+ * its whole milliseconds itself from the whole-tick count. A tick can stand past the span's ends (1200..2300 ms
+ * takes 1 s and 3 s), so every axis that takes the ticks takes their extent as its domain: the ticks then cover the
+ * values and none is drawn past the plot's edge. On the primary axis of a composed chart that is already so
+ * (Recharts 3.10.1 takes a number axis's explicit ticks as its domain when no domain is set); the value x axis and
+ * the scatter's axes are given the extent where the ticks are passed.
+ */
+function wholeSecondTicksOf(values: number[], referenceLines?: ReferenceLineOption[]): number[] | null {
+  const range = rangeOf(values, referenceLines);
+  if (!range || range.high - range.low < 1000) return null;
+  const count = Math.min(5, Math.max(2, Math.ceil(range.high / 1000) - Math.floor(range.low / 1000) + 1));
+  return getNiceTickValues([range.low / 1000, range.high / 1000], count, false).map((tick) => tick * 1000);
+}
+
+/** The sine of a tick angle: how much of a turned label's length runs along the axis it hangs under. */
+const sineOf = (angle: number) => Math.abs(Math.sin((angle * Math.PI) / 180));
+
+/**
+ * The bar of a stack that carries its total label: the one that reaches the running total the stack's sum points to,
+ * a positive sum its highest end and a negative one its lowest, and a sum of 0 the last bar, whose own end is the sum.
+ */
+function endBarOf(bars: { index: number; end: number }[], total: number): { index: number; end: number } {
+  if (total > 0) return bars.reduce((best, bar) => (bar.end >= best.end ? bar : best));
+  if (total < 0) return bars.reduce((best, bar) => (bar.end <= best.end ? bar : best));
+  return bars[bars.length - 1];
+}
+
 // @cpt-dod:cpt-frontx-dashboard-dod-widget-catalog-rendering:p2
 /** The `cartesian_chart` widget: the kit chart with Recharts series on one or two y axes. */
 export function CartesianChart({
@@ -463,7 +532,18 @@ export function CartesianChart({
   container?: HTMLElement | ShadowRoot | null;
 }) {
   const { render, data: delivered, value_format } = payload;
-  const label = labelProp ?? texts.chart;
+  const label = accessibleNameOf(labelProp, payload.title, texts.chart);
+  // A cap of no fraction digits (`decimals` 0 like `max_decimals` 0) draws whole ticks only on the primary value
+  // axis, so no two labels round to one number.
+  // A compound duration rounds every part to a whole unit, so a fractional tick would repeat a neighbour's label or
+  // stand between whole units: its axis asks for whole ticks of its unit, which name a whole unit and read in the
+  // two largest parts, as a wide span's ticks do (a 25000 s tick reads 6h 57m). In `ms` the coarsest part the
+  // formatter shows is the second, so once the span reaches one the ticks are whole seconds
+  // (`wholeSecondTicksOf`); below it they are whole milliseconds. Labels stay apart while the span is wide against
+  // the smallest part shown; a narrow span far from zero can repeat (86400 to 86402 s all read 1d).
+  const compoundUnit = compoundDurationUnitOf(value_format);
+  // `decimals` fixes the fraction digits at least as hard as `max_decimals` caps them, so 0 of either promises whole values.
+  const wholeTicks = wholeTicksOf(value_format, compoundUnit);
   const [measure, { width, height }] = useElementSize();
   const laidOut = isLaidOut({ width, height });
   const compact = isCompact(height);
@@ -476,12 +556,14 @@ export function CartesianChart({
   const problem = checkSeriesForm(render, form);
   if (problem) return <WidgetCannotBeShown texts={texts} problem={problem} />;
   const { data } = form;
-  if (data.series.length === 0 || data.series.every((series) => series.points.length === 0)) return <WidgetEmpty texts={texts} />;
+  if (data.series.length === 0 || data.series.every((series) => series.points.length === 0)) return <WidgetEmpty texts={texts} text={payload.empty_text} />;
 
   const axis = render.x_axis?.type ?? 'category';
   const optionOf = optionsOf(render);
   const typeOf = (name: string | null) => optionOf(name)?.type ?? 'bar';
-  const config: ChartConfig = Object.fromEntries(data.series.map((series, index) => [`s${index}`, { label: series.name ?? '', color: seriesColor(index) }]));
+  const tones = render.series_tones ?? {};
+  const colorOf = (name: string | null, index: number) => (name !== null && Object.hasOwn(tones, name) ? TONE_COLORS[tones[name]] : seriesColor(index));
+  const config: ChartConfig = Object.fromEntries(data.series.map((series, index) => [`s${index}`, { label: series.name ?? '', color: colorOf(series.name, index) }]));
   const format = (value: string | number | null) => (typeof value === 'number' ? formatValue(value, value_format, locale) : (value ?? ''));
   const unit = render.y_axis_secondary?.unit ?? '';
   // A series on the secondary axis shows plain numbers with that axis's unit; the others follow value_format.
@@ -525,13 +607,31 @@ export function CartesianChart({
   // A date before the year 1 writes its era, so the year 0 (1 BC) does not read as the year 1.
   const tickDates = dateFormatOf(locale, days || last - first >= 2 * DAY ? dayFormat : oneDay ? { timeStyle } : { month: 'short', day: 'numeric', ...hours });
   const fullDates = dateFormatOf(locale, days ? dayFormat : { dateStyle: 'medium', timeStyle });
-  const xText = (value: string | number | null) => (axis === 'time' && typeof value === 'number' ? fullDates(value) : textOf(value, undefined, locale));
-  const tickText = (value: string | number | null) => (axis === 'time' && typeof value === 'number' ? tickDates(value) : textOf(value, undefined, locale));
+  const xFormat = axis === 'value' ? render.x_axis?.value_format : undefined;
+  // A cap of no fraction digits, or a compound duration, draws whole ticks on the value x axis, as the widget's value
+  // format draws them on the primary y axis: a fractional tick would round onto a neighbour's label. In `ms` the
+  // whole ticks are whole seconds once the span reaches one, as on the primary y axis.
+  const xCompoundUnit = compoundDurationUnitOf(xFormat);
+  const xMsUnit = xCompoundUnit === 'ms';
+  const xWholeTicks = axis === 'value' && wholeTicksOf(xFormat, xCompoundUnit);
+  // A reference line on the value x axis extends it to hold the line, so its value counts for the ticks like a point's x.
+  const xLineValues = (render.reference_lines ?? []).flatMap((line) => ((line.axis ?? 'y') === 'x' && typeof line.value === 'number' ? [line.value] : []));
+  const xText = (value: string | number | null) => (axis === 'time' && typeof value === 'number' ? fullDates(value) : textOf(value, xFormat, locale));
+  const tickText = (value: string | number | null) => {
+    if (typeof value !== 'number' || axis === 'category') return textOf(value, undefined, locale);
+    // The x ticks of a value axis are plain numbers without a value format, and compact with one, as the y ticks are;
+    // a whole-tick format writes them in standard notation, as the primary y axis writes its whole ticks.
+    return axis === 'time' ? tickDates(value) : formatValue(value, xFormat, locale, xFormat && !xWholeTicks ? 'compact' : undefined);
+  };
   const xLabel = render.x_axis?.label ?? texts.columns.x;
   const sizeLabel = render.size_label ?? texts.columns.size;
   // Sized scatter points: the largest delivered size sets the largest bubble, so sizes of all series compare.
   const sizes = data.series.flatMap((series) => series.points.flatMap((point) => (typeof point.size === 'number' ? [point.size] : [])));
   const sized = sizes.length > 0;
+  // A label counts when it says something: the package takes a text of nothing visible as none (as `accessibleNameOf`
+  // does for a widget's name), so an empty or whitespace-only point label adds no Label column and no tooltip header.
+  const saysSomething = (label: unknown) => typeof label === 'string' && label.trim() !== '';
+  const labelled = data.series.some((series) => series.points.some((point) => saysSomething(point.label)));
   const bubbles = bubbleAreaOf(sizes.reduce((max, size) => Math.max(max, size), 0), compact);
   const formatSize = (value: string | number | null) => (typeof value === 'number' ? formatValue(value, undefined, locale) : (value ?? ''));
   // Axis titles: the x title under the ticks, a y title along its axis, outside the ticks; each axis grows by the title's line.
@@ -547,41 +647,220 @@ export function CartesianChart({
             : { angle: side === 'primary' ? -90 : 90, position: side === 'primary' ? ('insideLeft' as const) : ('insideRight' as const), offset: 8, style: { textAnchor: 'middle' as const } }),
         }
       : undefined;
-  const primaryWidth = PRIMARY_AXIS_WIDTH + (render.y_axis?.label ? AXIS_TITLE : 0);
-  const secondaryWidth = SECONDARY_AXIS_WIDTH + (render.y_axis_secondary?.label ? AXIS_TITLE : 0);
+  const scatterOnly = axis !== 'category' && data.series.every((series) => typeOf(series.name) === 'scatter');
+  const percent = render.stack_mode === 'percent';
+  // An axis that carries a stack group shows shares under a percent stack (the check keeps every series there in a group).
+  const percentAxis = (side: 'primary' | 'secondary') =>
+    percent && data.series.some((series, index) => optionOf(series.name)?.stack_group !== undefined && typeOf(series.name) !== 'scatter' && (onSecondary(index) ? 'secondary' : 'primary') === side);
+  // Whole ticks on the primary axis are whole numbers, so their labels are exact in standard notation; compact notation
+  // rounds two of them to one number (1,500 and 2,000 both read 2K), which the whole-tick promise rules out. A percent
+  // axis keeps its shares and a logarithmic axis the ticks of its own scale.
+  const primaryWhole = () => wholeTicks && !percentAxis('primary') && render.y_axis?.type !== 'log';
+  const valueTickText = (side: 'primary' | 'secondary') => (value: number) =>
+    side === 'primary'
+      ? formatValue(value, value_format, locale, primaryWhole() ? undefined : 'compact')
+      : `${formatValue(value, undefined, locale, 'compact')}${unit}`;
+  const valueAxisWidth = (side: 'primary' | 'secondary') => {
+    const options = side === 'primary' ? render.y_axis : render.y_axis_secondary;
+    const title = options?.label ? AXIS_TITLE : 0;
+    const base = side === 'primary' ? PRIMARY_AXIS_WIDTH : SECONDARY_AXIS_WIDTH;
+    if (percentAxis(side)) return base + title;
+    const values: number[] = [];
+    const totals = new Map<string, number>();
+    data.series.forEach((series, index) => {
+      if ((onSecondary(index) ? 'secondary' : 'primary') !== side) return;
+      const option = optionOf(series.name);
+      const type = typeOf(series.name);
+      const group = option?.stack_group !== undefined && type !== 'scatter' ? `${type === 'line' ? 'line' : 'fill'}:${option.stack_group}` : undefined;
+      for (const point of series.points) {
+        if (point.y === null || (axis !== 'category' && point.x === null)) continue;
+        if (group === undefined) {
+          values.push(point.y);
+          continue;
+        }
+        // A stack draws one signed running total per x, as `primaryValues` collects for the whole ticks: a stack of
+        // -1 and 2 draws over -1 to 1, so ranging its negative and positive parts apart (to -1 and 2) measures a
+        // wider axis than the ticks it draws.
+        const key = `${group}:${placeKey(placeOf(point.x, axis))}`;
+        const total = (totals.get(key) ?? 0) + point.y;
+        totals.set(key, total);
+        values.push(total);
+      }
+    });
+    for (const line of render.reference_lines ?? []) if ((line.axis ?? 'y') === (side === 'primary' ? 'y' : 'y_secondary') && typeof line.value === 'number') values.push(line.value);
+    const drawn = values.filter(Number.isFinite);
+    if (drawn.length === 0) return base + title;
+    const log = options?.type === 'log';
+    const fromZero = !scatterOnly && !log;
+    const low = drawn.reduce((min, value) => Math.min(min, value), fromZero ? 0 : Infinity);
+    const high = drawn.reduce((max, value) => Math.max(max, value), fromZero ? 0 : -Infinity);
+    // The whole ticks the primary axis draws for max_decimals 0 or a compound duration, or the YAxis defaults of 5
+    // and allowDecimals, so the width estimate is the width of the ticks the axis draws. The count comes from the
+    // same values the axis counts them from (`primaryAxisValues`), not from the delivered values alone: the 0 a bar
+    // or an area starts at widens the span the ticks cover, and the axis counts them over it. The whole-second ticks
+    // of a compound duration in ms are computed once for the estimate and the axis (`primarySecondTicks`).
+    const whole = wholeTicks && side === 'primary' && !log;
+    const tickCount = whole ? wholeTickCountOf(primaryAxisValues, render.reference_lines, compoundUnit === 'ms') : 5;
+    const secondTicks = side === 'primary' ? primarySecondTicks : null;
+    // INVARIANT: 5 and true are the YAxis defaults of tickCount and allowDecimals, so these are the ticks Recharts draws.
+    const ticks = log ? [low, high] : (secondTicks ?? getNiceTickValues([low, high], tickCount, !whole));
+    // The widest tick by glyph, not the longest by characters: a percent sign is wider than a digit, a fraction's dot
+    // narrower, so the same count of characters does not mean the same width of text.
+    const widest = ticks.reduce((most, value) => Math.max(most, tickTextWidth(valueTickText(side)(value))), 0);
+    return Math.max(base, Math.min(Math.ceil(widest) + VALUE_TICK_GAP, Math.round(width / 3))) + title;
+  };
+  const rows = rowsOf(data, axis);
+  // The rows' drawn values before anything measures them: a line stack holds its running totals, and a line or area
+  // on a value or time axis holds the values between its points, as the chart draws them.
+  drawnValues(rows, data, axis, optionOf, (index) => (onSecondary(index) ? render.y_axis_secondary?.type : render.y_axis?.type) === 'log', percent);
+  // The values the primary axis spans, for its whole ticks. A chart of scatter series only: the y of each point on that
+  // axis, a point with a null x or y counting as no value (it is not drawn).
+  const scatterPrimaryValues = () => data.series.flatMap((series, index) => (onSecondary(index) ? [] : series.points.map((point) => (point.x === null ? NaN : (point.y ?? NaN)))));
+  // Any other chart: 0, where it starts, each drawn value of its series, and each running total of a bar or area stack
+  // on it, which Recharts stacks in series order (a line stack already holds its totals).
+  const primaryValues = (rows: Row[]) => {
+    const values = [0];
+    for (const row of rows) {
+      const stacks = new Map<string, number>();
+      data.series.forEach((series, index) => {
+        const value = row[`s${index}`];
+        if (onSecondary(index) || typeof value !== 'number') return;
+        const group = optionOf(series.name)?.stack_group;
+        const type = typeOf(series.name);
+        const inStack = group !== undefined && type !== 'line' && type !== 'scatter';
+        const total = inStack ? (stacks.get(group) ?? 0) + value : value;
+        if (inStack) stacks.set(group, total);
+        values.push(total);
+      });
+    }
+    return values;
+  };
+  // What the axis and the width estimate both count the whole ticks over: the scatter's values, or the composed
+  // chart's, so the estimate measures the ticks the axis draws.
+  const primaryAxisValues = scatterOnly ? scatterPrimaryValues() : primaryValues(rows);
+  // A compound duration in ms whose span reaches a second takes its whole-second ticks explicitly, on the primary
+  // axis and in the texts the axis width is measured by: computed once here, so the estimate measures the ticks the
+  // axis draws. A tick can stand past the data, so an axis that takes the ticks takes their extent as its domain
+  // (the composed primary axis through the ticks themselves, the scatter's y axis where they are passed).
+  const primarySecondTicks = compoundUnit === 'ms' && primaryWhole() ? wholeSecondTicksOf(primaryAxisValues, render.reference_lines) : null;
+  const primaryWidth = valueAxisWidth('primary');
+  const secondaryWidth = valueAxisWidth('secondary');
   const xTitle = render.x_axis?.label ? AXIS_TITLE : 0;
+  // The x values the value x axis spans: each row's x place, and each reference line on the axis, which extends it.
+  const xValues = axis === 'value' ? [...rows.flatMap((row) => (typeof row.x === 'number' ? [row.x] : [])), ...xLineValues] : [];
+  // A compound duration in ms whose span reaches a second takes its whole-second ticks explicitly, on the value x
+  // axis and in the texts the room under the plot is measured by. A tick can stand past the data, so the axis takes
+  // the ticks' extent as its domain where they are passed, and no tick is drawn past the plot's edge.
+  const xSecondTicks = xWholeTicks && xMsUnit ? wholeSecondTicksOf(xValues) : null;
+  const secondary = data.series.some((_, index) => onSecondary(index));
+  // The domain of a value x axis: the extent of the whole-second ticks it takes explicitly, so a tick past the data
+  // is still inside the plot, and the data's own bounds without them.
+  const xDomain = xSecondTicks ? [xSecondTicks[0], xSecondTicks[xSecondTicks.length - 1]] : ['dataMin', 'dataMax'];
+  // The plot's width with no left margin: the chart less its value axes, or less the right margin without a secondary axis.
+  const levelPlotWidth = width - primaryWidth - (secondary ? secondaryWidth : 8);
+  // INVARIANT: With bars, Recharts gives each category a band and puts its tick in the middle of the band. Without bars, the first tick is on the plot's left edge.
+  const bands = axis === 'category' && data.series.some((series) => typeOf(series.name) === 'bar') ? rows.length : 0;
+  // The left margin for a first label that runs `run` px left of its tick. The label can use the y axis and half of the first band.
+  // The margin makes each band narrower, so the margin solves margin = run - primaryWidth - (levelPlotWidth - margin) / (2 × bands).
+  const leftMarginOf = (run: number) => Math.max(0, Math.ceil(bands > 0 ? (2 * bands * (run - primaryWidth) - levelPlotWidth) / (2 * bands - 1) : run - primaryWidth));
+  // A rotated label runs left of its tick: the first one's label can pass the y axis, so the chart keeps that room and the plot is narrower by it.
+  const overhangOf = (angle: 0 | -45 | -90, firstLabel: number) =>
+    angle === 0 ? 0 : leftMarginOf(Math.ceil(firstLabel * TICK_CHAR_WIDTH * Math.cos((Math.abs(angle) * Math.PI) / 180)));
+  // A turned label is cut to its cap: the characters that fit along a third of the chart's height under the plot, so
+  // a long category name is cut rather than growing the axis. `autoAngle` judges the same cap, so the two share it.
+  const turnedCharsOf = (angle: -45 | -90) => Math.max(MIN_LABEL_CHARS + 1, charsIn((height / 3 - 16 - xTitle) / sineOf(angle)));
+  // `auto` keeps the angle that shows the most of each category label, level included: an angle at which every whole
+  // label fits its band wins, and past that the chart compares, for 0, -45 and -90, the characters of the labels each
+  // angle keeps over the bands it names - a level label by the room of its band, a turned one by its cap of a third
+  // of the height - and takes the angle that keeps the most. On a tie the lower axis stays: 45° keeps the axis lower
+  // than 90°, level lower yet.
+  const autoAngle = (): 0 | -45 | -90 => {
+    if (axis !== 'category' || rows.length === 0 || width === 0) return 0;
+    const longest = rows.reduce((max, row) => Math.max(max, tickText(row.x ?? null).length), 0);
+    if (longest * TICK_CHAR_WIDTH + 8 <= levelPlotWidth / rows.length) return 0;
+    // A level label is cut to the room its band's slot holds once the thinned-out bands widen it; a turned one to its
+    // cap. The first label runs past the y axis by its cut length, and the margin the chart keeps for it narrows
+    // every band, which the slot counts.
+    const kept = (angle: 0 | -45 | -90) => {
+      const cap = angle === 0 ? Infinity : turnedCharsOf(angle);
+      const slot = (levelPlotWidth - overhangOf(angle, Math.min(cap, tickText(rows[0].x ?? null).length))) / rows.length;
+      const needed = angle === 0 ? Math.min(longest, MIN_LABEL_CHARS + 1) * TICK_CHAR_WIDTH + 8 : TICK_TEXT_HEIGHT / sineOf(angle);
+      const step = slot > 0 ? Math.max(1, Math.ceil(needed / slot)) : 1;
+      const chars = angle === 0 ? Math.min(charsIn(step * slot - 8), longest) : Math.min(cap, longest);
+      return Math.ceil(rows.length / step) * chars;
+    };
+    let best: 0 | -45 | -90 = 0;
+    for (const angle of [-45, -90] as const) if (kept(angle) > kept(best)) best = angle;
+    return best;
+  };
+  const askedAngle = render.x_axis?.tick_angle ?? 0;
   // tick_angle turns the x ticks under the plot; a horizontal chart writes its categories level beside it.
-  const angle = compact || render.orientation === 'horizontal' ? 0 : (render.x_axis?.tick_angle ?? 0);
+  const angle = compact || render.orientation === 'horizontal' ? 0 : askedAngle === 'auto' ? autoAngle() : askedAngle;
   const legend = compact && data.series.length <= 1 ? 'none' : render.legend_position;
-  const sine = Math.sin((Math.abs(angle) * Math.PI) / 180);
+  const sine = sineOf(angle);
   // The x axis height for tick labels of up to `longest` characters at the tick angle, with the x title.
   const xAxisHeight = (longest: number) => (angle === 0 ? 30 : Math.ceil(longest * TICK_CHAR_WIDTH * sine) + 16) + xTitle;
   // A rotated label runs left of its tick: the first one's label can pass the y axis, so the chart keeps that room and the plot is narrower by it.
-  const overhangOf = (firstLabel: number) => (angle === 0 ? 0 : Math.max(0, Math.ceil(firstLabel * TICK_CHAR_WIDTH * Math.cos((Math.abs(angle) * Math.PI) / 180)) - primaryWidth));
   const xTick = { angle, tick: angle === 0 ? TICK : ONE_LINE_TICK, textAnchor: angle === 0 ? ('middle' as const) : ('end' as const) };
 
   // Scatter series on a value or time x axis carry their own x and y per point, so the chart draws each series on two value axes.
   // On a category axis they draw as points over the categories of the composed chart below.
-  if (axis !== 'category' && data.series.every((series) => typeOf(series.name) === 'scatter')) {
+  if (scatterOnly) {
     // On a time axis an ISO x becomes epoch milliseconds, so every view of it shows the same localized date.
     const xOf = (x: string | number | null) => placeOf(x, axis);
+    // A point label stands in its own column after the series; the x, y and size columns move one place right.
+    const shift = labelled ? 1 : 0;
     const table: ValuesTable = {
-      columns: [texts.columns.series, xLabel, render.y_axis?.label ?? texts.columns.y, ...(sized ? [sizeLabel] : [])],
-      rows: data.series.flatMap((series) => series.points.map((point) => [series.name, xOf(point.x), point.y, ...(sized ? [point.size ?? null] : [])])),
+      columns: [texts.columns.series, ...(labelled ? [texts.columns.label] : []), xLabel, render.y_axis?.label ?? texts.columns.y, ...(sized ? [sizeLabel] : [])],
+      rows: data.series.flatMap((series) => series.points.map((point) => [series.name, ...(labelled ? [point.label ?? null] : []), xOf(point.x), point.y, ...(sized ? [point.size ?? null] : [])])),
     };
     // The series of each table row, so a y value is formatted by its own series' axis.
     const seriesOfRow = data.series.flatMap((series, index) => series.points.map(() => index));
     const formatCell = (row: number, column: number, value: string | number | null) =>
-      column === 1 ? xText(value) : column === 2 ? formatSeries(seriesOfRow[row])(value) : column === 3 ? formatSize(value) : format(value);
+      column === 1 + shift ? xText(value) : column === 2 + shift ? formatSeries(seriesOfRow[row])(value) : column === 3 + shift ? formatSize(value) : format(value);
     const scatterSecondary = data.series.some((_, index) => onSecondary(index));
     const offsets = data.series.map((_, index) => data.series.slice(0, index).reduce((sum, series) => sum + series.points.length, 0));
-    // The first x tick sits at the smallest x.
-    const xs = table.rows.map((row) => row[1]).filter((x): x is number => typeof x === 'number');
-    // A reduce, not Math.min(...xs): spreading a very long series overflows the call stack.
     // A bubble at the edge of the data keeps its whole disc inside the plot: the axes leave the largest radius free at their ends.
     const edge = sized ? Math.ceil(Math.sqrt(bubbles.largest / Math.PI)) + 1 : 0;
     const bubblePadding = { x: { left: edge, right: edge }, y: { top: edge, bottom: edge } };
-    const firstOverhang = xs.length > 0 ? overhangOf(tickText(xs.reduce((min, x) => Math.min(min, x), Infinity)).length) : 0;
+    // The x texts the room under and left of the plot is measured by. On a value axis the ticks are round values
+    // around the data (1 to 9 draws 0 to 12), which the domain of auto extends to, so they are collected the way the
+    // width estimate collects the y ticks; a time axis draws its own date ticks of the delivered times.
+    const xTickTexts =
+      axis === 'value' && xValues.length > 0
+        ? (
+            xSecondTicks ??
+            getNiceTickValues(
+              [xValues.reduce((min, x) => Math.min(min, x), Infinity), xValues.reduce((max, x) => Math.max(max, x), -Infinity)],
+              xWholeTicks ? wholeTickCountOf(xValues, undefined, xMsUnit) : 5,
+              !xWholeTicks,
+            )
+          ).map((tick) => tickText(tick))
+        : table.rows.map((row) => tickText(row[1 + shift]));
+    const longestXText = xTickTexts.reduce((most, text) => Math.max(most, text.length), 0);
+    // The first tick stands on the plot's left edge, so its rotated label is the one that can pass the y axis. On a
+    // time axis the delivered rows stand in for the ticks, and they may arrive newest-first, so the label of the
+    // smallest x is the one that runs left, not the first delivered one.
+    // The rows with a numeric x: a point with a null x has no place, and Number(null) is 0, below any epoch after
+    // 1970, so it would win the reduce and its empty text would measure no room for the leftmost label.
+    const dated = table.rows.filter((row) => typeof row[1 + shift] === 'number');
+    const firstLabelCharsOf = () => {
+      if (axis === 'time' && dated.length > 0) return tickText(dated.reduce((left, row) => (Number(row[1 + shift]) < Number(left[1 + shift]) ? row : left))[1 + shift]).length;
+      if (xTickTexts.length > 0) return xTickTexts[0].length;
+      return 0;
+    };
+    const firstOverhang = overhangOf(angle, firstLabelCharsOf());
+    // The domain of the scatter's x axis: on a value axis the data's own nice range holds it (`auto` extends the
+    // domain to the round ticks the axis draws), on a time axis the data itself. The whole-second ticks the axis
+    // takes explicitly are its domain instead, so a tick past the data is still inside the plot. Named apart from
+    // the composed chart's `xDomain` above, which takes the data's own bounds on a value axis, so no shadowing and
+    // no change of either domain.
+    const scatterXDomainOf = () => {
+      if (xSecondTicks) return [xSecondTicks[0], xSecondTicks[xSecondTicks.length - 1]];
+      if (axis === 'value') return ['auto', 'auto'];
+      return ['dataMin', 'dataMax'];
+    };
+    const scatterXDomain = scatterXDomainOf();
     return (
       <div ref={measure} className={styles.fill} role="figure" aria-label={label}>
         <ChartShell
@@ -597,10 +876,11 @@ export function CartesianChart({
             <ChartContainer config={config} style={FILL}>
               <ScatterChart margin={{ top: 8, right: 8, bottom: 0, left: firstOverhang }}>
                 <CartesianGrid />
-                <XAxis type="number" dataKey="x" name={xLabel} domain={['dataMin', 'dataMax']} padding={bubblePadding.x} tickLine={false} axisLine={false} tickFormatter={(value: number) => tickText(value)} height={xAxisHeight(table.rows.reduce((max, row) => Math.max(max, tickText(row[1]).length), 0))} label={titleOf(render.x_axis?.label, 'x')} {...xTick} />
+                <XAxis type="number" dataKey="x" name={xLabel} domain={scatterXDomain} padding={bubblePadding.x} tickLine={false} axisLine={false} allowDecimals={!xWholeTicks} {...(xWholeTicks ? { tickCount: wholeTickCountOf(xValues, undefined, xMsUnit), ...(xSecondTicks ? { ticks: xSecondTicks } : {}) } : {})} tickFormatter={(value: number) => tickText(value)} height={xAxisHeight(longestXText)} label={titleOf(render.x_axis?.label, 'x')} {...xTick} />
+                {/* A log axis keeps the ticks of its own scale, which can be fractional: exempt from the whole-tick promise, so no explicit ticks are built for it. */}
                 <YAxis
                   yAxisId="primary"
-                  tick={TICK}
+                  tick={ONE_LINE_TICK}
                   type="number"
                   dataKey="y"
                   name={render.y_axis?.label}
@@ -609,14 +889,22 @@ export function CartesianChart({
                   width={primaryWidth}
                   label={titleOf(render.y_axis?.label, 'primary')}
                   scale={render.y_axis?.type === 'log' ? 'log' : 'auto'}
-                  domain={['auto', 'auto']}
+                  // The whole-second ticks the axis takes explicitly are its domain, so a tick past the data is still inside the plot.
+                  domain={primarySecondTicks ? [primarySecondTicks[0], primarySecondTicks[primarySecondTicks.length - 1]] : ['auto', 'auto']}
                   padding={bubblePadding.y}
-                  tickFormatter={(value: number) => formatValue(value, value_format, locale, 'compact')}
+                  allowDecimals={!wholeTicks}
+                  {...(wholeTicks && render.y_axis?.type !== 'log'
+                    ? {
+                        tickCount: wholeTickCountOf(scatterPrimaryValues(), render.reference_lines, compoundUnit === 'ms'),
+                        ...(primarySecondTicks ? { ticks: primarySecondTicks } : {}),
+                      }
+                    : {})}
+                  tickFormatter={valueTickText('primary')}
                 />
                 {scatterSecondary ? (
                   <YAxis
                     yAxisId="secondary"
-                    tick={TICK}
+                    tick={ONE_LINE_TICK}
                     orientation="right"
                     type="number"
                     dataKey="y"
@@ -628,22 +916,28 @@ export function CartesianChart({
                     scale={render.y_axis_secondary?.type === 'log' ? 'log' : 'auto'}
                     domain={['auto', 'auto']}
                     padding={bubblePadding.y}
-                    tickFormatter={(value: number) => `${formatValue(value, undefined, locale, 'compact')}${unit}`}
+                    tickFormatter={valueTickText('secondary')}
                   />
                 ) : null}
                 <ChartTooltip
-                  content={
-                    <ChartTooltipContent
-                      hideLabel
-                      formatter={tooltipFormatter((key, value, item) => {
-                        if (key === 'x') return xText(value);
-                        // The size shows as delivered: the drawn value is the bubble's area.
-                        if (key === 'z') return formatSize(((item as { payload?: { size?: number | null } } | undefined)?.payload?.size ?? null) as number | null);
-                        const series = Number((item as { payload?: { series?: unknown } } | undefined)?.payload?.series);
-                        return Number.isInteger(series) ? formatSeries(series)(value) : format(value);
-                      })}
-                    />
-                  }
+                  content={(props) => {
+                    // A labelled point names itself over its values; an empty one is no label, as in the Label column.
+                    const pointLabel = (props.payload?.[0]?.payload as { label?: unknown } | undefined)?.label;
+                    return (
+                      <ChartTooltipContent
+                        {...props}
+                        hideLabel={!saysSomething(pointLabel)}
+                        labelFormatter={() => pointLabel as string}
+                        formatter={tooltipFormatter((key, value, item) => {
+                          if (key === 'x') return xText(value);
+                          // The size shows as delivered: the drawn value is the bubble's area.
+                          if (key === 'z') return formatSize(((item as { payload?: { size?: number | null } } | undefined)?.payload?.size ?? null) as number | null);
+                          const series = Number((item as { payload?: { series?: unknown } } | undefined)?.payload?.series);
+                          return Number.isInteger(series) ? formatSeries(series)(value) : format(value);
+                        })}
+                      />
+                    );
+                  }}
                 />
                 {legendOf(legend)}
                 {sized ? <ZAxis zAxisId="size" type="number" dataKey="z" name={sizeLabel} domain={[0, bubbles.largest]} range={[0, bubbles.largest]} /> : null}
@@ -656,7 +950,7 @@ export function CartesianChart({
                     zAxisId={sized ? 'size' : undefined}
                     // A point with a null x has no position and is left out; each drawn point keeps its row of the values table for the pick.
                     data={series.points.flatMap((point, at) =>
-                      point.x === null ? [] : [{ x: xOf(point.x), y: point.y, series: index, row: offsets[index] + at, ...(sized ? { z: bubbles.area(point.size), size: point.size ?? null } : {}) }],
+                      point.x === null ? [] : [{ x: xOf(point.x), y: point.y, series: index, row: offsets[index] + at, label: point.label ?? null, ...(sized ? { z: bubbles.area(point.size), size: point.size ?? null } : {}) }],
                     )}
                     fill={`var(--color-s${index})`}
                     isAnimationActive={false}
@@ -679,22 +973,49 @@ export function CartesianChart({
     );
   }
 
-  const rows = rowsOf(data, axis);
   const horizontal = render.orientation === 'horizontal';
-  const percent = render.stack_mode === 'percent';
-  drawnValues(rows, data, axis, optionOf, (index) => (onSecondary(index) ? render.y_axis_secondary?.type : render.y_axis?.type) === 'log', percent);
-  // The sizes of the scatter series that carry them, on the row of their x, for the bubbles, the tooltip and the data view.
+  const stackTotals = render.stack_labels === 'total';
+  const stackOf = (index: number) => {
+    const option = optionOf(data.series[index].name);
+    return typeOf(data.series[index].name) === 'bar' && option?.stack_group !== undefined ? `${option.y_axis === 'secondary' ? 'secondary' : 'primary'}:${option.stack_group}` : undefined;
+  };
+  // INVARIANT: `t<i>` holds a stack's delivered total only on the row of the bar of its stack that stands at the
+  // stack's drawn end, and only where the bar has a value other than 0 there: a 0 bar draws no label, and a value
+  // label lands at the end of the bar that carries it.
+  if (stackTotals)
+    for (const row of rows) {
+      // A Recharts stack draws each of its bars from the running total before it to the one after, so the stack spans
+      // its lowest running total to its highest, and its drawn end is the one its sum points to. The bar that reaches
+      // that total carries the label; a last bar that points the other way ends inside the stack, where its label
+      // would stand inside the bar before it. A sum of 0 keeps the last bar, whose own end is the sum.
+      const stacks = new Map<string, { bars: { index: number; end: number }[]; total: number }>();
+      data.series.forEach((_, index) => {
+        const stack = stackOf(index);
+        const value = row[`v${index}`];
+        if (stack === undefined || typeof value !== 'number' || value === 0) return;
+        const at = stacks.get(stack) ?? { bars: [], total: 0 };
+        at.total += value;
+        at.bars.push({ index, end: at.total });
+        stacks.set(stack, at);
+      });
+      for (const { bars, total } of stacks.values()) {
+        const at = endBarOf(bars, total);
+        row[`t${at.index}`] = total;
+      }
+    }
+  // The sizes and the point labels of the scatter series that carry them, on the row of their x, for the bubbles, the tooltip, the data view and the text alternative.
   const sizedSeries = data.series.flatMap((series, index) => (typeOf(series.name) === 'scatter' && series.points.some((point) => typeof point.size === 'number') ? [index] : []));
+  const labelledSeries = data.series.flatMap((series, index) => (typeOf(series.name) === 'scatter' && series.points.some((point) => saysSomething(point.label)) ? [index] : []));
   // The rows of each x place, in order: a series' n-th point at a place has the n-th of them, as rowsOf keyed it.
   const rowsAt = new Map<string, Row[]>();
-  if (sizedSeries.length > 0)
+  if (sizedSeries.length > 0 || labelledSeries.length > 0)
     for (const row of rows) {
       const key = placeKey(row.x ?? null);
       const list = rowsAt.get(key);
       if (list) list.push(row);
       else rowsAt.set(key, [row]);
     }
-  for (const index of sizedSeries) {
+  for (const index of new Set([...sizedSeries, ...labelledSeries])) {
     const repeats = new Map<string, number>();
     for (const point of data.series[index].points) {
       // A point with a null x has no row on a value or time axis.
@@ -704,19 +1025,28 @@ export function CartesianChart({
       repeats.set(value, repeat + 1);
       const row = rowsAt.get(value)?.[repeat];
       if (!row) continue;
+      if (labelledSeries.includes(index)) row[`label${index}`] = point.label ?? null;
+      if (!sizedSeries.includes(index)) continue;
       row[`size${index}`] = point.size ?? null;
       row[`z${index}`] = bubbles.area(point.size);
     }
   }
   const table: ValuesTable = {
-    columns: [xLabel, ...data.series.map((series) => series.name ?? ''), ...sizedSeries.map((index) => `${data.series[index].name ?? ''}: ${sizeLabel}`)],
-    rows: rows.map((row) => [row.x ?? null, ...data.series.map((_, index) => row[`v${index}`] ?? null), ...sizedSeries.map((index) => row[`size${index}`] ?? null)]),
+    columns: [
+      xLabel,
+      ...data.series.map((series) => series.name ?? ''),
+      ...labelledSeries.map((index) => `${data.series[index].name ?? ''}: ${texts.columns.label}`),
+      ...sizedSeries.map((index) => `${data.series[index].name ?? ''}: ${sizeLabel}`),
+    ],
+    rows: rows.map((row) => [
+      row.x ?? null,
+      ...data.series.map((_, index) => row[`v${index}`] ?? null),
+      ...labelledSeries.map((index) => row[`label${index}`] ?? null),
+      ...sizedSeries.map((index) => row[`size${index}`] ?? null),
+    ]),
   };
-  const formatColumn = (column: number) => (value: string | number | null) => (column === 0 ? xText(value) : column <= data.series.length ? formatSeries(column - 1)(value) : formatSize(value));
-  const secondary = data.series.some((_, index) => onSecondary(index));
-  // An axis that carries a stack group shows shares under a percent stack (the check keeps every series there in a group).
-  const percentAxis = (side: 'primary' | 'secondary') =>
-    percent && data.series.some((series, index) => optionOf(series.name)?.stack_group !== undefined && typeOf(series.name) !== 'scatter' && (onSecondary(index) ? 'secondary' : 'primary') === side);
+  const formatColumn = (column: number) => (value: string | number | null) =>
+    column === 0 ? xText(value) : column <= data.series.length ? formatSeries(column - 1)(value) : column <= data.series.length + labelledSeries.length ? format(value) : formatSize(value);
   const share = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 });
 
   // Value labels: `auto` writes them when each bar is wide enough. Bars of one stack share a slot; Recharts gives the slots 80% of a category.
@@ -724,18 +1054,18 @@ export function CartesianChart({
   // A rotated label runs left of its tick: the first category's label can pass the y axis, so the chart keeps that room and the plot is narrower by it.
   // A turned label takes room along its own line, under the plot: at most a third of the chart's height, so a long
   // category name is cut rather than growing the axis. A level label's room is its tick's slot, set further down.
-  const turnedChars = angle === 0 || axis !== 'category' ? Infinity : Math.max(MIN_LABEL_CHARS + 1, charsIn((height / 3 - 16 - xTitle) / sine));
+  const turnedChars = angle === 0 || axis !== 'category' ? Infinity : turnedCharsOf(angle);
   const firstLabel = rows.length > 0 ? Math.min(turnedChars, tickText(rows[0].x ?? null).length) : 0;
-  const rotatedOverhang = horizontal ? 0 : overhangOf(firstLabel);
+  const rotatedOverhang = horizontal ? 0 : overhangOf(angle, firstLabel);
   const longest = Math.min(turnedChars, rows.reduce((max, row) => Math.max(max, tickText(row.x ?? null).length), 0));
   // A horizontal chart writes its categories beside the plot: the axis takes their width, up to a third of the chart.
   const categoryWidth = Math.min(Math.ceil(longest * TICK_CHAR_WIDTH) + 12, Math.max(48, Math.round(width / 3))) + (render.x_axis?.label ? AXIS_TITLE : 0);
   // A value axis along a horizontal chart is as tall as its ticks, and its own title when it has one.
   const valueAxisHeight = (side: 'primary' | 'secondary') => 30 + ((side === 'primary' ? render.y_axis : render.y_axis_secondary)?.label ? AXIS_TITLE : 0);
-  const plotWidth = horizontal ? width - categoryWidth - 8 : width - primaryWidth - (secondary ? secondaryWidth : 8) - rotatedOverhang;
+  const plotWidth = horizontal ? width - categoryWidth - 8 : levelPlotWidth - rotatedOverhang;
   // A horizontal bar's thickness: its share of the plot's height.
   const plotHeight = height - valueAxisHeight('primary') - (secondary ? valueAxisHeight('secondary') : 0) - 8;
-  const barWidth = barSlots > 0 && rows.length > 0 ? ((horizontal ? plotHeight : plotWidth) * 0.8) / rows.length / barSlots : 0;
+  const barWidth = barSlots > 0 && rows.length > 0 ? Math.min(((horizontal ? plotHeight : plotWidth) * 0.8) / rows.length / barSlots, render.max_bar_width ?? Infinity) : 0;
   const labels = render.value_labels ?? 'never';
   // A horizontal bar needs the height of its value's line, a vertical one the width of a value.
   const showValues = barSlots > 0 && (labels === 'always' || (labels === 'auto' && barWidth >= (horizontal ? VALUE_LABEL_HEIGHT + 2 : MIN_LABELLED_BAR)));
@@ -788,6 +1118,7 @@ export function CartesianChart({
       const stack = option?.stack_group === undefined ? undefined : `${axis}:${option.stack_group}`;
       const top = stack === undefined ? value : (totals.get(stack) ?? 0) + value;
       if (stack !== undefined) totals.set(stack, top);
+      if (stackTotals && stack !== undefined && typeof row[`t${index}`] !== 'number') return [];
       return [{ axis, value: top, below: value < 0 } as LabelledTop];
     });
   };
@@ -803,14 +1134,24 @@ export function CartesianChart({
   const valueAxis = (side: 'primary' | 'secondary') => {
     const options = side === 'primary' ? render.y_axis : render.y_axis_secondary;
     const log = !percentAxis(side) && options?.type === 'log';
+    const whole = wholeTicks && side === 'primary' && !percentAxis(side);
     const common = {
+      allowDecimals: !whole,
+      // A log axis keeps the ticks of its own scale, which can be fractional: exempt from the whole-tick promise, so no explicit ticks are built for it.
+      // A compound duration in ms whose span reaches a second takes its whole-second ticks explicitly, the array the
+      // width estimate measures too (`primarySecondTicks`).
+      ...(whole && !log
+        ? {
+            tickCount: wholeTickCountOf(primaryAxisValues, render.reference_lines, compoundUnit === 'ms'),
+            ...(primarySecondTicks ? { ticks: primarySecondTicks } : {}),
+          }
+        : {}),
       tick: TICK,
       tickLine: false,
       axisLine: false,
       scale: log ? ('log' as const) : ('auto' as const),
       domain: percentAxis(side) ? [0, 1] : log ? ['auto', 'auto'] : undefined,
-      tickFormatter: (value: number) =>
-        percentAxis(side) ? formatShare(share, value) : side === 'primary' ? formatValue(value, value_format, locale, 'compact') : `${formatValue(value, undefined, locale, 'compact')}${unit}`,
+      tickFormatter: (value: number) => (percentAxis(side) ? formatShare(share, value) : valueTickText(side)(value)),
     };
     if (horizontal)
       return (
@@ -833,6 +1174,7 @@ export function CartesianChart({
         width={side === 'primary' ? primaryWidth : secondaryWidth}
         label={titleOf(options?.label, side)}
         {...common}
+        tick={ONE_LINE_TICK}
       />
     );
   };
@@ -858,6 +1200,7 @@ export function CartesianChart({
             <ComposedChart
               data={rows}
               layout={horizontal ? 'vertical' : 'horizontal'}
+              maxBarSize={render.max_bar_width}
               margin={{
                 top: horizontal ? 8 : showValues && hasEndLabel ? 34 : showValues || hasEndLabel || hasMaxMark ? 20 : 8,
                 // A horizontal chart writes bar values and line names right of their ends.
@@ -893,7 +1236,8 @@ export function CartesianChart({
                 <XAxis
                   dataKey="x"
                   type={axis === 'category' ? 'category' : 'number'}
-                  domain={axis === 'category' ? undefined : ['dataMin', 'dataMax']}
+                  domain={axis === 'category' ? undefined : xDomain}
+                  {...(axis === 'value' ? { allowDecimals: !xWholeTicks, ...(xWholeTicks ? { tickCount: wholeTickCountOf(xValues, undefined, xMsUnit), ...(xSecondTicks ? { ticks: xSecondTicks } : {}) } : {}) } : {})}
                   tickFormatter={(value: string | number) => (categories ? cutLabel(tickText(value), labelChars) : tickText(value))}
                   label={titleOf(render.x_axis?.label, 'x')}
                   tickLine={false}
@@ -923,15 +1267,18 @@ export function CartesianChart({
                       return xText(x === undefined ? (value as string | number) : x);
                     }}
                     // The delivered value, not the drawn one, which is a running total on a stacked line or a share under a
-                    // percent stack; there the share follows it, and a sized point's size.
+                    // percent stack; there the share follows it, and a sized point's size. A labelled scatter point names
+                    // itself before its value, as the scatter chart names it over its values; an empty or blank label is no
+                    // label, as in the Label column.
                     formatter={tooltipFormatter((key, value, item) => {
                       const row = (item as { payload?: Row } | undefined)?.payload;
                       const index = Number(key.slice(1));
                       const delivered = row?.[`v${index}`];
                       const text = formatSeries(index)(typeof delivered === 'number' ? delivered : value);
+                      const label = labelledSeries.includes(index) && saysSomething(row?.[`label${index}`]) ? String(row?.[`label${index}`]) : '';
                       const part = row?.[`p${index}`];
                       const size = row?.[`size${index}`];
-                      return [text, typeof part === 'number' ? `(${formatShare(share, part)})` : '', typeof size === 'number' ? `${sizeLabel} ${formatSize(size)}` : ''].filter(Boolean).join(' ');
+                      return [label, text, typeof part === 'number' ? `(${formatShare(share, part)})` : '', typeof size === 'number' ? `${sizeLabel} ${formatSize(size)}` : ''].filter(Boolean).join(' ');
                     })}
                   />
                 )}
@@ -969,6 +1316,12 @@ export function CartesianChart({
                 // The hover dot marks a delivered point only, never a drawn-only value between a line's points.
                 const activeDot = (dot: { cx?: number; cy?: number; payload?: Row }) =>
                   typeof dot.payload?.[`v${index}`] === 'number' ? <circle cx={dot.cx} cy={dot.cy} r={4} fill={`var(--color-${key})`} stroke="var(--background)" strokeWidth={2} /> : <g />;
+                // A delivered point with no drawn value on either side has no segment, so a dot shows it.
+                const has = (row: number, value: 'v' | 's') => typeof rows[row]?.[`${value}${index}`] === 'number';
+                const loneDot = (dot: { cx?: number; cy?: number; index?: number }) => {
+                  const at = dot.index ?? -1;
+                  return has(at, 'v') && !has(at - 1, 's') && !has(at + 1, 's') ? <circle key={at} cx={dot.cx} cy={dot.cy} r={3} fill={`var(--color-${key})`} /> : <g key={at} />;
+                };
                 switch (typeOf(series.name)) {
                   case 'bar':
                     return (
@@ -985,7 +1338,7 @@ export function CartesianChart({
                         {/* The label shows the delivered value, also where the bar stands at its share of a percent stack. */}
                         {showValues ? (
                           <LabelList
-                            dataKey={`v${index}`}
+                            dataKey={stackTotals && stackOf(index) !== undefined ? `t${index}` : `v${index}`}
                             position={horizontal ? 'right' : 'top'}
                             offset={4}
                             className={styles.valueLabel}
@@ -1002,10 +1355,12 @@ export function CartesianChart({
                       </Area>
                     );
                   case 'scatter':
-                    return <Scatter key={key} {...axes} zAxisId={sizedSeries.includes(index) ? `z${index}` : undefined} dataKey={key} fill={`var(--color-${key})`} isAnimationActive={false} />;
+                    // Named by its key like the scatter chart's own points: without a name Recharts builds the
+                    // tooltip entry of a scatter with no name at all, and the tooltip's payload filter drops it.
+                    return <Scatter key={key} {...axes} name={key} zAxisId={sizedSeries.includes(index) ? `z${index}` : undefined} dataKey={key} fill={`var(--color-${key})`} isAnimationActive={false} />;
                   default:
                     return (
-                      <Line key={key} {...axes} dataKey={key} type="monotone" stroke={`var(--color-${key})`} strokeDasharray={dash} strokeWidth={2} dot={false} activeDot={activeDot} isAnimationActive={false}>
+                      <Line key={key} {...axes} dataKey={key} type="monotone" stroke={`var(--color-${key})`} strokeDasharray={dash} strokeWidth={2} dot={loneDot} activeDot={activeDot} isAnimationActive={false}>
                         {name}
                         {extremes}
                       </Line>

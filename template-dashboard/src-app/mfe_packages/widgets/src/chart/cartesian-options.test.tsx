@@ -8,7 +8,7 @@ import { CartesianChart, checkCartesian } from './CartesianChart';
 import { seriesColor } from './legend';
 
 /*
- * The cartesian chart's orientation, percent stack, extreme marks, reference lines and bubble sizes.
+ * The cartesian chart's orientation, percent stack, extreme marks, reference lines, bubble sizes and point labels.
  * The tests' charts are 640 by 320 pixels (src-app/test-setup.ts).
  */
 
@@ -660,5 +660,335 @@ describe('cartesian_chart long form and series_default', () => {
     expect(drawn).toHaveLength(12);
     expect(new Set(drawn).size).toBe(12);
     expect(drawn).toEqual(outcomes.map((_, index) => seriesColor(index)));
+  });
+});
+
+describe('cartesian_chart point labels', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  // One point per repository: x commits, y reviews, size contributors. The last point has no label.
+  const REPOS: CartesianData = {
+    series: [{ name: 'Repos', points: [{ x: '2026-11-01', y: 10, size: 400, label: 'web' }, { x: '2026-11-02', y: 20, size: 100, label: 'api' }, { x: '2026-11-03', y: 15, size: 25, label: null }] }],
+  };
+  const RENDER: CartesianRender = { x_axis: { type: 'time' }, series: [{ name: 'Repos', type: 'scatter' }], size_label: 'Contributors', drill_down: true };
+  const cells = (table: HTMLElement) => within(table).getAllByRole('row', { hidden: true }).map((row) => [...row.querySelectorAll('th, td')].map((cell) => cell.textContent));
+  const tooltipAt = async (container: HTMLElement, symbol: number) => {
+    fireEvent.mouseEnter(container.querySelectorAll('.recharts-scatter-symbol')[symbol]);
+    fireEvent.mouseMove(container.querySelectorAll('.recharts-scatter-symbol')[symbol]);
+    return waitFor(() => {
+      const text = container.querySelector('.recharts-tooltip-wrapper')?.textContent;
+      expect(text).toContain('Contributors');
+      return text;
+    });
+  };
+
+  it('lists the labels in their own column after the series, in the text alternative and the data view', async () => {
+    const user = userEvent.setup();
+    render(<CartesianChart payload={{ render: RENDER, data: REPOS }} label="Repos" />);
+    const expected = [
+      ['Series', 'Label', 'x', 'y', 'Contributors'],
+      ['Repos', 'web', 'Nov 1, 2026', '10', '400'],
+      ['Repos', 'api', 'Nov 2, 2026', '20', '100'],
+      ['Repos', '', 'Nov 3, 2026', '15', '25'],
+    ];
+    expect(cells(alternative('Repos'))).toEqual(expected);
+    await user.click(screen.getByRole('button', { name: 'Show data' }));
+    const region = await screen.findByRole('region', { name: 'Data of Repos' });
+    expect(within(region).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(expected[0]);
+    expect(within(region).getAllByRole('row').map((row) => row.textContent)).toEqual(expect.arrayContaining(['ReposwebNov 1, 202610400']));
+  });
+
+  it('names a labelled point over its values in the tooltip, and gives a point without a label no name', async () => {
+    const { container, unmount } = render(<CartesianChart payload={{ render: RENDER, data: REPOS }} />);
+    expect(await tooltipAt(container, 0)).toMatch(/^webx/);
+    unmount();
+    const again = render(<CartesianChart payload={{ render: RENDER, data: REPOS }} />);
+    expect(await tooltipAt(again.container, 2)).toMatch(/^xNov 3, 2026/);
+    // No empty heading either: the tooltip holds only its value rows.
+    expect(again.container.querySelector('.recharts-tooltip-wrapper > div')?.children).toHaveLength(1);
+  });
+
+  it('gives an empty point label no label column and no tooltip header', async () => {
+    // An empty string is no label, as a blank name is no name: it adds neither a Label column nor a tooltip header.
+    const data: CartesianData = {
+      series: [{ name: 'Repos', points: [{ x: '2026-11-01', y: 10, size: 400, label: '' }, { x: '2026-11-02', y: 20, size: 100, label: '' }] }],
+    };
+    const { container } = render(<CartesianChart payload={{ render: RENDER, data }} label="Repos" />);
+    expect(within(alternative('Repos')).getAllByRole('columnheader', { hidden: true }).map((cell) => cell.textContent)).toEqual(['Series', 'x', 'y', 'Contributors']);
+    expect(await tooltipAt(container, 0)).toMatch(/^x/);
+    expect(container.querySelector('.recharts-tooltip-wrapper > div')?.children).toHaveLength(1);
+  });
+
+  it('lists the labels of long-form points as those of the series form', () => {
+    const points = REPOS.series![0].points.map((point) => ({ ...point, series: 'Repos' }));
+    render(<CartesianChart payload={{ render: RENDER, data: { points } }} label="Long form" />);
+    expect(cells(alternative('Long form'))).toEqual([
+      ['Series', 'Label', 'x', 'y', 'Contributors'],
+      ['Repos', 'web', 'Nov 1, 2026', '10', '400'],
+      ['Repos', 'api', 'Nov 2, 2026', '20', '100'],
+      ['Repos', '', 'Nov 3, 2026', '15', '25'],
+    ]);
+  });
+
+  it('lists the label of a scatter series over categories as <series>: Label', () => {
+    const data: CartesianData = {
+      series: [
+        { name: 'Load', points: [{ x: 'Mon', y: 4 }, { x: 'Tue', y: 9 }] },
+        { name: 'Repos', points: [{ x: 'Mon', y: 5, label: 'web' }, { x: 'Tue', y: 8, label: 'api' }] },
+      ],
+    };
+    render(<CartesianChart payload={{ render: { series: [{ name: 'Load', type: 'bar' }, { name: 'Repos', type: 'scatter' }] }, data }} label="Over categories" />);
+    expect(cells(alternative('Over categories'))).toEqual([
+      ['x', 'Load', 'Repos', 'Repos: Label'],
+      ['Mon', '4', '5', 'web'],
+      ['Tue', '9', '8', 'api'],
+    ]);
+  });
+
+  it('fails its own check for a label on a point of a series that is not a scatter', () => {
+    const data: CartesianData = { series: [{ name: 'a', points: [{ x: 'Web', y: 1 }, { x: 'Data', y: 2, label: 'web' }] }] };
+    expect(checkCartesian({ series: [{ name: 'a', type: 'line' }] }, data)).toBe('cartesian_chart: series 0 point 1 has a label, and only a scatter series takes one');
+    // A series without an option draws as bars, so it takes no label either.
+    expect(checkCartesian({}, data)).toContain('series 0 point 1 has a label');
+    expect(checkCartesian({ series: [{ name: 'a', type: 'scatter' }] }, data)).toBeNull();
+    expect(checkCartesian({}, { series: [{ name: 'a', points: [{ x: 'Web', y: 1, label: null }] }] })).toBeNull();
+    failsWith({ render: { series: [{ name: 'a', type: 'bar' }] }, data }, 'only a scatter series takes one');
+  });
+});
+
+describe('cartesian_chart stack totals', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const RUNS: CartesianData = {
+    series: [
+      { name: 'passed', points: [{ x: 'Mon', y: 12 }, { x: 'Tue', y: 9 }, { x: 'Wed', y: 7 }] },
+      { name: 'failed', points: [{ x: 'Mon', y: 3 }, { x: 'Tue', y: 2 }, { x: 'Wed', y: 0 }] },
+      { name: 'cancelled', points: [{ x: 'Mon', y: 2 }, { x: 'Tue', y: null }, { x: 'Wed', y: null }] },
+    ],
+  };
+  const stacked = (extra: Partial<CartesianSeriesOption> = {}): CartesianSeriesOption[] => RUNS.series.map((series) => ({ name: series.name!, type: 'bar', stack_group: 'runs', ...extra }));
+  const labelsOf = (container: HTMLElement) =>
+    [...container.querySelectorAll('text.valueLabel')].filter((text) => text.textContent).map((text) => ({ text: text.textContent, x: Number(text.getAttribute('x')), y: Number(text.getAttribute('y')) }));
+  /** Each category's stack as the box around its drawn segments, in category order. */
+  const stacksOf = (container: HTMLElement) => {
+    const segments = bars(container).flat().filter((box) => box.width > 0 && box.height > 0);
+    const at = new Map<number, typeof segments>();
+    for (const box of segments) at.set(Math.round(box.x), [...(at.get(Math.round(box.x)) ?? []), box]);
+    return [...at.values()].map((boxes) => ({ left: boxes[0].x, right: boxes[0].x + boxes[0].width, top: Math.min(...boxes.map((box) => box.y)), bottom: Math.max(...boxes.map((box) => box.y + box.height)) }));
+  };
+
+  it('writes one label per stack with stack_labels total, the sum of its segments, over the top of the stack, also where its last segment is 0 or null', () => {
+    const { container } = render(<CartesianChart payload={{ render: { series: stacked(), value_labels: 'always', stack_labels: 'total' }, data: RUNS }} />);
+    const labels = labelsOf(container).sort((a, b) => a.x - b.x);
+    expect(labels.map((label) => label.text)).toEqual(['17', '11', '7']);
+    stacksOf(container).forEach((stack, index) => {
+      expect(labels[index].x, `centred on stack ${index}`).toBeGreaterThan(stack.left);
+      expect(labels[index].x, `centred on stack ${index}`).toBeLessThan(stack.right);
+      expect(labels[index].y, `over stack ${index}`).toBeLessThanOrEqual(stack.top);
+    });
+  });
+
+  // The options of a two-bar stack, whichever way its bars point.
+  const pairStacked = (): CartesianSeriesOption[] => [
+    { name: 'a', type: 'bar', stack_group: 'runs' },
+    { name: 'b', type: 'bar', stack_group: 'runs' },
+  ];
+
+  it('writes the total at the drawn end of a stack whose last bar points the other way', () => {
+    // a draws 0 to 5 and b runs from 5 down to 2: the stack's drawn end is 5, and the total stands there, not at b's
+    // own end of 2, inside a's bar.
+    const data: CartesianData = { series: [{ name: 'a', points: [{ x: 'Mon', y: 5 }] }, { name: 'b', points: [{ x: 'Mon', y: -3 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: pairStacked(), value_labels: 'always', stack_labels: 'total' }, data }} />);
+    const [label] = labelsOf(container);
+    expect(label.text).toBe('2');
+    const stack = stacksOf(container)[0];
+    expect(label.x, 'centred on the stack').toBeGreaterThan(stack.left);
+    expect(label.x, 'centred on the stack').toBeLessThan(stack.right);
+    expect(label.y, `at the drawn end of the stack (${stack.top})`).toBeLessThanOrEqual(stack.top);
+  });
+
+  it('writes the total right of the drawn end of such a stack on a horizontal chart', () => {
+    const data: CartesianData = { series: [{ name: 'a', points: [{ x: 'Mon', y: 5 }] }, { name: 'b', points: [{ x: 'Mon', y: -3 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: pairStacked(), value_labels: 'always', stack_labels: 'total' }, data }} />);
+    const [label] = labelsOf(container);
+    expect(label.text).toBe('2');
+    // A horizontal stack is one box per bar segment, so its right edge is the largest over every segment, as in the
+    // test of the stacks below: the first segment's own right edge is not the stack's drawn end.
+    const ends = [...container.querySelectorAll('.recharts-bar-rectangle')].map((rect) => rectOf(rect.querySelector('.recharts-rectangle') ?? rect)).filter((box) => box.width > 0);
+    const right = Math.max(...ends.map((box) => box.x + box.width));
+    expect(label.x, `at the drawn end of the stack (${right})`).toBeGreaterThanOrEqual(right);
+  });
+
+  it('keeps the total at the drawn end when the stack ends in the direction of its sum', () => {
+    // a draws -3 to 0 and b runs up to 2: the drawn end is 2, b's own end. a draws 0 to 5 and b runs down to -3: the
+    // drawn end is -3, b's own end.
+    const rising: CartesianData = { series: [{ name: 'a', points: [{ x: 'Mon', y: -3 }] }, { name: 'b', points: [{ x: 'Mon', y: 5 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { series: pairStacked(), value_labels: 'always', stack_labels: 'total' }, data: rising }} />);
+    const [up] = labelsOf(container);
+    expect(up.text).toBe('2');
+    expect(up.y, `at the drawn end of the stack (${stacksOf(container)[0].top})`).toBeLessThanOrEqual(stacksOf(container)[0].top);
+    cleanup();
+    const falling: CartesianData = { series: [{ name: 'a', points: [{ x: 'Mon', y: 5 }] }, { name: 'b', points: [{ x: 'Mon', y: -8 }] }] };
+    const { container: down } = render(<CartesianChart payload={{ render: { series: pairStacked(), value_labels: 'always', stack_labels: 'total' }, data: falling }} />);
+    const [below] = labelsOf(down);
+    expect(below.text).toBe('-3');
+    expect(below.y, `at the drawn end of the stack (${stacksOf(down)[0].bottom})`).toBeGreaterThanOrEqual(stacksOf(down)[0].bottom);
+  });
+
+  it('writes the totals right of the stacks on a horizontal chart', () => {
+    const { container } = render(<CartesianChart payload={{ render: { orientation: 'horizontal', series: stacked(), value_labels: 'always', stack_labels: 'total' }, data: RUNS }} />);
+    const labels = labelsOf(container).sort((a, b) => a.y - b.y);
+    expect(labels.map((label) => label.text)).toEqual(['17', '11', '7']);
+    const ends = [...container.querySelectorAll('.recharts-bar-rectangle')].map((rect) => rectOf(rect.querySelector('.recharts-rectangle') ?? rect)).filter((box) => box.width > 0);
+    const right = Math.max(...ends.map((box) => box.x + box.width));
+    expect(labels[0].x).toBeGreaterThanOrEqual(right);
+  });
+
+  it('writes the delivered total of a percent stack, and the value of each bar outside any stack', () => {
+    const data: CartesianData = {
+      series: [...RUNS.series, { name: 'Target', points: [{ x: 'Mon', y: 20 }, { x: 'Tue', y: 20 }, { x: 'Wed', y: 20 }] }, { name: 'Budget', points: [{ x: 'Mon', y: 25 }, { x: 'Tue', y: 25 }, { x: 'Wed', y: 25 }] }],
+    };
+    const series = [...stacked(), { name: 'Target', type: 'bar' as const }, { name: 'Budget', type: 'bar' as const }];
+    const { container: percent } = render(<CartesianChart payload={{ render: { series: stacked(), stack_mode: 'percent', value_labels: 'always', stack_labels: 'total' }, data: RUNS }} />);
+    expect(labelsOf(percent).map((label) => label.text).sort()).toEqual(['11', '17', '7']);
+    cleanup();
+    const { container } = render(<CartesianChart payload={{ render: { series, value_labels: 'always', stack_labels: 'total' }, data }} />);
+    expect(labelsOf(container).map((label) => label.text).sort()).toEqual(['11', '17', '20', '20', '20', '25', '25', '25', '7']);
+  });
+
+  it('formats a total by the value_format, as the segments are', () => {
+    const { container } = render(<CartesianChart payload={{ render: { series: stacked(), value_labels: 'always', stack_labels: 'total' }, data: RUNS, value_format: { value_type: 'duration', unit: 'h' } }} />);
+    expect(labelsOf(container).map((label) => label.text).sort()).toEqual(['11 hr', '17 hr', '7 hr']);
+  });
+
+  it.each<[string, CartesianRender['stack_labels']]>([
+    ['no stack_labels', undefined],
+    ['stack_labels segments', 'segments'],
+  ])('writes each segment its own value with %s, as before', (_case, stack_labels) => {
+    const { container } = render(<CartesianChart payload={{ render: { series: stacked(), value_labels: 'always', ...(stack_labels ? { stack_labels } : {}) }, data: RUNS }} />);
+    expect(labelsOf(container).map((label) => label.text).sort()).toEqual(['12', '2', '2', '3', '7', '9']);
+  });
+
+  it('writes no total under value_labels never', () => {
+    const { container } = render(<CartesianChart payload={{ render: { series: stacked(), value_labels: 'never', stack_labels: 'total' }, data: RUNS }} />);
+    expect(labelsOf(container)).toEqual([]);
+  });
+});
+
+describe('cartesian_chart max_bar_width', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const AUTHORS: CartesianData = { series: [{ name: 'Merged', points: [{ x: 'Avery', y: 176 }, { x: 'Devon', y: 104 }, { x: 'Gray', y: 76 }, { x: 'Jordan', y: 58 }] }] };
+  const BAR = [{ name: 'Merged', type: 'bar' as const }];
+  const widths = (container: HTMLElement, side: 'width' | 'height') => bars(container).flat().map((box) => box[side]);
+
+  it.each<[string, CartesianRender, 'width' | 'height']>([
+    ['vertical', {}, 'width'],
+    ['horizontal', { orientation: 'horizontal' }, 'height'],
+  ])('keeps each bar of a %s chart at most max_bar_width thick, centred in its band', (_case, chart, side) => {
+    const { container } = render(<CartesianChart payload={{ render: { ...chart, series: BAR, max_bar_width: 24 }, data: AUTHORS }} />);
+    const sizes = widths(container, side);
+    expect(sizes).toHaveLength(4);
+    for (const size of sizes) expect(size).toBeLessThanOrEqual(24);
+    for (const size of sizes) expect(size).toBeGreaterThan(20);
+    const boxes = bars(container).flat();
+    const centres = boxes.map((box) => (side === 'width' ? box.x + box.width / 2 : box.y + box.height / 2));
+    const band = (centres[3] - centres[0]) / 3;
+    centres.forEach((centre, index) => expect(Math.abs(centre - (centres[0] + index * band)), `bar ${index} centred`).toBeLessThan(1));
+  });
+
+  it('keeps the bars of a group side by side at the largest width, and draws wider bars without max_bar_width, as before', () => {
+    const two: CartesianData = { series: [AUTHORS.series[0], { name: 'Reviewed', points: AUTHORS.series[0].points.map((point) => ({ ...point, y: (point.y ?? 0) / 2 })) }] };
+    const { container, unmount } = render(<CartesianChart payload={{ render: { series: [...BAR, { name: 'Reviewed', type: 'bar' }], max_bar_width: 16 }, data: two }} />);
+    expect(widths(container, 'width')).toHaveLength(8);
+    for (const size of widths(container, 'width')) expect(size).toBeLessThanOrEqual(16);
+    unmount();
+    const { container: free } = render(<CartesianChart payload={{ render: { series: BAR }, data: AUTHORS }} />);
+    for (const size of widths(free, 'width')) expect(size).toBeGreaterThan(80);
+  });
+
+  it('judges value_labels auto by the drawn width: no value on bars capped below the room a value needs', () => {
+    const { container, unmount } = render(<CartesianChart payload={{ render: { series: BAR, value_labels: 'auto', max_bar_width: 20 }, data: AUTHORS }} />);
+    expect(container.querySelectorAll('text.valueLabel')).toHaveLength(0);
+    unmount();
+    const { container: wide } = render(<CartesianChart payload={{ render: { series: BAR, value_labels: 'auto', max_bar_width: 40 }, data: AUTHORS }} />);
+    expect([...wide.querySelectorAll('text.valueLabel')].map((text) => text.textContent)).toEqual(['176', '104', '76', '58']);
+  });
+});
+
+describe('cartesian_chart value x axis', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const xTicksOf = (container: HTMLElement) => [...container.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')].map((tick) => tick.textContent);
+  const SIZES: CartesianData = { series: [{ name: 'Review', points: [20, 140, 270, 410, 520, 690, 770, 893].map((x, index) => ({ x, y: index + 1 })) }] };
+  const SCATTER: CartesianRender = { x_axis: { type: 'value', label: 'Lines changed' }, series: [{ name: 'Review', type: 'scatter' }] };
+
+  // Plain numbers without a value format, as the schema says; compact notation repeated nothing here but rounded
+  // every tick of a wide axis (years 2020 to 2026 all read 2K).
+  it('ticks a scatter x axis at round values around its data, as plain numbers', () => {
+    const { container } = render(<CartesianChart payload={{ render: SCATTER, data: SIZES }} />);
+    expect(xTicksOf(container)).toEqual(['0', '250', '500', '750', '1,000']);
+  });
+
+  it.each<[string, CartesianRender['x_axis'], number[], string[], string]>([
+    ['a percent', { type: 'value', label: 'Coverage', value_format: { value_type: 'percent' } }, [0.05, 0.21, 0.38, 0.62], ['0%', '20%', '40%', '60%', '80%'], '21%'],
+    ['a duration', { type: 'value', label: 'Wait', value_format: { value_type: 'duration', unit: 'h' } }, [2, 9, 17, 31], ['0 hr', '8 hr', '16 hr', '24 hr', '32 hr'], '9 hr'],
+  ])('writes %s x by x_axis.value_format in the ticks, the tooltip, the data view and the text alternative', async (_case, x_axis, xs, ticks, second) => {
+    const user = userEvent.setup();
+    const data: CartesianData = { series: [{ name: 'Review', points: xs.map((x, index) => ({ x, y: index + 1 })) }] };
+    const { container } = render(<CartesianChart payload={{ render: { ...SCATTER, x_axis, drill_down: true }, data }} label="Spread" />);
+    expect(xTicksOf(container)).toEqual(ticks);
+    const rows = within(alternative('Spread')).getAllByRole('row', { hidden: true });
+    expect(within(rows[2]).getAllByRole('cell', { hidden: true })[1].textContent).toBe(second);
+    fireEvent.mouseEnter(container.querySelectorAll('.recharts-scatter-symbol')[1]);
+    fireEvent.mouseMove(container.querySelectorAll('.recharts-scatter-symbol')[1]);
+    await waitFor(() => expect(container.querySelector('.recharts-tooltip-wrapper')?.textContent).toContain(`${x_axis?.label}${second}`));
+    await user.click(screen.getByRole('button', { name: 'Show data' }));
+    const region = await screen.findByRole('region', { name: 'Data of Spread' });
+    expect(within(region).getAllByRole('row').map((row) => row.textContent)).toEqual(expect.arrayContaining([`Review${second}2`]));
+  });
+
+  it('writes the x of a line on a value axis by x_axis.value_format too', () => {
+    const data: CartesianData = { series: [{ name: 'Load', points: [{ x: 0.1, y: 3 }, { x: 0.5, y: 7 }, { x: 0.9, y: 4 }] }] };
+    const { container } = render(<CartesianChart payload={{ render: { x_axis: { type: 'value', value_format: { value_type: 'percent' } }, series: [{ name: 'Load', type: 'line' }] }, data }} label="Load" />);
+    expect(xTicksOf(container).every((tick) => tick?.endsWith('%'))).toBe(true);
+    expect(within(alternative('Load')).getAllByRole('row', { hidden: true }).slice(1).map((row) => row.textContent)).toEqual(['10%3', '50%7', '90%4']);
+  });
+
+  it.each<[string, CartesianData, CartesianRender]>([
+    ['a category', { series: [{ name: 'Runs', points: [{ x: 2024, y: 3 }, { x: 2025, y: 5 }] }] }, { x_axis: { type: 'category' }, series: [{ name: 'Runs', type: 'bar' }] }],
+    ['a time', { series: [{ name: 'Runs', points: [{ x: '2026-10-01', y: 3 }, { x: '2026-10-09', y: 5 }] }] }, { x_axis: { type: 'time' }, series: [{ name: 'Runs', type: 'scatter' }] }],
+  ])('leaves the x of %s axis as before with x_axis.value_format, in the ticks and the text alternative', (_case, data, chart) => {
+    const xsOf = (label: string) => within(alternative(label)).getAllByRole('row', { hidden: true }).map((row) => within(row).queryAllByRole('cell', { hidden: true })[0]?.textContent);
+    const { container, unmount } = render(<CartesianChart payload={{ render: chart, data }} label="Plain" />);
+    const before = { ticks: xTicksOf(container), xs: xsOf('Plain') };
+    unmount();
+    const { container: formatted } = render(<CartesianChart payload={{ render: { ...chart, x_axis: { ...chart.x_axis, value_format: { value_type: 'percent' } } }, data }} label="Formatted" />);
+    expect({ ticks: xTicksOf(formatted), xs: xsOf('Formatted') }).toEqual(before);
+  });
+});
+
+describe('cartesian_chart series tones', () => {
+  afterEach(cleanup);
+  /** The colour the chart gives a series key, which its bars, lines, points, legend mark and tooltip mark read. */
+  const colourOf = (container: HTMLElement, key: string) => new RegExp(`--color-${key}: ([^;]+);`).exec([...container.querySelectorAll('style')].map((element) => element.textContent).join(''))?.[1];
+
+  it('draws a toned series in its tone colour, and each other series keeps the palette colour of its position', () => {
+    const { container } = render(<CartesianChart payload={{ render: { series_tones: { Closed: 'danger' } }, data: TEAMS }} label="Tickets" />);
+    expect([colourOf(container, 's0'), colourOf(container, 's1')]).toEqual([seriesColor(0), 'var(--danger)']);
+  });
+
+  it('gives each of the five tones its kit colour, to a listed and to an unlisted series', () => {
+    const tones = ['neutral', 'success', 'warning', 'danger', 'info'] as const;
+    const data: CartesianData = { series: tones.map((tone) => ({ name: tone, points: [{ x: 'Web', y: 1 }] })) };
+    const series: CartesianSeriesOption[] = [{ name: 'neutral', type: 'line' }];
+    const { container } = render(<CartesianChart payload={{ render: { series, series_tones: Object.fromEntries(tones.map((tone) => [tone, tone])) }, data }} label="Tones" />);
+    expect(tones.map((_, index) => colourOf(container, `s${index}`))).toEqual(['var(--muted-foreground)', 'var(--success)', 'var(--warning)', 'var(--danger)', 'var(--info)']);
+  });
+
+  it('keeps the palette colour of a series named like an object property, and of an unnamed series', () => {
+    const data: CartesianData = { series: ['toString', 'constructor', null].map((name) => ({ name, points: [{ x: 'Web', y: 1 }] })) };
+    const { container } = render(<CartesianChart payload={{ render: { series_tones: { other: 'danger' } }, data }} label="Names" />);
+    expect([0, 1, 2].map((index) => colourOf(container, `s${index}`))).toEqual([seriesColor(0), seriesColor(1), seriesColor(2)]);
   });
 });

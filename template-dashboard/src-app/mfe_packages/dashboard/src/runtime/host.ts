@@ -1,4 +1,5 @@
 import type { DashboardRequest, ServedAnswer } from '../contract';
+import { CANNOT_SHOW, firstLineOf } from './register';
 import { loadWidgetParts, withWidgetParts } from './served';
 
 /*
@@ -115,7 +116,7 @@ export function fetchHost({ fileUrl, widgetList, origin = globalThis.location?.o
       // A binding request does not follow a redirect: following it would send the query, with the host's values, to wherever the redirect points.
       response = await fetch(new URL(path, origin), binding ? { ...init, redirect: 'manual' } : init);
     } catch (error) {
-      throw new RequestFailure(`network error: ${String(error)}`);
+      throw new RequestFailure(`network error: ${firstLineOf(error, CANNOT_SHOW)}`);
     }
     if (binding && (response.type === 'opaqueredirect' || (response.status >= 300 && response.status <= 399))) throw new RequestFailure(`${quoted} redirected`);
     // A second guard: with no redirect followed, only a service worker can answer from another address.

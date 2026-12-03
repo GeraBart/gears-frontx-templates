@@ -147,6 +147,13 @@ describe('loadWidgetParts', () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
+  it('keeps the left-out line of a part fetch that rejects with a value with no usable toString readable', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.stubGlobal('fetch', (input: RequestInfo | URL) => (String(input) === LIST ? Promise.resolve(listAnswering('parts/a.json')) : Promise.reject(Object.create(null))));
+    await expect(loadWidgetParts(LIST, new AbortController().signal)).resolves.toEqual([]);
+    expect(String(errors.mock.calls[0]?.[0])).toContain('network error for http://localhost/widgets/parts/a.json: a value that cannot be shown');
+  });
+
   it('rejects when the signal aborts during a part read instead of leaving the parts out', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const controller = new AbortController();
