@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
   // Type-checks the package scanners under scripts/ — build-mfes, dev-all,
-  // generate-mfe-manifests, run-mfe-type-checks and their shared lib. They
+  // publish-packages, run-mfe-type-checks and their shared lib. They
   // execute via tsx, which strips types without checking them, so without this
   // config a type error in a scanner surfaces only when a developer runs it.
   // Mirrors the ecosystem root's tsconfig.scripts.json (#483).

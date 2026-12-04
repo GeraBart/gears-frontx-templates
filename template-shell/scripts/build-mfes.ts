@@ -2,7 +2,7 @@
 
 /**
  * Build all MFE packages sequentially.
- * Called by the build and dev scripts before generate:mfe-manifests.
+ * Called by the build and dev scripts before generate:menu-icons and packages:publish.
  */
 
 import {

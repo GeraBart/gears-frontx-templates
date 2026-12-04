@@ -1,21 +1,20 @@
 /**
- * Tests for the production layout step (`scripts/layout-dist.ts`), the last
- * step of `npm run build`.
+ * Tests for the shell `dist/` target of the publish step (`packages:publish --dist`),
+ * the last step of `npm run build`.
  *
- * Each case builds a project tree on disk the way the build leaves it: the
- * real `ManifestGenerator` writes the dev aggregate into `public/`, and the
- * copy `vite build` makes of it goes into `dist/`. The layout step then runs
- * over that tree, so the cases check its output against the generator's real
- * output rather than against a restatement of the aggregate shape.
+ * Each case builds a project tree on disk the way the builds leave it: built
+ * screen packages under `src-app/mfe_packages/` and the shell's `dist/`. The
+ * real publish step then lays the packages out in `dist/mfe/<package>/` and
+ * writes `dist/generated-packages.json`, so the cases check its real output
+ * rather than a restatement of the record shape.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { ManifestGenerator } from '../scripts/generate-mfe-manifests';
-import { AGGREGATE_FILE, layoutDist } from '../scripts/layout-dist';
+import { BOOT_FILE, publishPackages } from '../scripts/publish-packages';
 
 const MANIFEST_TYPE = 'gts.frontx.mfes.mfe.mf_manifest.v1';
 const ENTRY_TYPE = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1';
@@ -80,132 +79,226 @@ function builtPackage(name: string, port: number, manifestId: string = manifestI
   );
 }
 
-/** What `generate:mfe-manifests` and then `vite build` leave: the dev aggregate in public/ and its copy in dist/. */
-function generateAndCopyAggregate(): void {
-  mkdirSync(join(project, 'public'), { recursive: true });
+
+/** Declares an `en` label dictionary for a built package: authored under `public/`, copied by `vite build` to the dist root. */
+function declareDictionary(name: string, contents?: unknown): void {
+  const dir = join(packagesDir, name);
+  const dictionary = JSON.stringify(
+    contents ?? {
+      type: 'gts.frontx.i18n.dict.screen_labels.v1~',
+      language: 'en',
+      labels: [{ extension: `${EXTENSION_TYPE}~fixture.${token(name)}.screens.home.v1`, label: 'Home' }],
+    },
+  );
+  for (const root of [join(dir, 'public'), join(dir, 'dist')]) {
+    mkdirSync(join(root, 'labels'), { recursive: true });
+    writeFileSync(join(root, 'labels', 'en.json'), dictionary);
+  }
+  const built = JSON.parse(readFileSync(join(dir, 'dist', 'mfe-manifest.json'), 'utf-8')) as Record<string, unknown>;
+  writeFileSync(
+    join(dir, 'dist', 'mfe-manifest.json'),
+    JSON.stringify({ ...built, labelDictionaries: [{ language: 'en', file: 'labels/en.json' }] }),
+  );
+}
+
+/** What `vite build` leaves: a shell dist/ with its page. */
+function builtShell(): void {
   mkdirSync(join(project, 'dist'), { recursive: true });
-  const devAggregate = join(project, 'public', AGGREGATE_FILE);
-  new ManifestGenerator(packagesDir, devAggregate, 'dist/mfe-manifest.json', null).run();
-  copyFileSync(devAggregate, join(project, 'dist', AGGREGATE_FILE));
+  writeFileSync(join(project, 'dist', 'index.html'), '<!doctype html>');
 }
 
-interface Config {
-  manifest: { id: string; metaData: { publicPath: string } };
+/** The command `npm run packages:publish -- --dist dist` runs, over the fixture project. */
+function publishToDist(): string[] {
+  return publishPackages({
+    mfePackagesDir: packagesDir,
+    mfeManifestPath: 'dist/mfe-manifest.json',
+    target: { mode: 'dist', distDir: join(project, 'dist') },
+  });
 }
 
-function readAggregate(...segments: string[]): Config[] {
-  return JSON.parse(readFileSync(join(project, ...segments, AGGREGATE_FILE), 'utf-8')) as Config[];
+/** The same run in the development mode, which writes into `public/`. */
+function publishToPublic(): void {
+  mkdirSync(join(project, 'public'), { recursive: true });
+  publishPackages({
+    mfePackagesDir: packagesDir,
+    mfeManifestPath: 'dist/mfe-manifest.json',
+    target: { mode: 'dev', publicDir: join(project, 'public'), baseUrl: null, previewPorts: new Map() },
+  });
 }
 
-function publicPaths(configs: Config[]): string[] {
-  return configs.map((config) => config.manifest.metaData.publicPath);
+interface PackageListRecord {
+  entries: Array<{ id: string }>;
+  manifestUrl: string;
+  labelDictionaries?: Array<Record<string, unknown>>;
+}
+
+function readRecords(...segments: string[]): PackageListRecord[] {
+  return JSON.parse(readFileSync(join(project, ...segments, BOOT_FILE), 'utf-8')) as PackageListRecord[];
+}
+
+function readServed(folder: string, record: PackageListRecord): { id: string; metaData: { publicPath: string } } {
+  return JSON.parse(readFileSync(join(project, folder, record.manifestUrl), 'utf-8')) as never;
 }
 
 beforeEach(() => {
-  project = mkdtempSync(join(tmpdir(), 'layout-dist-'));
+  project = mkdtempSync(join(tmpdir(), 'publish-dist-'));
   packagesDir = join(project, 'src-app', 'mfe_packages');
   mkdirSync(packagesDir, { recursive: true });
+  builtShell();
 });
 
 afterEach(() => {
   rmSync(project, { recursive: true, force: true });
 });
 
-describe('layoutDist', () => {
+describe('publishing to a shell dist', () => {
   it('copies every screen into dist/mfe/<package>/ without the files the shell never reads', () => {
     builtPackage('orders-mfe', 3010);
     builtPackage('billing-mfe', 3011);
-    generateAndCopyAggregate();
 
-    const laidOut = layoutDist(project);
+    const laidOut = publishToDist();
 
     expect([...laidOut].sort()).toEqual(['billing-mfe', 'orders-mfe']);
     for (const name of laidOut) {
       const copied = join(project, 'dist', 'mfe', name);
-      expect(readdirSync(copied).sort()).toEqual(['assets', 'mf-manifest.json', 'remoteEntry.js', 'shared']);
+      expect(readdirSync(copied).sort()).toEqual(['assets', 'mf-manifest.json', 'mfe-manifest.json', 'remoteEntry.js', 'shared']);
       expect(readFileSync(join(copied, 'assets', 'lifecycle-abc123.js'), 'utf-8')).toBe(`// ${name} lifecycle`);
       expect(existsSync(join(copied, 'shared', 'react.js'))).toBe(true);
     }
   });
 
-  it('addresses each screen in the dist aggregate relative to the aggregate, in the manifest', () => {
+  it('writes one record per package with manifestUrl mfe/<package>/mfe-manifest.json and no manifest or manifest id', () => {
     builtPackage('orders-mfe', 3010);
-    generateAndCopyAggregate();
+    builtPackage('billing-mfe', 3011);
 
-    layoutDist(project);
+    publishToDist();
 
-    const configs = readAggregate('dist');
-    expect(configs.map((config) => config.manifest.id)).toEqual([manifestIdFor('orders-mfe')]);
-    expect(publicPaths(configs)).toEqual(['mfe/orders-mfe/']);
+    const records = readRecords('dist');
+    expect(records.map((record) => record.manifestUrl).sort()).toEqual([
+      'mfe/billing-mfe/mfe-manifest.json',
+      'mfe/orders-mfe/mfe-manifest.json',
+    ]);
+    for (const record of records) {
+      expect(Object.keys(record).sort()).toEqual(['entries', 'extensions', 'manifestUrl']);
+      expect('manifest' in record).toBe(false);
+      expect('manifestId' in record).toBe(false);
+    }
   });
 
-  it('leaves the dev aggregate in public/ on the preview ports', () => {
+  it('serves each package\'s bare manifest at its manifestUrl with publicPath mfe/<package>/', () => {
     builtPackage('orders-mfe', 3010);
-    generateAndCopyAggregate();
 
-    layoutDist(project);
+    publishToDist();
 
-    expect(publicPaths(readAggregate('public'))).toEqual(['http://localhost:3010/']);
+    const [record] = readRecords('dist');
+    const served = readServed('dist', record);
+    expect(Object.keys(served).sort()).toEqual(['exposes', 'id', 'lists', 'metaData', 'units']);
+    expect(served.id).toBe(manifestIdFor('orders-mfe'));
+    expect(served.metaData.publicPath).toBe('mfe/orders-mfe/');
+  });
+
+  it('writes the bare manifest after the copy, so a wrapped manifest in the package or the dist never reaches the served file', () => {
+    builtPackage('orders-mfe', 3010);
+    // The package's own dist/mfe-manifest.json is the wrapped, enriched file; a
+    // stale wrapped file in the shell dist's package folder is the other way one
+    // could reach the served path.
+    const stale = join(project, 'dist', 'mfe', 'orders-mfe');
+    mkdirSync(stale, { recursive: true });
+    writeFileSync(join(stale, 'mfe-manifest.json'), JSON.stringify({ manifest: { id: 'stale' }, entries: [], extensions: [] }));
+
+    publishToDist();
+
+    const served = JSON.parse(readFileSync(join(project, 'dist', 'mfe', 'orders-mfe', 'mfe-manifest.json'), 'utf-8')) as Record<string, unknown>;
+    for (const wrapper of ['manifest', 'entries', 'extensions', 'domains']) {
+      expect(wrapper in served, wrapper).toBe(false);
+    }
+    expect((served.metaData as { publicPath: string }).publicPath).toBe('mfe/orders-mfe/');
+  });
+
+  it('records each label dictionary as a language and the address its file is served at, relative to the package list', () => {
+    builtPackage('orders-mfe', 3010);
+    declareDictionary('orders-mfe');
+
+    publishToDist();
+
+    const [record] = readRecords('dist');
+    expect(record.labelDictionaries).toEqual([{ language: 'en', url: 'mfe/orders-mfe/labels/en.json' }]);
+    expect('file' in record.labelDictionaries![0]).toBe(false);
+    // The file is served from the package copy: nothing is copied for it separately.
+    expect(existsSync(join(project, 'dist', record.labelDictionaries![0].url as string))).toBe(true);
+  });
+
+  it('still refuses a label dictionary file that does not conform, writing no layout', () => {
+    builtPackage('orders-mfe', 3010);
+    declareDictionary('orders-mfe', { type: 'gts.frontx.i18n.dict.screen_labels.v1~', language: 'de', labels: [] });
+
+    expect(() => publishToDist()).toThrow(/file language does not match en/);
+    expect(existsSync(join(project, 'dist', 'mfe'))).toBe(false);
+    expect(existsSync(join(project, 'dist', BOOT_FILE))).toBe(false);
+  });
+
+  it('leaves the development package list in public/ on the preview ports', () => {
+    builtPackage('orders-mfe', 3010);
+    publishToPublic();
+
+    publishToDist();
+
+    const [record] = readRecords('public');
+    expect(readServed('public', record).metaData.publicPath).toBe('http://localhost:3010/');
   });
 
   it('replaces a layout an earlier build left behind', () => {
     builtPackage('orders-mfe', 3010);
-    generateAndCopyAggregate();
     mkdirSync(join(project, 'dist', 'mfe', 'removed-mfe'), { recursive: true });
 
-    layoutDist(project);
+    publishToDist();
 
     expect(readdirSync(join(project, 'dist', 'mfe'))).toEqual(['orders-mfe']);
   });
 
-  it('refuses an aggregate that names a manifest no built package declares, before writing anything', () => {
+  it('refuses a package that was never built, writing nothing', () => {
     builtPackage('orders-mfe', 3010);
-    generateAndCopyAggregate();
     rmSync(join(packagesDir, 'orders-mfe', 'dist', 'mfe-manifest.json'));
-    const before = readFileSync(join(project, 'dist', AGGREGATE_FILE), 'utf-8');
 
-    expect(() => layoutDist(project)).toThrow(/carries manifest .*orders_mfe.*Rebuild the MFE packages/);
-    expect(readFileSync(join(project, 'dist', AGGREGATE_FILE), 'utf-8')).toBe(before);
+    expect(() => publishToDist()).toThrow(/\[orders-mfe\] dist\/mfe-manifest\.json not found/);
     expect(existsSync(join(project, 'dist', 'mfe'))).toBe(false);
+    expect(existsSync(join(project, 'dist', BOOT_FILE))).toBe(false);
   });
 
-  it('lays out a package the aggregate carries even when its scripts declare no preview port', () => {
+  it('publishes a package even when its scripts declare no preview port', () => {
     builtPackage('orders-mfe', 3010);
     writeFileSync(join(packagesDir, 'orders-mfe', 'package.json'), JSON.stringify({ name: 'orders-mfe', scripts: {} }));
-    generateAndCopyAggregate();
 
-    expect(layoutDist(project)).toEqual(['orders-mfe']);
+    expect(publishToDist()).toEqual(['orders-mfe']);
   });
 
   it('refuses a manifest id two packages declare, naming both, before writing anything', () => {
     const shared = manifestIdFor('orders-mfe');
     builtPackage('orders-mfe', 3010, shared);
     builtPackage('orders-copy-mfe', 3011, shared);
-    generateAndCopyAggregate();
-    const before = readFileSync(join(project, 'dist', AGGREGATE_FILE), 'utf-8');
 
-    expect(() => layoutDist(project)).toThrow(/declared by more than one package: (orders-mfe, orders-copy-mfe|orders-copy-mfe, orders-mfe)/);
-    expect(readFileSync(join(project, 'dist', AGGREGATE_FILE), 'utf-8')).toBe(before);
+    expect(() => publishToDist()).toThrow(/declared by more than one package: (orders-mfe, orders-copy-mfe|orders-copy-mfe, orders-mfe)/);
+    expect(existsSync(join(project, 'dist', BOOT_FILE))).toBe(false);
     expect(existsSync(join(project, 'dist', 'mfe'))).toBe(false);
   });
 
   it('names the package file it cannot parse', () => {
     builtPackage('orders-mfe', 3010);
-    generateAndCopyAggregate();
     writeFileSync(join(packagesDir, 'orders-mfe', 'dist', 'mfe-manifest.json'), '{ "manifest": ');
 
-    expect(() => layoutDist(project)).toThrow(/Cannot parse src-app\/mfe_packages\/orders-mfe\/dist\/mfe-manifest\.json/);
+    expect(() => publishToDist()).toThrow(/\[orders-mfe\] Cannot parse dist\/mfe-manifest\.json/);
   });
 
-  it('refuses a dist/ without the aggregate, naming the build step that writes it', () => {
-    expect(() => layoutDist(project)).toThrow(/dist\/generated-mfe-manifests\.json does not exist.*vite build/);
+  it('refuses a dist that does not exist', () => {
+    rmSync(join(project, 'dist'), { recursive: true });
+
+    expect(() => publishToDist()).toThrow(/dist does not exist/);
   });
 
-  it('lays out nothing for a shell with no screen packages', () => {
+  it('publishes nothing for a shell with no screen packages', () => {
     rmSync(packagesDir, { recursive: true });
-    generateAndCopyAggregate();
 
-    expect(layoutDist(project)).toEqual([]);
-    expect(readAggregate('dist')).toEqual([]);
+    expect(publishToDist()).toEqual([]);
+    expect(readRecords('dist')).toEqual([]);
   });
 });

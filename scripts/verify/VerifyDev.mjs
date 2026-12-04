@@ -8,7 +8,8 @@
  * - optional cache clear (`--clean`);
  * - build the shell (`npm run build` in `template-shell`);
  * - build each MFE fixture one at a time (`npx vite build` in the fixture dir);
- * - `generate:mfe-manifests` and `layout:dist` (in `template-shell`);
+ * - `packages:publish -- --dist dist` (in `template-shell`), which lays the built
+ *   fixtures out in the shell's `dist/` and rewrites its package list;
  * - a boot check (start `e2e/server.mjs`, load the shell, assert `#root`,
  *   record console errors, close);
  * - the browser specs `--runs` times each (`npx playwright test` per spec).
@@ -157,14 +158,8 @@ export class VerifyDev {
       }
       steps.push({
         kind: 'child',
-        step: 'generate-mfe-manifests',
-        command: ['npm', 'run', 'generate:mfe-manifests'],
-        cwd: path.join(this.root, 'template-shell'),
-      });
-      steps.push({
-        kind: 'child',
-        step: 'layout-dist',
-        command: ['npm', 'run', 'layout:dist'],
+        step: 'packages-publish',
+        command: ['npm', 'run', 'packages:publish', '--', '--dist', 'dist'],
         cwd: path.join(this.root, 'template-shell'),
       });
     }

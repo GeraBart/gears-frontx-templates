@@ -1,10 +1,11 @@
 /**
  * Strict preview ports for `dev:all`.
  *
- * The dev aggregate addresses every screen at the port its package's `preview`
+ * The development package list (`public/generated-packages.json`, written by
+ * `packages:publish`) addresses every screen at the port its package's `preview`
  * script declares. A preview Vite that finds that port taken moves to the next
  * free one by default, and the screen then silently fails to load from the
- * address the aggregate names. Before it builds any screen package, `dev:all`
+ * address the package list names. Before it builds any screen package, `dev:all`
  * stops when two packages declare the same port or when a declared port is
  * taken on a loopback address, naming the port and the packages, and it starts
  * each preview with `--strictPort` so a port taken in between still fails the
@@ -12,7 +13,7 @@
  *
  * A verification run beside another project may opt in to moving instead
  * (`FRONTX_VERIFY_MOVE_PREVIEW_PORTS=1`): a taken declared port is replaced by
- * a free one, the preview is started there, and the dev manifest generator is
+ * a free one, the preview is started there, and the `packages:publish` dev mode is
  * told the moved port of that package (`--preview-port <package>=<port>`).
  */
 
@@ -187,9 +188,9 @@ export function choosePreviewPortsBesideHost(
 }
 
 /**
- * The moved ports the dev manifest generator is told about: only those of the
- * packages it aggregates, the ones with an `mfe.json`. `dev:all` also starts a
- * package that declares a `--port` without one; the generator would refuse its
+ * The moved ports the `packages:publish` dev mode is told about: only those of
+ * the packages it publishes, the ones with an `mfe.json`. `dev:all` also starts a
+ * package that declares a `--port` without one; the dev mode would refuse its
  * name, after every package was built.
  */
 export function generatorPreviewPorts(moved: ReadonlyMap<string, number>): Map<string, number> {

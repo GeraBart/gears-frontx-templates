@@ -1,10 +1,10 @@
 /**
- * The manifest generator refuses a build made by an older producer.
+ * The package publish command refuses a build made by an older producer.
  *
  * An older producer's `mfe-manifest.json` carries no `exposes`: the manifest
  * never says which entries it serves, so a host could not bind its entries.
- * The generator stops with a message that tells the author to rebuild, instead
- * of publishing an aggregate no host can use. The fixture is a real older build
+ * The command stops with a message that tells the author to rebuild, instead
+ * of publishing a package list no host can use. The fixture is a real older build
  * kept for the browser suite (`e2e/compat-older-producer.spec.ts`).
  */
 
@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const FIXTURE = resolve(__dirname, '..', '..', 'e2e', 'fixtures', 'old-producer-blank-mfe');
-const GENERATOR = resolve(__dirname, '..', 'scripts', 'generate-mfe-manifests.ts');
+const PUBLISH = resolve(__dirname, '..', 'scripts', 'publish-packages.ts');
 const TSX = resolve(__dirname, '..', 'node_modules', '.bin', 'tsx');
 
 let workspace: string;
@@ -33,11 +33,11 @@ afterEach(() => {
   rmSync(workspace, { recursive: true, force: true });
 });
 
-describe('generate-mfe-manifests on an older producer build', () => {
+describe('packages:publish on an older producer build', () => {
   it("refuses a build whose manifest carries no 'exposes' and names the rebuild", () => {
     let stderr = '';
     try {
-      execFileSync(TSX, [GENERATOR, '--base-url', 'http://localhost:3098'], {
+      execFileSync(TSX, [PUBLISH, '--base-url', 'http://localhost:3098'], {
         cwd: workspace,
         stdio: 'pipe',
         env: { ...process.env, FRONTX_INCLUDE_TEMPLATE_EXAMPLES: '1' },

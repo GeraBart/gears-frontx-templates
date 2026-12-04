@@ -238,16 +238,17 @@ describe('dev:all Step 0 port checks', () => {
    * A run that goes all the way to the servers, every one of them a stub: the
    * packages' local `vite` (build and preview) exits 0 and the host's `vite`,
    * first on the fixture's PATH, exits 3 at once (npm runs offline, so nothing
-   * is fetched), and the generator script prints its arguments and exits 0.
+   * is fetched), the menu icon script exits 0 and the publish script prints its arguments and exits 0.
    * The first server to exit stops the others, so the run ends by itself.
    */
   function runDevAllToServers(extraEnv: NodeJS.ProcessEnv = {}) {
-    writeFileSync(join(project, 'gen.mjs'), "console.log('GENERATOR ARGS: ' + process.argv.slice(2).join(' '));\n");
+    writeFileSync(join(project, 'icons.mjs'), "console.log('ICONS RAN');\n");
+    writeFileSync(join(project, 'gen.mjs'), "console.log('PUBLISH ARGS: ' + process.argv.slice(2).join(' '));\n");
     mkdirSync(join(project, 'bin'));
     writeFileSync(join(project, 'bin', 'vite'), '#!/bin/sh\nexit 3\n', { mode: 0o755 });
     return runDevAll(
       { npm_config_offline: 'true', PATH: `${join(project, 'bin')}:${process.env.PATH ?? ''}`, ...extraEnv },
-      { 'generate:mfe-manifests': 'node gen.mjs' },
+      { 'generate:menu-icons': 'node icons.mjs', 'packages:publish': 'node gen.mjs' },
     );
   }
 
@@ -316,7 +317,7 @@ describe('dev:all Step 0 port checks', () => {
     expect(run.stdout).not.toContain('Building MFE packages');
   });
 
-  it('starts each moved preview on its moved port, pins the host to the port of the Vite config, and tells the generator only of packages with an mfe.json', async () => {
+  it('starts each moved preview on its moved port, pins the host to the port of the Vite config, and tells the publish step only of packages with an mfe.json', async () => {
     const ordersPort = await holdPort();
     const loosePort = await holdPort();
     const hostPort = await holdPort();
@@ -337,7 +338,10 @@ describe('dev:all Step 0 port checks', () => {
     const movedOrders = new RegExp(`orders-mfe: port ${ordersPort} -> (\\d+)`).exec(run.stdout)?.[1];
     expect(movedLoose).toBeDefined();
     expect(movedOrders).toBeDefined();
-    expect(run.stdout).toMatch(new RegExp(`GENERATOR ARGS: --preview-port orders-mfe=${movedOrders}$`, 'm'));
+    expect(run.stdout).toMatch(new RegExp(`PUBLISH ARGS: --preview-port orders-mfe=${movedOrders}$`, 'm'));
+    // The icons step runs before the publish step.
+    expect(run.stdout.indexOf('ICONS RAN')).toBeGreaterThanOrEqual(0);
+    expect(run.stdout.indexOf('ICONS RAN')).toBeLessThan(run.stdout.indexOf('PUBLISH ARGS:'));
     const servers = listing(run.stdout);
     expect(servers).toContain(`[0] vite --port ${hostPort} --strictPort\n`);
     expect(servers).toContain(

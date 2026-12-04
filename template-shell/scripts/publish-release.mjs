@@ -24,7 +24,8 @@
  * A built site is one folder holding two kinds of files: content-hashed files
  * (`assets/*`, `shared/**`, `mfe/<name>/assets/*`, `mfe/<name>/shared/**`) and
  * fixed-name files that point at them (`index.html`,
- * `generated-mfe-manifests.json`, `mfe/<name>/remoteEntry.js` and others).
+ * `generated-packages.json`, `mfe/<name>/remoteEntry.js`,
+ * `mfe/<name>/mfe-manifest.json` and others).
  * Replacing the published folder deletes the earlier releases' hashed files,
  * so a tab opened before the release, or a stored `index.html` or manifest
  * list, asks for files that are gone. Laying the new release over the folder
@@ -37,7 +38,8 @@
  * then every other file of the release
  * (the fixed-name pointers `mfe/<name>/remoteEntry.js` and friends among
  * them), then every `mfe/<name>/mf-manifest.json` (each names its own
- * `remoteEntry.js`), then `generated-mfe-manifests.json`, then
+ * `remoteEntry.js`) and every `mfe/<name>/mfe-manifest.json` (the bare manifest
+ * the package list addresses), then `generated-packages.json`, then
  * `index.html` last. Each file is written to a temporary name in its
  * final folder and renamed into place, so a partial write is never served;
  * a file already present with the same bytes is not rewritten, so its mtime
@@ -76,7 +78,7 @@
  *        [--keep-days 14] [--state <file>] [--dry-run] [--now <ISO time, for tests>]
  *
  * The steps refuse (exit 1, one clear line, nothing written) when `--from`
- * lacks `index.html` or `generated-mfe-manifests.json`, when `--from` and
+ * lacks `index.html` or `generated-packages.json`, when `--from` and
  * `--to` are the same folder or one contains the other, when `--keep-days`
  * is not a non-negative integer, when the state file exists but was not
  * written by this script, when `--adopt-existing` meets a state file that is
@@ -104,8 +106,8 @@ import { fileURLToPath } from 'node:url';
 /** The fixed-name page every release rewrites, and the last file the step writes. */
 export const INDEX_FILE = 'index.html';
 
-/** The fixed-name manifest aggregate the shell fetches, written just before the page. */
-export const AGGREGATE_FILE = 'generated-mfe-manifests.json';
+/** The fixed-name package list the shell fetches, written just before the page. */
+export const PACKAGE_LIST_FILE = 'generated-packages.json';
 
 /** How long a superseded release keeps its files when `--keep-days` is not given. */
 export const DEFAULT_KEEP_DAYS = 14;
@@ -182,7 +184,7 @@ export const nodeFs = {
  * characters. Everything else is a fixed-name file and is simply replaced.
  *
  * The digit-or-mixed-case guard is what keeps the fixed names out:
- * `generated-mfe-manifests.json` carries a 9-letter run after a `-`, but it
+ * `generated-packages.json` carries an 8-letter run after a `-`, but it
  * is all lowercase with no digit, and `assets/logo.svg` carries no run at
  * all after a separator.
  *
@@ -415,14 +417,15 @@ function runPublish(run) {
   // rule misses, and a fixed-name file the app ships there alike), then every
   // other file of the release (the remaining fixed-name pointers among them),
   // then every `mf-manifest.json` (each names its own `remoteEntry.js`, which
-  // is a fixed-name file of the rank before, and within the rank the paths
-  // sort), then the manifest aggregate, then the page last. The refusal of a
+  // is a fixed-name file of the rank before) and every `mfe-manifest.json`
+  // (the bare manifest a record of the package list addresses; within the rank
+  // the paths sort), then the package list, then the page last. The refusal of a
   // changing hashed name stays on the name rule alone, so a fixed-name file
   // under `assets/` stays replaceable.
   const writeRank = (rel) => {
     if (rel === INDEX_FILE) return 4;
-    if (rel === AGGREGATE_FILE) return 3;
-    if (basename(rel) === 'mf-manifest.json') return 2;
+    if (rel === PACKAGE_LIST_FILE) return 3;
+    if (basename(rel) === 'mf-manifest.json' || basename(rel) === 'mfe-manifest.json') return 2;
     return isHashedName(rel) || inHashedFolderPath(rel) ? 0 : 1;
   };
   pending.sort((a, b) => writeRank(a.rel) - writeRank(b.rel) || (a.rel < b.rel ? -1 : 1));
@@ -447,7 +450,7 @@ function runPublish(run) {
     ownDirs.add(to);
     const createdDirs = new Set();
     // The order is the contract: the hashed files first, then every other
-    // file, then every `mf-manifest.json`, then the manifest aggregate, then
+    // file, then every `mf-manifest.json` and `mfe-manifest.json`, then the package list, then
     // the page, so a reader never sees a pointer before its target.
     for (const file of pending) writeIntoPlace(fs, from, to, file, ownDirs, createdDirs);
     writeState(fs, statePath, { kind: STATE_KIND, version: STATE_VERSION, releases: nextRecords });
@@ -691,9 +694,9 @@ function ensureSeparate(from, to) {
   }
 }
 
-/** A folder without the page or the manifest aggregate is not a built dist. */
+/** A folder without the page or the package list is not a built dist. */
 function requireBuiltDist(fs, from) {
-  for (const name of [INDEX_FILE, AGGREGATE_FILE]) {
+  for (const name of [INDEX_FILE, PACKAGE_LIST_FILE]) {
     const file = join(from, name);
     if (!fs.exists(file) || !fs.isFile(file)) {
       throw new PublishError(`--from ${from} lacks ${name}; publish a folder the build step produced.`);
@@ -702,14 +705,14 @@ function requireBuiltDist(fs, from) {
 }
 
 /**
- * The page and the manifest aggregate must be plain files of the release the
+ * The page and the package list must be plain files of the release the
  * walk brought back, before anything is written. The check above stats, and a
  * stat follows a symlink, while the walk skips symlinks: a `--from` whose
  * `index.html` is a link to a regular file would pass there and publish
  * without the file at all, so the walk's list is the one that decides.
  */
 function requireReleaseFiles(fromFiles, from) {
-  for (const name of [INDEX_FILE, AGGREGATE_FILE]) {
+  for (const name of [INDEX_FILE, PACKAGE_LIST_FILE]) {
     if (!fromFiles.some((file) => file.rel === name)) {
       throw new PublishError(
         `--from ${from} holds ${name} only as a symlink, and a symlink does not count as a release file; ` +

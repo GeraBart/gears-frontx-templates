@@ -108,7 +108,7 @@ describe('VerifyDev', () => {
     expect(written.steps).toEqual([]);
   });
 
-  it('plans cache-clear, build shell, per-fixture build, generate manifests, layout, boot check, browser specs', async () => {
+  it('plans cache-clear, build shell, per-fixture build, packages publish, boot check, browser specs', async () => {
     const root = makeRoot();
     const logDir = path.join(root, 'e2e', 'results', 'logs');
     const stepRunner = fakeStepRunner(logDir);
@@ -130,8 +130,8 @@ describe('VerifyDev', () => {
     expect(stepNames).toContain('cache-clear');
     expect(stepNames).toContain('build-shell');
     expect(stepNames).toContain('build-mfe-foo');
-    expect(stepNames).toContain('generate-mfe-manifests');
-    expect(stepNames).toContain('layout-dist');
+    expect(stepNames).toContain('packages-publish');
+    expect(json.steps.find((s) => s.step === 'packages-publish').command).toBe('npm run packages:publish -- --dist dist');
     expect(stepNames).toContain('boot-check');
     expect(stepNames).toContain('browser-smoke-0');
     expect(stepNames).toContain('browser-round-count-1');
