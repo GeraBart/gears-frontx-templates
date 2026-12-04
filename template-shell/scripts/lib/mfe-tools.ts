@@ -138,19 +138,19 @@ export function templateExamplesIncluded(env: NodeJS.ProcessEnv = process.env): 
  * variable that puts them back.
  *
  * Printed once per process, by each surface that decides to leave a package out:
- * manifest generation for the flows that build or serve, and
- * `run-mfe-type-checks.ts` for `type-check`, which generates no manifest (it
+ * the publish step for the flows that build or serve, and
+ * `run-mfe-type-checks.ts` for `type-check`, which publishes no package list (it
  * chains `:package`, `:package:test`, `:app`, `:packages` and `:mfe`) and so has
  * no other surface that could report it.
  *
  * Not once per npm script. `npm run build` runs `build:mfes` and then
- * `generate:mfe-manifests` as separate processes, so a project whose every
+ * `packages:publish` as separate processes, so a project whose every
  * package is flagged sees the same four names twice - once as
  * `noDiscoveredPackagesNotice` from the build orchestrator, once from the
- * generator. Deduplicating across processes would mean passing state between
+ * publish step. Deduplicating across processes would mean passing state between
  * them, which is more machinery than a repeated informational line is worth. The
  * one repeat worth removing was inside a single process, where `dev:all` printed
- * from its own scan and again from the generator it spawns; that is why the
+ * from its own scan and again from the publish step it spawns; that is why the
  * package scan returns the skipped names instead of printing them.
  */
 export function templateExamplesSkippedNotice(skipped: readonly string[]): string {
@@ -184,7 +184,7 @@ export function noDiscoveredPackagesNotice(skippedExamples: readonly string[]): 
  * which kind of empty it is - see `noDiscoveredPackagesNotice`.
  */
 export interface MfeDiscovery {
-  /** Packages the shell builds, serves and aggregates, with the port each declares. */
+  /** Packages the shell builds, serves and publishes, with the port each declares. */
   packages: MfeInfo[];
   /** Directory names left out because their `mfe.json` declares template example content. */
   skippedExamples: string[];

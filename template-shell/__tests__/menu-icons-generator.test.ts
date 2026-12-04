@@ -1,7 +1,7 @@
 /**
  * Tests for the menu icon generator (`scripts/generate-menu-icons.ts`), driven
  * over a fixture MFE tree with an injected icon set loader, the way
- * `template-example-packages.test.ts` drives `ManifestGenerator`.
+ * `template-example-packages.test.ts` drives `publishPackages`.
  *
  * Three invariants are pinned here, each because its failure is silent at the
  * place it is caused and loud only in the browser or in the build of someone

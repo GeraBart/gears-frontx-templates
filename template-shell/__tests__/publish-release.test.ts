@@ -6,8 +6,8 @@
  *
  * Each case builds a release folder on disk the way the build leaves it (the
  * same file kinds the deployed site mixes: hashed chunks under `assets/` and
- * `shared/`, fixed-name pointers such as `index.html` and the manifest
- * aggregate), then publishes releases over each other, prunes them, and
+ * `shared/`, fixed-name pointers such as `index.html`, the package list and
+ * each package's bare manifest), then publishes releases over each other, prunes them, and
  * checks what the published folder, its state file and the summary counts
  * look like. The one exception is the order-of-writing case, which wraps the
  * real file-system facade so the final `index.html` rename fails and the run
@@ -39,7 +39,7 @@ import { fileURLToPath } from 'node:url';
 // their `.ts` scripts.
 const publishModulePath = '../scripts/publish-release.mjs';
 interface PublishReleaseModule {
-  AGGREGATE_FILE: string;
+  PACKAGE_LIST_FILE: string;
   INDEX_FILE: string;
   computeReleaseId(files: Array<{ path: string; sha256: string }>): string;
   inHashedFolderPath(relativePath: string): boolean;
@@ -62,7 +62,7 @@ interface PublishReleaseModule {
 }
 
 const {
-  AGGREGATE_FILE,
+  PACKAGE_LIST_FILE,
   INDEX_FILE,
   computeReleaseId,
   inHashedFolderPath,
@@ -100,7 +100,7 @@ function writeTree(dir: string, files: Record<string, string>): void {
 function distA(dir: string): void {
   writeTree(dir, {
     [INDEX_FILE]: '<!doctype html><title>release A</title>',
-    [AGGREGATE_FILE]: '{ "release": "A" }',
+    [PACKAGE_LIST_FILE]: '{ "release": "A" }',
     'assets/index-oFrN8pMp.js': 'A entry',
     'assets/frontx-shell-fill-BFSHwnBf.js': 'A fill',
     [SHARED_UNIT]: 'react unit',
@@ -111,14 +111,14 @@ function distA(dir: string): void {
 }
 
 /**
- * Release B: the page, the aggregate and every hashed chunk changed, while
+ * Release B: the page, the package list and every hashed chunk changed, while
  * the shared unit keeps its path and its bytes, as a dependency that did not
  * move between two builds does.
  */
 function distB(dir: string): void {
   writeTree(dir, {
     [INDEX_FILE]: '<!doctype html><title>release B</title>',
-    [AGGREGATE_FILE]: '{ "release": "B" }',
+    [PACKAGE_LIST_FILE]: '{ "release": "B" }',
     'assets/index-Q9xY2bWv.js': 'B entry',
     'assets/frontx-shell-fill-BFSHwnBf.js': 'A fill',
     [SHARED_UNIT]: 'react unit',
@@ -132,7 +132,7 @@ function distB(dir: string): void {
 function distC(dir: string): void {
   writeTree(dir, {
     [INDEX_FILE]: '<!doctype html><title>release C</title>',
-    [AGGREGATE_FILE]: '{ "release": "C" }',
+    [PACKAGE_LIST_FILE]: '{ "release": "C" }',
     'assets/index-4kRm1sTd.js': 'C entry',
     [SHARED_UNIT]: 'react unit',
   });
@@ -240,7 +240,7 @@ describe('publishRelease', () => {
     publish({ from: join(root, 'dist-b'), now: T2 });
 
     expect(read(INDEX_FILE)).toContain('release B');
-    expect(read(AGGREGATE_FILE)).toContain('"B"');
+    expect(read(PACKAGE_LIST_FILE)).toContain('"B"');
     expect(read('assets/index-oFrN8pMp.js')).toBe('A entry');
     expect(read('assets/index-Q9xY2bWv.js')).toBe('B entry');
     expect(read('mfe/x/assets/lifecycle-aw4bhpiR.js')).toBe('A lifecycle');
@@ -311,10 +311,10 @@ describe('publishRelease', () => {
     expect(second.prunable).toBe(2);
   });
 
-  it('writes the hashed files before the fixed-name pointers they name, the aggregate after them, the page last', () => {
+  it('writes the hashed files before the fixed-name pointers they name, the package list after them, the page last', () => {
     writeTree(join(root, 'dist'), {
       [INDEX_FILE]: '<!doctype html><title>order</title>',
-      [AGGREGATE_FILE]: '{}',
+      [PACKAGE_LIST_FILE]: '{}',
       'assets/index-oFrN8pMp.js': 'entry',
       'mfe/x/remoteEntry.js': 'remote',
       'mfe/x/mf-manifest.json': '{}',
@@ -334,8 +334,8 @@ describe('publishRelease', () => {
         expect(at(chunk), `${chunk} written`).toBeGreaterThanOrEqual(0);
       }
     }
-    // The manifest aggregate goes after every file of the release but the page.
-    expect(at(AGGREGATE_FILE)).toBeGreaterThan(at(pointers[1]));
+    // The package list goes after every file of the release but the page.
+    expect(at(PACKAGE_LIST_FILE)).toBeGreaterThan(at(pointers[1]));
     // The page is the last release file written.
     expect(at(INDEX_FILE)).toBe(order.length - 1);
   });
@@ -347,7 +347,7 @@ describe('publishRelease', () => {
     // the two.
     writeTree(join(root, 'dist'), {
       [INDEX_FILE]: '<!doctype html><title>order</title>',
-      [AGGREGATE_FILE]: '{}',
+      [PACKAGE_LIST_FILE]: '{}',
       'assets/index-abcdefgh.js': 'entry',
       'a-pointer.json': '{ "pointer": true }',
     });
@@ -365,7 +365,7 @@ describe('publishRelease', () => {
     writeTree(site, { 'assets/logo.svg': '<svg old />' });
     writeTree(join(root, 'dist'), {
       [INDEX_FILE]: '<!doctype html><title>logo</title>',
-      [AGGREGATE_FILE]: '{}',
+      [PACKAGE_LIST_FILE]: '{}',
       'assets/logo.svg': '<svg new />',
     });
 
@@ -384,8 +384,8 @@ describe('publishRelease', () => {
     ).toThrow(/index\.html/);
 
     expect(read(INDEX_FILE)).toContain('release A');
-    // The aggregate went before the page, so it is already B's.
-    expect(read(AGGREGATE_FILE)).toContain('"B"');
+    // The package list went before the page, so it is already B's.
+    expect(read(PACKAGE_LIST_FILE)).toContain('"B"');
     expect(read('assets/index-Q9xY2bWv.js')).toBe('B entry');
     // The state is written after everything, so the half-applied release is not in it.
     const state = readState();
@@ -462,7 +462,7 @@ describe('publishRelease', () => {
     publish({ from: join(root, 'dist-a'), now: T1 });
     writeTree(join(root, 'dist-b'), {
       [INDEX_FILE]: '<!doctype html><title>release B</title>',
-      [AGGREGATE_FILE]: '{ "release": "B" }',
+      [PACKAGE_LIST_FILE]: '{ "release": "B" }',
       'assets/index-oFrN8pMp.js': 'B entry, different bytes',
     });
 
@@ -481,7 +481,7 @@ describe('publishRelease', () => {
     symlinkSync(outside, join(site, 'mfe', 'steal'), 'dir');
     writeTree(join(root, 'dist-b'), {
       [INDEX_FILE]: '<!doctype html><title>release B</title>',
-      [AGGREGATE_FILE]: '{ "release": "B" }',
+      [PACKAGE_LIST_FILE]: '{ "release": "B" }',
       'mfe/steal/inside.js': 'B must not land here',
     });
 
@@ -494,11 +494,11 @@ describe('publishRelease', () => {
   it('refuses a --from whose mandatory file is only a symlink, and leaves the target untouched', () => {
     const real = join(root, 'real-file.txt');
     writeFileSync(real, '<!doctype html><title>elsewhere</title>');
-    for (const name of [INDEX_FILE, AGGREGATE_FILE]) {
+    for (const name of [INDEX_FILE, PACKAGE_LIST_FILE]) {
       const dist = join(root, `dist-link-${name}`);
       mkdirSync(dist, { recursive: true });
       symlinkSync(real, join(dist, name));
-      writeTree(dist, { [name === INDEX_FILE ? AGGREGATE_FILE : INDEX_FILE]: '{}' });
+      writeTree(dist, { [name === INDEX_FILE ? PACKAGE_LIST_FILE : INDEX_FILE]: '{}' });
 
       expect(() => publish({ from: dist, now: T1 }), name).toThrow(name);
       expect(() => publish({ from: dist, now: T1 }), name).toThrow(/symlink/);
@@ -511,12 +511,12 @@ describe('publishRelease', () => {
     expect(existsSync(stateFile)).toBe(false);
   });
 
-  it('writes remoteEntry.js before mf-manifest.json, and mf-manifest.json before the aggregate', () => {
+  it('writes remoteEntry.js before mf-manifest.json, and mf-manifest.json before the package list', () => {
     // Both files are fixed-name pointers of one package folder, so they change
     // together; the manifest names the remote entry, so it must go after it.
     writeTree(join(root, 'dist'), {
       [INDEX_FILE]: '<!doctype html><title>order</title>',
-      [AGGREGATE_FILE]: '{}',
+      [PACKAGE_LIST_FILE]: '{}',
       'mfe/x/remoteEntry.js': 'remote',
       'mfe/x/mf-manifest.json': '{}',
     });
@@ -529,9 +529,49 @@ describe('publishRelease', () => {
     expect(at('mfe/x/remoteEntry.js'), 'remoteEntry.js before mf-manifest.json').toBeLessThan(
       at('mfe/x/mf-manifest.json'),
     );
-    expect(at(AGGREGATE_FILE), 'mf-manifest.json before the aggregate').toBeGreaterThan(
+    expect(at(PACKAGE_LIST_FILE), 'mf-manifest.json before the package list').toBeGreaterThan(
       at('mfe/x/mf-manifest.json'),
     );
+  });
+
+  it('writes each package\'s bare manifest after the files it addresses and before the package list', () => {
+    // `mfe/<name>/mfe-manifest.json` is a fixed-name file the package list
+    // addresses by `manifestUrl`: it goes after every hashed file and pointer
+    // of its package, and the list that names it goes after it.
+    writeTree(join(root, 'dist'), {
+      [INDEX_FILE]: '<!doctype html><title>order</title>',
+      [PACKAGE_LIST_FILE]: '[]',
+      'mfe/x/mfe-manifest.json': '{ "id": "x" }',
+      'mfe/x/remoteEntry.js': 'remote',
+      'mfe/x/assets/lifecycle-aw4bhpiR.js': 'lifecycle',
+    });
+    const { fs, order } = facadeRecordingWriteOrder();
+    publishRelease({ from: join(root, 'dist'), to: site, now: T1, fs });
+
+    const at = (rel: string) => order.indexOf(rel);
+    expect(at('mfe/x/mfe-manifest.json'), 'bare manifest written').toBeGreaterThanOrEqual(0);
+    expect(at('mfe/x/assets/lifecycle-aw4bhpiR.js')).toBeLessThan(at('mfe/x/mfe-manifest.json'));
+    expect(at('mfe/x/remoteEntry.js')).toBeLessThan(at('mfe/x/mfe-manifest.json'));
+    expect(at(PACKAGE_LIST_FILE), 'bare manifest before the package list').toBeGreaterThan(at('mfe/x/mfe-manifest.json'));
+  });
+
+  it('replaces a bare manifest and the package list at their fixed names across releases', () => {
+    writeTree(join(root, 'dist-a'), {
+      [INDEX_FILE]: '<!doctype html><title>A</title>',
+      [PACKAGE_LIST_FILE]: '[{ "release": "A" }]',
+      'mfe/x/mfe-manifest.json': '{ "release": "A" }',
+    });
+    writeTree(join(root, 'dist-b'), {
+      [INDEX_FILE]: '<!doctype html><title>B</title>',
+      [PACKAGE_LIST_FILE]: '[{ "release": "B" }]',
+      'mfe/x/mfe-manifest.json': '{ "release": "B" }',
+    });
+    publish({ from: join(root, 'dist-a'), now: T1 });
+
+    expect(() => publish({ from: join(root, 'dist-b'), now: T2 })).not.toThrow();
+
+    expect(read('mfe/x/mfe-manifest.json')).toContain('"B"');
+    expect(read(PACKAGE_LIST_FILE)).toContain('"B"');
   });
 
   it('reads a state file that comes back from the facade as a plain byte array', () => {
@@ -896,7 +936,8 @@ describe('isHashedName', () => {
       [`shared/react@19.2.4/index.${HEX64}.js`, true],
       ['mfe/x/assets/lifecycle-aw4bhpiR.js', true],
       ['mfe/x/remoteEntry.js', false],
-      ['generated-mfe-manifests.json', false],
+      ['generated-packages.json', false],
+      ['mfe/x/mfe-manifest.json', false],
       ['index.html', false],
       ['vite.svg', false],
       ['mfe/x/labels/en.json', false],
@@ -939,7 +980,7 @@ describe('command line', () => {
   });
 
   it('refuses a dist without the page, without writing anything', () => {
-    writeTree(join(root, 'dist'), { [AGGREGATE_FILE]: '{}' });
+    writeTree(join(root, 'dist'), { [PACKAGE_LIST_FILE]: '{}' });
     const result = run('--from', join(root, 'dist'), '--to', site);
 
     expect(result.status).toBe(1);
@@ -949,12 +990,12 @@ describe('command line', () => {
     expect(existsSync(stateFile)).toBe(false);
   });
 
-  it('refuses a dist without the manifest aggregate', () => {
+  it('refuses a dist without the package list', () => {
     writeTree(join(root, 'dist'), { [INDEX_FILE]: '<!doctype html>' });
     const result = run('--from', join(root, 'dist'), '--to', site);
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(AGGREGATE_FILE);
+    expect(result.stderr).toContain(PACKAGE_LIST_FILE);
     expect(existsSync(stateFile)).toBe(false);
   });
 

@@ -1,6 +1,6 @@
 /**
  * Tests for the gate that stops an unparseable GTS identifier from reaching the
- * generated aggregate.
+ * package list and the manifests served beside it.
  *
  * The failure this covers is silent everywhere else: an id one dot-token short
  * of the grammar builds, type-checks and generates, and only the host's
@@ -8,19 +8,19 @@
  * the cases here assert the build refusal and the text that names where to edit,
  * not the parser, which is GTS's own.
  *
- * `ManifestGenerator` takes its directories as arguments; the module-level
+ * `publishPackages` takes its directories as arguments; the module-level
  * defaults resolve against the working directory at import time, which a test
  * cannot move afterwards.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Gts } from '@globaltypesystem/gts-ts';
 
-import { ManifestGenerator } from '../scripts/generate-mfe-manifests';
+import { publishPackages } from '../scripts/publish-packages';
 
 const MFE_MANIFEST_PATH = 'dist/mfe-manifest.json';
 
@@ -40,8 +40,8 @@ const VALID_EXTENSION_ID = `${EXTENSION_TYPE}~fixture.billing.screens.home.v1`;
 
 // Stands in for the output of a previous successful run. Its content is never
 // read back - what the cases assert is that the file is gone, so any marker the
-// generator would not itself produce serves.
-const EARLIER_GOOD_AGGREGATE = '{ "earlier": "run" }';
+// publish step would not itself produce serves.
+const EARLIER_GOOD_PACKAGE_LIST = '{ "earlier": "run" }';
 
 // Four dot-tokens where GTS requires five: 'screens' is missing the namespace
 // position, so the segment ends up one short. This is the exact shape that cost
@@ -141,7 +141,28 @@ function mfePackageWithIds(overrides: ManifestOverrides): void {
 }
 
 function generate(baseUrl: string | null = null): void {
-  new ManifestGenerator(mfePackagesDir, outputFile, MFE_MANIFEST_PATH, baseUrl).run();
+  publishPackages({
+    mfePackagesDir,
+    mfeManifestPath: MFE_MANIFEST_PATH,
+    target: { mode: 'dev', publicDir: join(workspace, 'public'), baseUrl, previewPorts: new Map() },
+  });
+}
+
+interface PackageListRecord {
+  entries: Array<Record<string, unknown>>;
+  manifestUrl: string;
+  labelDictionaries?: unknown[];
+}
+
+/** The package list the run wrote. */
+function readPackageList(): PackageListRecord[] {
+  return JSON.parse(readFileSync(outputFile, 'utf-8')) as PackageListRecord[];
+}
+
+/** The bare manifest the run wrote for the fixture package, at the address its record names. */
+function readServedManifest(): Record<string, unknown> & { metaData: { publicPath: string } } {
+  const [record] = readPackageList();
+  return JSON.parse(readFileSync(join(workspace, 'public', record.manifestUrl), 'utf-8')) as never;
 }
 
 function writeDictionary(contents: unknown = {
@@ -156,7 +177,7 @@ function writeDictionary(contents: unknown = {
 
 /**
  * The refusal message, so a case can read it rather than match a pattern
- * against it. A generator that wrote an aggregate instead fails here with what
+ * against it. A publish step that wrote a package list instead fails here with what
  * it did, not with an unmatched pattern.
  */
 function messageFromRefusal(): string {
@@ -165,13 +186,13 @@ function messageFromRefusal(): string {
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
-  throw new Error('ManifestGenerator wrote an aggregate where the case expected a refusal');
+  throw new Error('publishPackages wrote a package list where the case expected a refusal');
 }
 
 beforeEach(() => {
   workspace = mkdtempSync(join(tmpdir(), 'frontx-mfe-gts-ids-'));
   mfePackagesDir = join(workspace, 'src-app', 'mfe_packages');
-  outputFile = join(workspace, 'public', 'generated-mfe-manifests.json');
+  outputFile = join(workspace, 'public', 'generated-packages.json');
   mkdirSync(mfePackagesDir, { recursive: true });
   mkdirSync(join(workspace, 'public'), { recursive: true });
 });
@@ -180,16 +201,24 @@ afterEach(() => {
   rmSync(workspace, { recursive: true, force: true });
 });
 
-describe('ManifestGenerator - GTS identifier validation', () => {
-  it('preserves each MFE label dictionary declaration in the served aggregate', () => {
-    const declared = [{ language: 'en', file: 'labels/en.json' }];
-    mfePackageWithIds({ labelDictionaries: declared });
+describe('publishPackages - GTS identifier validation', () => {
+  it('records each declared label dictionary as a language and the address where its file is served, with no file key', () => {
+    mfePackageWithIds({ labelDictionaries: [{ language: 'en', file: 'labels/en.json' }] });
     writeDictionary();
 
     generate();
 
-    const aggregate = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{ labelDictionaries?: typeof declared }>;
-    expect(aggregate[0].labelDictionaries).toEqual(declared);
+    // Development: the file is served by the package's preview server, at its publicPath.
+    expect(readPackageList()[0].labelDictionaries).toEqual([
+      { language: 'en', url: 'http://localhost:3010/labels/en.json' },
+    ]);
+  });
+
+  it('refuses a label dictionary of a package whose publicPath is not an absolute address, naming the package and the file', () => {
+    mfePackageWithIds({ labelDictionaries: [{ language: 'en', file: 'labels/en.json' }], publicPath: '/billing/' });
+    writeDictionary();
+
+    expect(messageFromRefusal()).toMatch(/\[billing-mfe\] its label dictionary labels\/en\.json .* "\/billing\/" is not an absolute URL/);
   });
 
   it('accepts an empty label dictionary declaration without a public directory', () => {
@@ -197,8 +226,7 @@ describe('ManifestGenerator - GTS identifier validation', () => {
 
     generate();
 
-    const aggregate = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{ labelDictionaries: unknown[] }>;
-    expect(aggregate[0].labelDictionaries).toEqual([]);
+    expect(readPackageList()[0].labelDictionaries).toEqual([]);
   });
 
   it.each([
@@ -307,9 +335,9 @@ describe('ManifestGenerator - GTS identifier validation', () => {
     expect(Gts.validateGtsID(example as string).ok).toBe(true);
   });
 
-  it('refuses a manifest carrying no extensions array, rather than writing an aggregate without one', () => {
+  it('refuses a manifest carrying no extensions array, rather than writing a package list without one', () => {
     // The dangerous half: with every id valid, an absent `extensions` used to
-    // pass validation and reach the aggregate with the key silently dropped by
+    // pass validation and reach the package list with the key silently dropped by
     // JSON.stringify. That is a green build and an empty navigation menu, which
     // is the failure the id gate exists to prevent, reached another way.
     mfePackageWithIds({ omitExtensions: true });
@@ -345,15 +373,15 @@ describe('ManifestGenerator - GTS identifier validation', () => {
     expect(existsSync(outputFile)).toBe(true);
   });
 
-  it('writes no aggregate when an id is refused', () => {
+  it('writes no package list when an id is refused', () => {
     mfePackageWithIds({ extensionId: FOUR_TOKEN_EXTENSION_ID });
 
     expect(() => generate()).toThrow();
     expect(existsSync(outputFile)).toBe(false);
   });
 
-  it('removes the aggregate an earlier good run left behind, and still names the offending id', () => {
-    writeFileSync(outputFile, EARLIER_GOOD_AGGREGATE, 'utf-8');
+  it('removes the package list an earlier good run left behind, and still names the offending id', () => {
+    writeFileSync(outputFile, EARLIER_GOOD_PACKAGE_LIST, 'utf-8');
     mfePackageWithIds({ extensionId: FOUR_TOKEN_EXTENSION_ID });
 
     const message = messageFromRefusal();
@@ -366,8 +394,8 @@ describe('ManifestGenerator - GTS identifier validation', () => {
     expect(message).toContain(FOUR_TOKEN_EXTENSION_ID);
   });
 
-  it('removes the aggregate when a package fails for a reason other than its ids', () => {
-    writeFileSync(outputFile, EARLIER_GOOD_AGGREGATE, 'utf-8');
+  it('removes the package list when a package fails for a reason other than its ids', () => {
+    writeFileSync(outputFile, EARLIER_GOOD_PACKAGE_LIST, 'utf-8');
     // An unbuilt package: discovery accepts it on `mfe.json` alone, and the read
     // of its enriched manifest is what fails. Pins that the removal is scoped to
     // the generation run rather than to the id gate.
@@ -378,8 +406,8 @@ describe('ManifestGenerator - GTS identifier validation', () => {
     expect(existsSync(outputFile)).toBe(false);
   });
 
-  it('removes the aggregate when the packages directory cannot be read at all', () => {
-    writeFileSync(outputFile, EARLIER_GOOD_AGGREGATE, 'utf-8');
+  it('removes the package list when the packages directory cannot be read at all', () => {
+    writeFileSync(outputFile, EARLIER_GOOD_PACKAGE_LIST, 'utf-8');
     // A file where the packages directory belongs: `existsSync` is satisfied, so
     // the run reaches `readdirSync` and dies there. Discovery failing is the one
     // way to fail that runs before any package is processed, so it is the case
@@ -406,7 +434,7 @@ describe('ManifestGenerator - GTS identifier validation', () => {
     expect(() => generate()).not.toThrow();
   });
 
-  it('writes the aggregate when every id parses', () => {
+  it('writes the package list when every id parses', () => {
     mfePackageWithIds({});
 
     generate();
@@ -415,8 +443,35 @@ describe('ManifestGenerator - GTS identifier validation', () => {
   });
 });
 
-describe('ManifestGenerator - fetch-list manifest fields', () => {
-  it('carries the unit table and the per-expose lists into the aggregate unchanged', () => {
+describe('publishPackages - package list and bare manifest (development)', () => {
+  it('writes a record that addresses its manifest and carries none, and serves the bare manifest there', () => {
+    mfePackageWithIds({});
+
+    generate();
+
+    const [record] = readPackageList();
+    expect(Object.keys(record).sort()).toEqual(['entries', 'extensions', 'manifestUrl']);
+    expect(record.manifestUrl).toBe(`mfe/${PACKAGE_NAME}/mfe-manifest.json`);
+    const served = readServedManifest();
+    expect(Object.keys(served).sort()).toEqual(['exposes', 'id', 'lists', 'metaData', 'units']);
+    expect(served.id).toBe(VALID_MANIFEST_ID);
+    expect(served.metaData.publicPath).toBe('http://localhost:3010/');
+  });
+
+  it('refuses a manifest id two packages declare, naming both, before writing anything', () => {
+    mfePackageWithIds({});
+    cpSync(join(mfePackagesDir, PACKAGE_NAME), join(mfePackagesDir, 'billing-copy-mfe'), { recursive: true });
+
+    expect(messageFromRefusal()).toMatch(
+      /declared by more than one package: (billing-mfe, billing-copy-mfe|billing-copy-mfe, billing-mfe)/,
+    );
+    expect(existsSync(outputFile)).toBe(false);
+    expect(existsSync(join(workspace, 'public', 'mfe'))).toBe(false);
+  });
+});
+
+describe('publishPackages - fetch-list manifest fields', () => {
+  it('carries the unit table and the per-expose lists into the served manifest unchanged', () => {
     const units = [
       { location: 'react@19.2.4/index.0123abcd.js', contentHash: 'a'.repeat(64), answers: ['react'], imports: [] },
     ];
@@ -427,14 +482,11 @@ describe('ManifestGenerator - fetch-list manifest fields', () => {
 
     generate();
 
-    const aggregate = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{
-      manifest: { units?: unknown; lists?: unknown };
-      entries: Array<Record<string, unknown>>;
-    }>;
-    expect(aggregate[0].manifest.units).toEqual(units);
-    expect(aggregate[0].manifest.lists).toEqual(lists);
+    const manifest = readServedManifest();
+    expect(manifest.units).toEqual(units);
+    expect(manifest.lists).toEqual(lists);
     // An entry is a pure GTS entity: nothing in it binds it to a manifest or a module.
-    expect(Object.keys(aggregate[0].entries[0]).sort()).toEqual(['actions', 'domainActions', 'id', 'requiredProperties']);
+    expect(Object.keys(readPackageList()[0].entries[0]).sort()).toEqual(['actions', 'domainActions', 'id', 'requiredProperties']);
   });
 
   it('writes the expose records the build composed, entries first', () => {
@@ -442,10 +494,7 @@ describe('ManifestGenerator - fetch-list manifest fields', () => {
 
     generate();
 
-    const aggregate = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{
-      manifest: { exposes: Record<string, { entries: string[]; module: string; css?: string[] }> };
-    }>;
-    expect(aggregate[0].manifest.exposes).toEqual({
+    expect(readServedManifest().exposes).toEqual({
       './lifecycle': { entries: [VALID_ENTRY_ID], module: 'assets/lifecycle.js', css: [] },
     });
   });
@@ -462,20 +511,18 @@ describe('ManifestGenerator - fetch-list manifest fields', () => {
     expect(() => generate()).toThrow(/manifest\.exposes\[\.\/lifecycle\]\.entries\[0\]/);
   });
 
-  it('carries only the closed manifest fields into the aggregate', () => {
+  it('carries only the closed manifest fields into the served manifest', () => {
     mfePackageWithIds({
       manifestExtras: { entryRoots: { './lifecycle': [] }, lazyChunkRoots: {}, shared: [] },
     });
 
     generate();
 
-    const aggregate = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{ manifest: Record<string, unknown> }>;
-    expect(Object.keys(aggregate[0].manifest).sort()).toEqual(['exposes', 'id', 'lists', 'metaData', 'units']);
+    expect(Object.keys(readServedManifest()).sort()).toEqual(['exposes', 'id', 'lists', 'metaData', 'units']);
   });
 
   describe('publicPath when the build wrote the "auto" placeholder', () => {
-    const publicPathOf = (): string =>
-      (JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{ manifest: { metaData: { publicPath: string } } }>)[0].manifest.metaData.publicPath;
+    const publicPathOf = (): string => readServedManifest().metaData.publicPath;
 
     it("addresses the package at the origin of its authored mfe.json remoteEntry", () => {
       mfePackageWithIds({ publicPath: 'auto', authoredRemoteEntry: 'http://localhost:3010/assets/remoteEntry.js' });
@@ -492,8 +539,7 @@ describe('ManifestGenerator - fetch-list manifest fields', () => {
     it('never writes the served manifest a remoteEntry', () => {
       mfePackageWithIds({ publicPath: 'auto', authoredRemoteEntry: 'http://localhost:3010/assets/remoteEntry.js' });
       generate();
-      const [config] = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{ manifest: Record<string, unknown> }>;
-      expect('remoteEntry' in config.manifest).toBe(false);
+      expect('remoteEntry' in readServedManifest()).toBe(false);
     });
   });
 });

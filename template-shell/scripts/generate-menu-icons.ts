@@ -16,20 +16,19 @@
  * installed set does not carry, fails the step with a message naming the icon
  * and the package to install.
  *
- * The file is refreshed by the same command that refreshes the MFE manifest
- * aggregate: `scripts/generate-mfe-manifests.ts` calls this generator once at
- * its CLI entry, so `npm run generate:mfe-manifests`, `npm run dev` and
- * `npm run build` all rewrite it. At run time
+ * The file is its own step, `npm run generate:menu-icons`, which `npm run dev`,
+ * `npm run dev:all` and `npm run build` run before Vite starts or builds; it is
+ * not part of `npm run packages:publish`. At run time
  * `src-app/app/layout/menuIcons.ts` fetches it and registers the collections
  * with `addCollection` from `@iconify/react/offline`; a missing or broken
  * file leaves the menu without icons and costs one console warning.
  *
- * Discovery mirrors `ManifestGenerator.discoverPackages` in
- * `generate-mfe-manifests.ts` (the same `scripts/lib/mfe-tools.ts` rules):
+ * Discovery mirrors `discoverPackages` in `publish-packages/read-package.ts`
+ * (the same `scripts/lib/mfe-tools.ts` rules):
  * `shared` and dot-directories are never packages, and a package whose
  * `mfe.json` declares `"templateExample": true` contributes no icons unless
  * `FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1`, for the same reason that rule keeps
- * example screens out of the aggregate.
+ * example screens out of the package list.
  *
  * Icons are read from each package's hand-written `mfe.json`, not from the
  * built `dist/mfe-manifest.json`: the presentation metadata is source content
@@ -40,7 +39,7 @@
  *   npx tsx scripts/generate-menu-icons.ts
  *
  * Paths resolve against the working directory, the same convention
- * `generate-mfe-manifests.ts` uses: `src-app/mfe_packages/` in, and
+ * `publish-packages.ts` uses: `src-app/mfe_packages/` in, and
  * `public/generated-menu-icons.json` out.
  */
 
@@ -81,8 +80,8 @@ export interface RawIconSet {
 
 /**
  * Where the icons file is written, relative to the project root. The CLI
- * entries here and in `generate-mfe-manifests.ts` both name it, so the path
- * lives once: a move of the public folder updates one constant, not two.
+ * entry here names it, so the path lives once: a move of the public folder
+ * updates one constant.
  */
 export const MENU_ICONS_OUTPUT_RELATIVE = 'public/generated-menu-icons.json';
 
@@ -138,8 +137,8 @@ function byCodeUnit(a: string, b: string): number {
  * Every icon the discovered MFE packages declare in `presentation.icon`,
  * deduplicated by full name.
  *
- * Discovery is the same walk `ManifestGenerator.discoverPackages` applies, so
- * the icons file and the manifest aggregate can never disagree about which
+ * Discovery is the same walk `discoverPackages` of the publish step applies, so
+ * the icons file and the package list can never disagree about which
  * packages exist: a package one of them sees and the other does not would
  * put a screen in the menu whose icon data is missing (or the reverse).
  */
@@ -424,7 +423,7 @@ export class MenuIconsGenerator {
         `Generated ${this.outputFile} (${collections.length} icon set(s), ${iconCount} icon(s)).`
       );
     } catch (err) {
-      // The same invariant its sibling generator holds: a failed run leaves
+      // The same invariant the publish step holds: a failed run leaves
       // none of its output behind, because the file outlives the run that
       // wrote it and the menu reads it without knowing which run produced it.
       // Stale icons from a removed package would render a menu item this run

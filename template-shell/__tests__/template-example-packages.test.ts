@@ -4,8 +4,8 @@
  *
  * Three scanners decide it and all are exercised here against a fixture tree
  * rather than against a restatement of their rules: `getMFEPackages`, which
- * feeds `dev-all.ts` and `build-mfes.ts`; `ManifestGenerator`, which writes the
- * aggregate the host registers from; and `discoverMfeProjects`, which picks the
+ * feeds `dev-all.ts` and `build-mfes.ts`; `publishPackages`, which writes the
+ * package list the host registers from; and `discoverMfeProjects`, which picks the
  * packages `type-check:mfe` spawns a child for. Testing only the predicates
  * would have left any of them free to stop calling them with every case still
  * green.
@@ -26,7 +26,7 @@ import {
   isTemplateExamplePackage,
   templateExamplesIncluded,
 } from '../scripts/lib/mfe-tools';
-import { ManifestGenerator } from '../scripts/generate-mfe-manifests';
+import { publishPackages } from '../scripts/publish-packages';
 import {
   discoverMfeProjects,
   discoverTypeCheckProjects,
@@ -37,7 +37,7 @@ import {
 
 const MFE_MANIFEST_PATH = 'dist/mfe-manifest.json';
 
-// The type portions every fixture id is chained onto. `ManifestGenerator` refuses
+// The type portions every fixture id is chained onto. `publishPackages` refuses
 // a manifest whose ids are not parseable GTS ids, so a fixture cannot name them
 // after the package alone - and these positions are contracts rather than sample
 // data: a manifest, an entry and a screen extension are instances of exactly
@@ -56,7 +56,7 @@ function nameToken(name: string): string {
   return name.replace(/[^a-z0-9]/g, '_');
 }
 
-/** The manifest id `mfePackage` writes for `name`, and what the aggregate carries back. */
+/** The manifest id `mfePackage` writes for `name`, and what the package list's manifests carry back. */
 function manifestIdFor(name: string): string {
   return `${MANIFEST_TYPE}~fixture.${nameToken(name)}.mfe.manifest.v1`;
 }
@@ -81,7 +81,7 @@ function packageWithMfeJson(name: string, body: string): string {
  * carrying the flag or not, a `package.json` whose `preview` script declares the
  * port `getMFEPackages` reads and whose `type-check` script is what
  * `discoverMfeProjects` requires, and the enriched build output
- * `ManifestGenerator` aggregates. Every instance value is neutral fixture data;
+ * `publishPackages` publishes. Every instance value is neutral fixture data;
  * only the type portions of the ids are the real ones, because the id gate parses
  * them.
  */
@@ -127,17 +127,19 @@ function mfePackage(name: string, options: { templateExample: boolean; port: num
   );
 }
 
-/** Manifest ids in the aggregate `ManifestGenerator` just wrote. */
+/** Manifest ids of the manifests the package list `publishPackages` just wrote addresses. */
 function generatedManifestIds(): string[] {
-  const outputFile = join(workspace, 'public', 'generated-mfe-manifests.json');
-  new ManifestGenerator(mfePackagesDir, outputFile, MFE_MANIFEST_PATH, null).run();
+  const publicDir = join(workspace, 'public');
+  publishPackages({
+    mfePackagesDir,
+    mfeManifestPath: MFE_MANIFEST_PATH,
+    target: { mode: 'dev', publicDir, baseUrl: null, previewPorts: new Map() },
+  });
 
-  const configs: unknown = JSON.parse(readFileSync(outputFile, 'utf-8'));
-  if (!Array.isArray(configs)) return [];
-  return configs.map((config) =>
-    typeof config === 'object' && config !== null && 'manifest' in config
-      ? String((config.manifest as { id: unknown }).id)
-      : '',
+  const records: unknown = JSON.parse(readFileSync(join(publicDir, 'generated-packages.json'), 'utf-8'));
+  if (!Array.isArray(records)) return [];
+  return records.map((record: { manifestUrl: string }) =>
+    String((JSON.parse(readFileSync(join(publicDir, record.manifestUrl), 'utf-8')) as { id: unknown }).id),
   );
 }
 
@@ -244,7 +246,7 @@ describe('discoverTypeCheckProjects - MFE and verification roots together', () =
   // A verification package (what template-design-guardrails lands under
   // src-app/verify_packages/) is a workspace with its own `type-check` script
   // and no mfe.json. Scanning only the MFE root left it unchecked in CI, so the
-  // aggregate has to report it alongside the MFEs, in root order.
+  // package list has to report it alongside the MFEs, in root order.
   it('reports verification packages after the MFE packages', async () => {
     mfePackage('tasks-mfe', { templateExample: false, port: 3010 });
     const verifyDir = join(workspace, 'verify_packages');
@@ -388,15 +390,15 @@ describe('discoverMfeProjects - what type-check:mfe spawns a child for', () => {
   });
 });
 
-describe('ManifestGenerator - what the host registers from', () => {
-  it('writes an aggregate without the example package, so its screen cannot reach the menu', () => {
+describe('publishPackages - what the host registers from', () => {
+  it('writes a package list without the example package, so its screen cannot reach the menu', () => {
     mfePackage('tasks-mfe', { templateExample: false, port: 3010 });
     mfePackage('sample-mfe', { templateExample: true, port: 3020 });
 
     expect(generatedManifestIds()).toEqual([manifestIdFor('tasks-mfe')]);
   });
 
-  it('writes an aggregate holding the example package when the environment includes examples', () => {
+  it('writes a package list holding the example package when the environment includes examples', () => {
     mfePackage('tasks-mfe', { templateExample: false, port: 3010 });
     mfePackage('sample-mfe', { templateExample: true, port: 3020 });
     process.env[TEMPLATE_EXAMPLES_ENV_VAR] = '1';
@@ -441,7 +443,7 @@ describe('the non-package rule, across all three scanners', () => {
     expect(skippedExamples).toEqual([]);
   });
 
-  it('keeps them out of the aggregate the host registers from', () => {
+  it('keeps them out of the package list the host registers from', () => {
     expect(generatedManifestIds()).toEqual([manifestIdFor('tasks-mfe')]);
   });
 });

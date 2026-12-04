@@ -10,8 +10,8 @@
  * for a --port NNNN argument. No separate registry file required.
  *
  * With FRONTX_VERIFY_MOVE_PREVIEW_PORTS=1 a preview whose declared port is
- * taken is started on a free port instead, and the dev manifest addresses that
- * package there (scripts/lib/preview-ports.ts).
+ * taken is started on a free port instead, and the development package list
+ * addresses that package there (scripts/lib/preview-ports.ts).
  */
 
 import { spawn } from 'child_process';
@@ -85,14 +85,9 @@ function shellQuote(arg: string): string {
   return `'${arg.replace(/'/g, `'\\''`)}'`;
 }
 
-// Run manifest generation after MFE builds. A moved preview is passed on as
-// `--preview-port <package>=<port>`; without one the command is unchanged.
-function generateManifests(movedPorts: ReadonlyMap<string, number>): Promise<void> {
+// Run a package script as a child process. A failure rejects with `failure`.
+function runNpmScript(command: string, failure: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    console.log('📋 Generating MFE manifests...\n');
-
-    const overrides = [...movedPorts].map(([name, port]) => ` --preview-port ${shellQuote(`${name}=${port}`)}`);
-    const command = `npm run generate:mfe-manifests${overrides.length > 0 ? ` --${overrides.join('')}` : ''}`;
     const proc = spawn('/bin/sh', ['-c', command], {
       stdio: 'inherit',
       cwd: process.cwd(),
@@ -103,10 +98,26 @@ function generateManifests(movedPorts: ReadonlyMap<string, number>): Promise<voi
       if (code === 0) {
         resolve();
       } else {
-        reject(new Error(`Manifest generation failed with exit code ${code}`));
+        reject(new Error(`${failure} failed with exit code ${code}`));
       }
     });
   });
+}
+
+// Run the menu icon generation after MFE builds.
+function generateMenuIcons(): Promise<void> {
+  console.log('🎨 Generating menu icons...\n');
+  return runNpmScript('npm run generate:menu-icons', 'Menu icon generation');
+}
+
+// Publish the package list after MFE builds. A moved preview is passed on as
+// `--preview-port <package>=<port>`; without one the command is unchanged.
+function publishPackages(movedPorts: ReadonlyMap<string, number>): Promise<void> {
+  console.log('📋 Publishing MFE packages...\n');
+
+  const overrides = [...movedPorts].map(([name, port]) => ` --preview-port ${shellQuote(`${name}=${port}`)}`);
+  const command = `npm run packages:publish${overrides.length > 0 ? ` --${overrides.join('')}` : ''}`;
+  return runNpmScript(command, 'Package publishing');
 }
 
 // Main execution
@@ -182,9 +193,14 @@ async function main() {
   // Step 1: Build all MFEs (produces dist/ with mf-manifest.json)
   await buildMfesSequentially(packages);
 
-  // Step 2: Generate manifests (reads dist/mf-manifest.json, writes public/generated-mfe-manifests.json).
-  // This child is also where the skipped-examples notice is printed, once per run.
-  await generateManifests(generatorPreviewPorts(movedPorts));
+  // Step 2: Generate the menu icons (public/generated-menu-icons.json), then
+  // publish the packages (reads each dist/mfe-manifest.json, writes
+  // public/generated-packages.json and public/mfe/<package>/mfe-manifest.json).
+  // The publish runs once per start, after the MFE builds, and no file watcher
+  // re-runs it: a rebuilt MFE is picked up by restarting dev:all. That child is
+  // also where the skipped-examples notice is printed, once per run.
+  await generateMenuIcons();
+  await publishPackages(generatorPreviewPorts(movedPorts));
 
   // Step 3: Start host + MFE preview servers concurrently
   const commands = buildPreviewCommands(packages, hostCmd, movedPorts);

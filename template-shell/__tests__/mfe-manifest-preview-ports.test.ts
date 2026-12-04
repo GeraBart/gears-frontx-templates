@@ -1,17 +1,18 @@
 /**
- * Tests for the per-package preview port override of the dev manifest
- * generator (`--preview-port <package>=<port>`, passed by `dev:all` only for a
+ * Tests for the per-package preview port override of the `packages:publish`
+ * dev mode (`--preview-port <package>=<port>`, passed by `dev:all` only for a
  * preview it moved off a taken port).
  *
  * The override must touch nothing but the port of the moved package's
- * publicPath: without it the aggregate is byte for byte what it was before the
- * override existed, and with it every other byte stays.
+ * publicPath, and of the address of its label dictionaries: without it the
+ * package list and every served manifest are byte for byte what they were
+ * before the override existed, and with it every other byte stays.
  *
  * Each fixture package carries its address both in its authored `mfe.json`
  * (`manifest.remoteEntry`) and in its built `dist/mfe-manifest.json`, with the
  * built publicPath left at Module Federation's "auto" placeholder, as the
  * template's own packages build today. The address then comes from the
- * remoteEntry origin, whichever of the two files the generator reads it from.
+ * remoteEntry origin, whichever of the two files the publish step reads it from.
  *
  * The fixture is laid out as a project (`src-app/mfe_packages/<name>`,
  * `public/`), so the same packages also serve the cases that run the real
@@ -25,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { ManifestGenerator } from '../scripts/generate-mfe-manifests';
+import { publishPackages } from '../scripts/publish-packages';
 
 const MFE_MANIFEST_PATH = 'dist/mfe-manifest.json';
 const SHELL_DIR = resolve(__dirname, '..');
@@ -33,12 +34,14 @@ const TSX_LOADER = pathToFileURL(join(SHELL_DIR, 'node_modules', 'tsx', 'dist', 
 
 let workspace: string;
 let mfePackagesDir: string;
+let publicDir: string;
 let outputFile: string;
 
 beforeEach(() => {
   workspace = mkdtempSync(join(tmpdir(), 'mfe-preview-ports-'));
   mfePackagesDir = join(workspace, 'src-app', 'mfe_packages');
-  outputFile = join(workspace, 'public', 'generated-mfe-manifests.json');
+  publicDir = join(workspace, 'public');
+  outputFile = join(publicDir, 'generated-packages.json');
   mkdirSync(mfePackagesDir, { recursive: true });
   mkdirSync(join(workspace, 'public'));
 });
@@ -105,33 +108,45 @@ function builtPackage(
 }
 
 function generate(previewPorts?: ReadonlyMap<string, number>): string {
-  const generator =
-    previewPorts === undefined
-      ? new ManifestGenerator(mfePackagesDir, outputFile, MFE_MANIFEST_PATH, null)
-      : new ManifestGenerator(mfePackagesDir, outputFile, MFE_MANIFEST_PATH, null, previewPorts);
-  generator.run();
-  return readFileSync(outputFile, 'utf-8');
+  publishPackages({
+    mfePackagesDir,
+    mfeManifestPath: MFE_MANIFEST_PATH,
+    target: { mode: 'dev', publicDir, baseUrl: null, previewPorts: previewPorts ?? new Map() },
+  });
+  return readOutput();
 }
 
-function publicPaths(aggregate: string): string[] {
-  return (JSON.parse(aggregate) as Array<{ manifest: { metaData: { publicPath: string } } }>).map(
-    (config) => config.manifest.metaData.publicPath,
+/** Everything the dev run wrote: the package list, then each manifest it addresses, in list order. */
+function readOutput(): string {
+  const list = readFileSync(outputFile, 'utf-8');
+  const manifests = (JSON.parse(list) as Array<{ manifestUrl: string }>).map(({ manifestUrl }) =>
+    readFileSync(join(publicDir, manifestUrl), 'utf-8'),
+  );
+  return [list, ...manifests].join('\n');
+}
+
+/** The `publicPath` of each package's served manifest, in package list order. */
+function publicPaths(): string[] {
+  return (JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{ manifestUrl: string }>).map(
+    ({ manifestUrl }) =>
+      (JSON.parse(readFileSync(join(publicDir, manifestUrl), 'utf-8')) as { metaData: { publicPath: string } })
+        .metaData.publicPath,
   );
 }
 
-describe('the dev manifest without a moved preview', () => {
+describe('the dev package list without a moved preview', () => {
   it('addresses every package at its remoteEntry origin, and an empty override changes no byte', () => {
     builtPackage('billing-mfe', 'http://localhost:3010/assets/remoteEntry.js');
     builtPackage('orders-mfe', 'http://localhost:3011/assets/remoteEntry.js');
 
     const plain = generate();
 
-    expect(publicPaths(plain)).toEqual(['http://localhost:3010/', 'http://localhost:3011/']);
+    expect(publicPaths()).toEqual(['http://localhost:3010/', 'http://localhost:3011/']);
     expect(generate(new Map())).toBe(plain);
   });
 });
 
-describe('the dev manifest with a moved preview', () => {
+describe('the dev package list with a moved preview', () => {
   it('moves only the port of the named package and leaves every other byte as it was', () => {
     builtPackage('billing-mfe', 'http://localhost:3010/assets/remoteEntry.js');
     builtPackage('orders-mfe', 'http://localhost:3011/assets/remoteEntry.js');
@@ -139,28 +154,59 @@ describe('the dev manifest with a moved preview', () => {
 
     const moved = generate(new Map([['orders-mfe', 51234]]));
 
-    expect(publicPaths(moved)).toEqual(['http://localhost:3010/', 'http://localhost:51234/']);
+    expect(publicPaths()).toEqual(['http://localhost:3010/', 'http://localhost:51234/']);
     expect(moved.replaceAll('http://localhost:51234/', 'http://localhost:3011/')).toBe(plain);
   });
 
   it('keeps the host of the address and replaces only the port', () => {
     builtPackage('billing-mfe', 'http://127.0.0.1:3010/billing/remoteEntry.js');
 
-    expect(publicPaths(generate(new Map([['billing-mfe', 51234]])))).toEqual(['http://127.0.0.1:51234/']);
+    generate(new Map([['billing-mfe', 51234]]));
+
+    expect(publicPaths()).toEqual(['http://127.0.0.1:51234/']);
   });
 
-  it('refuses a moved port for a package it does not aggregate, and removes the aggregate an earlier run wrote', () => {
+  it('moves the address of the package\'s label dictionaries with its port', () => {
+    builtPackage('billing-mfe', 'http://localhost:3010/assets/remoteEntry.js');
+    const packagePath = join(mfePackagesDir, 'billing-mfe');
+    mkdirSync(join(packagePath, 'public', 'labels'), { recursive: true });
+    writeFileSync(
+      join(packagePath, 'public', 'labels', 'en.json'),
+      JSON.stringify({
+        type: 'gts.frontx.i18n.dict.screen_labels.v1~',
+        language: 'en',
+        labels: [
+          {
+            extension: 'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~fixture.billing_mfe.screens.home.v1',
+            label: 'Home',
+          },
+        ],
+      }),
+    );
+    const built = JSON.parse(readFileSync(join(packagePath, MFE_MANIFEST_PATH), 'utf-8')) as Record<string, unknown>;
+    writeFileSync(
+      join(packagePath, MFE_MANIFEST_PATH),
+      JSON.stringify({ ...built, labelDictionaries: [{ language: 'en', file: 'labels/en.json' }] }),
+    );
+
+    generate(new Map([['billing-mfe', 51234]]));
+
+    const [record] = JSON.parse(readFileSync(outputFile, 'utf-8')) as Array<{ labelDictionaries: unknown[] }>;
+    expect(record.labelDictionaries).toEqual([{ language: 'en', url: 'http://localhost:51234/labels/en.json' }]);
+  });
+
+  it('refuses a moved port for a package it does not publish, and removes the package list an earlier run wrote', () => {
     builtPackage('billing-mfe', 'http://localhost:3010/assets/remoteEntry.js');
     generate();
     expect(existsSync(outputFile)).toBe(true);
 
     expect(() => generate(new Map([['biling-mfe', 51234]]))).toThrow(
-      '--preview-port names no aggregated MFE package: biling-mfe',
+      '--preview-port names no published MFE package: biling-mfe',
     );
     expect(existsSync(outputFile)).toBe(false);
   });
 
-  it('refuses a moved port for a package addressed at "/", which names no port to move, and removes the earlier aggregate', () => {
+  it('refuses a moved port for a package addressed at "/", which names no port to move, and removes the earlier package list', () => {
     builtPackage('billing-mfe', undefined);
     generate();
     expect(existsSync(outputFile)).toBe(true);
@@ -182,9 +228,9 @@ describe('the dev manifest with a moved preview', () => {
   });
 });
 
-describe('the generator run with its command line', () => {
+describe('the publish command run with its command line', () => {
   /** The real script, run in the fixture project the way `dev:all` runs it. */
-  function runGenerator(...args: string[]) {
+  function runPublish(...args: string[]) {
     const env = { ...process.env };
     delete env.FRONTX_INCLUDE_TEMPLATE_EXAMPLES;
     // spawnSync blocks the worker, so a stalled run is bounded here, not by the
@@ -192,7 +238,7 @@ describe('the generator run with its command line', () => {
     // command would run it in a child that the kill of its parent leaves behind.
     const result = spawnSync(
       process.execPath,
-      ['--import', TSX_LOADER, join(SHELL_DIR, 'scripts', 'generate-mfe-manifests.ts'), ...args],
+      ['--import', TSX_LOADER, join(SHELL_DIR, 'scripts', 'publish-packages.ts'), ...args],
       { cwd: workspace, encoding: 'utf-8', env, timeout: 30_000, killSignal: 'SIGKILL' },
     );
     if (result.error) throw result.error;
@@ -203,11 +249,11 @@ describe('the generator run with its command line', () => {
     builtPackage('billing-mfe', 'http://localhost:3010/assets/remoteEntry.js');
     builtPackage('orders-mfe', 'http://localhost:3011/assets/remoteEntry.js');
 
-    const run = runGenerator('--preview-port', 'orders-mfe=51234');
+    const run = runPublish('--preview-port', 'orders-mfe=51234');
 
     expect(run.stderr).toBe('');
     expect(run.status).toBe(0);
-    expect(publicPaths(readFileSync(outputFile, 'utf-8'))).toEqual([
+    expect(publicPaths()).toEqual([
       'http://localhost:3010/',
       'http://localhost:51234/',
     ]);
@@ -216,21 +262,21 @@ describe('the generator run with its command line', () => {
   it('takes the port after the last "=", so a package directory name may hold one', () => {
     builtPackage('odd=name-mfe', 'http://localhost:3010/assets/remoteEntry.js', 'odd_name_mfe');
 
-    const run = runGenerator('--preview-port', 'odd=name-mfe=51234');
+    const run = runPublish('--preview-port', 'odd=name-mfe=51234');
 
     expect(run.stderr).toBe('');
     expect(run.status).toBe(0);
-    expect(publicPaths(readFileSync(outputFile, 'utf-8'))).toEqual(['http://localhost:51234/']);
+    expect(publicPaths()).toEqual(['http://localhost:51234/']);
   });
 
   it.each(['billing-mfe=0', 'billing-mfe=65536', 'billing-mfe=next', 'billing-mfe'])(
-    'refuses --preview-port %s, naming the value, and removes the aggregate an earlier run wrote',
+    'refuses --preview-port %s, naming the value, and removes the package list an earlier run wrote',
     (value) => {
       builtPackage('billing-mfe', 'http://localhost:3010/assets/remoteEntry.js');
-      expect(runGenerator().status).toBe(0);
+      expect(runPublish().status).toBe(0);
       expect(existsSync(outputFile)).toBe(true);
 
-      const run = runGenerator('--preview-port', value);
+      const run = runPublish('--preview-port', value);
 
       expect(run.status).toBe(1);
       expect(run.stderr).toContain(
