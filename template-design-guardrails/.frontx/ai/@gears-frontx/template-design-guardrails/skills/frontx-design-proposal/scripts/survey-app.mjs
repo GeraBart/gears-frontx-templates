@@ -9,7 +9,7 @@
  * It reports the app as it renders, not as the kit would draw it:
  * - screens: the screen extensions the app registers and shows. A package
  *   whose mfe.json says templateExample: true, a blank scaffold (name starts
- *   with "_") and, when public/generated-mfe-manifests.json exists, a package
+ *   with "_") and, when public/generated-packages.json exists, a package
  *   that is not in it are listed apart under notShown, never as screens;
  * - services, mocks and design files (DESIGN.md and any other DESIGN*.md at
  *   the root, any design contract under .frontx outside .frontx/ai);
@@ -1466,19 +1466,26 @@ function kitImports(files) {
   return [...names].sort();
 }
 
-/** Extension ids the app registers: public/generated-mfe-manifests.json, or null when there is none. */
+/**
+ * Extension ids the app registers: public/generated-packages.json, or null when there is none.
+ * Only the records the shell admits count: a `manifestUrl` that is a non-empty string no earlier record carries.
+ */
 function registeredIds(root) {
-  const file = path.join(root, 'public/generated-mfe-manifests.json');
+  const file = path.join(root, 'public/generated-packages.json');
   if (!exists(file)) return null;
   const text = readRecord(file);
   if (text === null) return null;
   if (text.trim() === '') { skip(file, 'an empty file, not the list of registered screens; every screen is taken as shown'); return null; }
   try {
     const data = JSON.parse(text);
-    const list = Array.isArray(data) ? data : data?.manifests;
-    if (!Array.isArray(list) || list.some((item) => !item || typeof item !== 'object' || (item.extensions !== undefined && !Array.isArray(item.extensions)))) throw new Error('not a list of manifests, each with a list of extensions');
+    if (!Array.isArray(data) || data.some((item) => !item || typeof item !== 'object' || (item.extensions !== undefined && !Array.isArray(item.extensions)))) throw new Error('not a list of package records, each with a list of extensions');
     const ids = new Set();
-    for (const item of list) for (const ext of item.extensions ?? []) if (ext && typeof ext.id === 'string') ids.add(ext.id);
+    const urls = new Set();
+    for (const item of data) {
+      if (typeof item.manifestUrl !== 'string' || item.manifestUrl === '' || urls.has(item.manifestUrl)) continue;
+      urls.add(item.manifestUrl);
+      for (const ext of item.extensions ?? []) if (ext && typeof ext.id === 'string') ids.add(ext.id);
+    }
     return ids;
   } catch (err) {
     skip(file, `cannot be read as the list of registered screens (${err.message}); every screen is taken as shown`);
@@ -1534,7 +1541,7 @@ function readScreens(root) {
       let reason = null;
       if (pkg.startsWith('_')) reason = 'a blank scaffold (its folder name starts with "_")';
       else if (data.templateExample === true) reason = 'a template example (templateExample: true in its mfe.json)';
-      else if (registered && !registered.has(ext.id)) reason = 'not in public/generated-mfe-manifests.json';
+      else if (registered && !registered.has(ext.id)) reason = 'not in public/generated-packages.json';
       if (reason) { notShown.push({ package: pkg, route: ext.route, label, reason }); continue; }
       const module = Object.entries(data.exposes ?? {}).find(([, ids]) => ids.includes(ext.entry))?.[0].replace(/^\.\//, '');
       const lifecycle = module && ['.tsx', '.ts'].map((x) => path.join(src, module + x)).find((f) => exists(f));
@@ -1555,7 +1562,7 @@ function readScreens(root) {
   // UTF-16 code units, like every other sort of the file: the order must not change with the machine's locale.
   // A screen without an order sorts at 999, the shell's ORDER_WITHOUT_ONE (template-shell src-app/app/mfe/defaultScreen.ts).
   screens.sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || (a.route < b.route ? -1 : a.route > b.route ? 1 : 0));
-  return { screens, notShown, registry: registered ? 'public/generated-mfe-manifests.json' : null };
+  return { screens, notShown, registry: registered ? 'public/generated-packages.json' : null };
 }
 
 /** Data services and mocks of the shell and of the shown screens' packages only. */

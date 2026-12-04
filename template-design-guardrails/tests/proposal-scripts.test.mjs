@@ -270,12 +270,12 @@ describe('survey-app.mjs on a top header app that styles itself', () => {
 
   it('lists only the screens the app registers, the rest apart as not shown', () => {
     expect(result.screens.map((s) => [s.label, s.route])).toEqual([['Home', '/home'], ['Docs', '/docs']]);
-    expect(result.registry).toBe('public/generated-mfe-manifests.json');
+    expect(result.registry).toBe('public/generated-packages.json');
     expect(result.notShown.map((s) => [s.label, s.reason])).toEqual([
       ['Blank Home', 'a blank scaffold (its folder name starts with "_")'],
       ['Hello World', 'a template example (templateExample: true in its mfe.json)'],
       ['Profile', 'a template example (templateExample: true in its mfe.json)'],
-      ['Drafts', 'not in public/generated-mfe-manifests.json'],
+      ['Drafts', 'not in public/generated-packages.json'],
     ]);
   });
 

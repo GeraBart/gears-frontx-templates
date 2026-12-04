@@ -502,10 +502,22 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
   it('counts only a text id of the list of registered screens', () => {
     const root = writeTopApp(tempDir());
     edit(root, 'src-app/mfe_packages/drafts-mfe/mfe.json', (t) => { const data = JSON.parse(t); data.extensions[0].id = 5; return JSON.stringify(data); });
-    edit(root, 'public/generated-mfe-manifests.json', (t) => JSON.stringify([...JSON.parse(t), { extensions: [{ id: 5 }] }]));
+    edit(root, 'public/generated-packages.json', (t) => JSON.stringify([...JSON.parse(t), { manifestUrl: 'mfe/extra/mfe-manifest.json', extensions: [{ id: 5 }] }]));
     const result = survey.survey(root);
     expect(result.screens.map((x) => x.route)).not.toContain('/drafts');
-    expect(result.notShown).toContainEqual(expect.objectContaining({ route: '/drafts', reason: 'not in public/generated-mfe-manifests.json' }));
+    expect(result.notShown).toContainEqual(expect.objectContaining({ route: '/drafts', reason: 'not in public/generated-packages.json' }));
+  });
+
+  it('does not count the extensions of a record the shell would not admit', () => {
+    const root = writeTopApp(tempDir());
+    const draftId = JSON.parse(readFileSync(path.join(root, 'src-app/mfe_packages/drafts-mfe/mfe.json'), 'utf8')).extensions[0].id;
+    edit(root, 'public/generated-packages.json', (t) => {
+      const records = JSON.parse(t).filter((record) => !(record.extensions ?? []).some((ext) => ext.id === draftId));
+      return JSON.stringify([...records, { extensions: [{ id: draftId }] }, { manifestUrl: '', extensions: [{ id: draftId }] }]);
+    });
+    const result = survey.survey(root);
+    expect(result.screens.map((x) => x.route)).not.toContain('/drafts');
+    expect(result.notShown).toContainEqual(expect.objectContaining({ route: '/drafts', reason: 'not in public/generated-packages.json' }));
   });
 
   it.skipIf(process.platform === 'win32')('reads no file through a link out of the project, and says so', () => {
@@ -776,9 +788,9 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
 
   it.each([
     ['empty', '', 'an empty file, not the list of registered screens; every screen is taken as shown'],
-    ['of the wrong shape', '{"manifests":[{"extensions":5}]}', 'cannot be read as the list of registered screens (not a list of manifests, each with a list of extensions); every screen is taken as shown'],
+    ['of the wrong shape', '[{"extensions":5}]', 'cannot be read as the list of registered screens (not a list of package records, each with a list of extensions); every screen is taken as shown'],
   ])('skips a list of registered screens that is %s, with its reason, and takes every screen as shown', (_, text, why) => {
-    const file = 'public/generated-mfe-manifests.json';
+    const file = 'public/generated-packages.json';
     expect(survey.survey(writeTopApp(tempDir())).screens.map((x) => x.route)).not.toContain('/drafts');
     const root = edit(writeTopApp(tempDir()), file, text);
     const out = silent();

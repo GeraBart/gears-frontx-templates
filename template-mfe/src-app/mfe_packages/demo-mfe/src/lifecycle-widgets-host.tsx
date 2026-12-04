@@ -5,12 +5,12 @@
  * ExtensionDomain. The widgets domain GTS instance is
  * authored inside `demo-mfe/mfe.json`'s `domains[]` array — content-addressed
  * by its GTS instance ID and registered into the nested type system from the
- * global runtime-fetched manifest. TypeScript transports the entity, never
+ * runtime-fetched boot file. TypeScript transports the entity, never
  * defines it.
  *
  * Discovery follows the runtime-fetch contract: this nested app
- * fetches the same `generated-mfe-manifests.json` the host bootstrap fetches.
- * For each MFE package in the global manifest, schemas / domains /
+ * fetches the same `generated-packages.json` the host bootstrap fetches.
+ * For each MFE package record in the boot file, schemas / domains /
  * entries are registered opaquely on the nested type system (order:
  * schemas → domains → entries → extensions). No manifest is registered here:
  * the nested app's MFE handler asks `provideManifest` for the manifest that
@@ -81,52 +81,114 @@ import styles from './lifecycle-widgets-host.module.css';
 const WIDGET_PING_ACTION_TYPE =
   'gts.frontx.mfes.comm.action.v1~frontx.widgets.test.widget_ping.v1~';
 
-/** Where the aggregate is served; the same file the host bootstrap fetches. */
-const AGGREGATE_URL = '/generated-mfe-manifests.json';
+/** Where the boot file is served; the same file the host bootstrap fetches. */
+const BOOT_FILE_URL = '/generated-packages.json';
 
 /**
- * The aggregate of the latest bootstrap. The bootstrap and `provideManifest`
- * both read it; neither starts a second request while it is held. A failed
- * fetch is not kept, so a later call tries again.
+ * The records the bootstrap enabled: what `provideManifest` looks entries up
+ * in. A record the bootstrap disabled (a missing or duplicate `manifestUrl`, a
+ * registration the type system rejected) is not in it.
  */
-let aggregate: Promise<MfeManifestConfig[]> | undefined;
+let enabledRecords: readonly PackageRecord[] | undefined;
 
-function fetchAggregate(): Promise<MfeManifestConfig[]> {
-  console.info(`[demo-mfe widgets-host] Fetching MFE manifests from ${AGGREGATE_URL}`);
-  // Revalidate on every request: a stored list of an earlier release points
-  // at files that release removed; revalidation costs one conditional request.
-  const pending = fetch(AGGREGATE_URL, { cache: 'no-cache' })
+/**
+ * Fetches the boot file. It is fetched fresh on each bootstrap and no copy is
+ * kept: every mount of the host lifecycle reads the current records.
+ */
+function loadBootFile(): Promise<PackageRecord[]> {
+  console.info(`[demo-mfe widgets-host] Fetching the MFE package records from ${BOOT_FILE_URL}`);
+  // Revalidate on every request: a stored copy of an earlier release names
+  // files that release removed; revalidation costs one conditional request.
+  return fetch(BOOT_FILE_URL, { cache: 'no-cache' }).then(async (response) => {
+    if (!response.ok) {
+      throw new Error(
+        `[demo-mfe widgets-host] Failed to load the MFE package records from ${BOOT_FILE_URL}: ${response.status} ${response.statusText}`,
+      );
+    }
+    return (await response.json()) as PackageRecord[];
+  });
+}
+
+/**
+ * The manifest fetches in flight, keyed by the record's `manifestUrl`: the
+ * entries of one package share one request while it runs. A fetch is dropped
+ * as soon as it settles, so no manifest is kept for a later call and a failed
+ * fetch is tried again by the next call.
+ */
+const manifestsInFlight = new Map<string, Promise<MfManifest>>();
+
+/** The error a failed manifest fetch rejects with: the package and the address it was asked at. */
+function manifestFailure(manifestUrl: string, url: string, cause: unknown): Error {
+  const reason = cause instanceof Error ? cause.message : String(cause);
+  return new Error(
+    `[demo-mfe widgets-host] Failed to load the manifest of the package '${manifestUrl}' from ${url}: ${reason}`,
+  );
+}
+
+/**
+ * The manifest that serves `entryId`, fetched from the address the serving
+ * record names. The package is the record among `records` whose `entries`
+ * include the entry; an unknown entry rejects before any request. The record's
+ * `manifestUrl`, resolved against `bootFileUrl`, is fetched at once (priority
+ * `high`, revalidated, no retry and no timeout) and the parsed bare manifest
+ * is returned unchanged. Concurrent calls for entries of one package share one
+ * request. A network error, a non-2xx answer or a body that is not JSON
+ * rejects, naming the package and the address.
+ *
+ * @param entryId - The entry about to load
+ * @param records - The enabled package records
+ * @param bootFileUrl - The absolute address of the boot file
+ */
+export function requestManifest(
+  entryId: string,
+  records: readonly PackageRecord[] | undefined,
+  bootFileUrl: string,
+): Promise<MfManifest> {
+  const record = records?.find((candidate) =>
+    Array.isArray(candidate?.entries) && candidate.entries.some((entry) => entry?.id === entryId),
+  );
+  if (record === undefined || typeof record.manifestUrl !== 'string' || record.manifestUrl === '') {
+    return Promise.reject(
+      new Error(`[demo-mfe widgets-host] No package record in generated-packages.json serves the entry '${entryId}'`),
+    );
+  }
+  const { manifestUrl } = record;
+  const shared = manifestsInFlight.get(manifestUrl);
+  if (shared !== undefined) return shared;
+  let url: string;
+  try {
+    url = new URL(manifestUrl, bootFileUrl).href;
+  } catch (error) {
+    return Promise.reject(manifestFailure(manifestUrl, manifestUrl, error));
+  }
+  const pending = fetch(url, { priority: 'high', cache: 'no-cache' } as RequestInit)
     .then(async (response) => {
-      if (!response.ok) {
-        throw new Error(
-          `[demo-mfe widgets-host] Failed to load MFE manifests from ${AGGREGATE_URL}: ${response.status} ${response.statusText}`,
-        );
-      }
-      return (await response.json()) as MfeManifestConfig[];
+      if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+      return (await response.json()) as MfManifest;
     })
-    .catch((error: unknown) => {
-      if (aggregate === pending) aggregate = undefined;
-      throw error;
-    });
-  aggregate = pending;
+    .then(
+      (manifest) => {
+        manifestsInFlight.delete(manifestUrl);
+        return manifest;
+      },
+      (error: unknown) => {
+        manifestsInFlight.delete(manifestUrl);
+        throw manifestFailure(manifestUrl, url, error);
+      },
+    );
+  manifestsInFlight.set(manifestUrl, pending);
   return pending;
 }
 
 /**
- * The manifest that serves `entryId`, from the aggregate. The MFE handler
- * calls it once per entry, when that entry first loads and no registered
- * manifest serves it; the handler registers the answer and validates it.
+ * The manifest that serves `entryId`. The MFE handler calls it once per entry,
+ * when that entry first loads and no registered manifest serves it; the
+ * handler registers the answer and validates it.
  *
  * @param entryId - The entry about to load
  */
-export async function provideManifest(entryId: string): Promise<MfManifest> {
-  for (const config of await (aggregate ?? fetchAggregate())) {
-    const serves = Object.values(config.manifest?.exposes ?? {}).some((expose) =>
-      expose.entries.includes(entryId),
-    );
-    if (serves) return config.manifest;
-  }
-  throw new Error(`[demo-mfe widgets-host] No manifest in the aggregate serves the entry '${entryId}'`);
+export function provideManifest(entryId: string): Promise<MfManifest> {
+  return requestManifest(entryId, enabledRecords, new URL(BOOT_FILE_URL, document.baseURI).href);
 }
 
 // The one app of this runtime: each extension instance is its own loaded copy
@@ -166,8 +228,10 @@ export interface WidgetsBootstrapApp {
   };
 }
 
-interface MfeManifestConfig {
-  manifest: MfManifest;
+/** One record of the boot file: an MFE package, with no manifest. */
+interface PackageRecord {
+  /** The address of the package's bare manifest, relative to the boot file or absolute. */
+  manifestUrl: string;
   domains?: ExtensionDomain[];
   entries: MfeEntryMF[];
   extensions?: Extension[];
@@ -220,8 +284,8 @@ class WidgetsDomainFactory extends ExtensionDomainImplementationFactory {
 
 /**
  * Bootstrap demo-mfe's widgets-host child runtime:
- *   1. Fetch the global manifest at runtime from the public-asset URL the
- *      generation script writes (runtime-fetch contract).
+ *   1. Fetch the boot file at runtime from the public-asset URL the package
+ *      publish step writes (runtime-fetch contract).
  *   2. First pass: register every package's schemas opaquely on the child
  *      type system so derived-schema chains resolve regardless of package
  *      iteration order.
@@ -242,11 +306,11 @@ class WidgetsDomainFactory extends ExtensionDomainImplementationFactory {
  * without any consumer-side spread; the manifest that serves one is supplied
  * by `provideManifest` when the entry first loads. The widgets
  * domain instance is authored once in `demo-mfe/mfe.json` (`domains[]`) and
- * arrives here through the same fetched manifest pipeline as every other GTS
+ * arrives here through the same boot file pipeline as every other GTS
  * entity.
  *
  * Returns the located widgets domain declaration so the caller can read its
- * `route` and `defaultActionTimeout` without a second manifest walk.
+ * `route` and `defaultActionTimeout` without a second walk of the records.
  *
  * Exported for tests so they can run it without a full `mount()` cycle:
  * production code reaches this only through
@@ -262,24 +326,46 @@ export async function bootstrapWidgetsRuntime(
     );
   }
 
-  const manifests = await fetchAggregate();
+  const manifests = await loadBootFile();
 
-  // A package whose registration the type system rejects is disabled alone:
-  // it is reported and left out of the later passes, and every other package
-  // registers as before.
-  const enabled = new Set(manifests);
-  // Entry or domain id of a disabled package, to that package's manifest id:
-  // what a disabled package registered before it failed is not available to
-  // any other package.
+  // A package whose record cannot be admitted, or whose registration the type
+  // system rejects, is disabled alone: it is reported and left out of the later
+  // passes, and every other package registers as before.
+  const enabled = new Set<PackageRecord>();
+  // Entry or domain id of a disabled package, to that package's `manifestUrl`
+  // (or, for a record with none, its index): what a disabled package registered
+  // before it failed is not available to any other package.
   const disabledOwners = new Map<string, string>();
-  const disable = (config: MfeManifestConfig, error: unknown): void => {
-    enabled.delete(config);
-    const packageId = config?.manifest?.id ?? 'unknown';
-    console.error(`[demo-mfe widgets-host] Disabling the MFE package '${packageId}':`, error);
-    for (const entry of config?.entries ?? []) disabledOwners.set(entry.id, packageId);
-    for (const domain of config?.domains ?? []) disabledOwners.set(domain.id, packageId);
+  const markUnusable = (config: PackageRecord, packageId: string): void => {
+    for (const entry of config?.entries ?? []) disabledOwners.set(entry?.id, packageId);
+    for (const domain of config?.domains ?? []) disabledOwners.set(domain?.id, packageId);
   };
-  for (const config of manifests) {
+  const disable = (config: PackageRecord, error: unknown): void => {
+    enabled.delete(config);
+    const packageId = config.manifestUrl;
+    console.error(`[demo-mfe widgets-host] Disabling the MFE package '${packageId}':`, error);
+    markUnusable(config, packageId);
+  };
+  // Admission: the address names the package everywhere (the manifest fetch and
+  // the log lines), so a record without a non-empty `manifestUrl`, or repeating
+  // an earlier record's, cannot be told apart and is disabled alone. Its
+  // entities are never registered.
+  const seenUrls = new Set<string>();
+  manifests.forEach((config, index) => {
+    const manifestUrl: unknown = config?.manifestUrl;
+    let reason: string | undefined;
+    if (typeof manifestUrl !== 'string' || manifestUrl === '') reason = 'its manifestUrl is not a non-empty string';
+    else if (seenUrls.has(manifestUrl)) reason = 'an earlier record carries the same manifestUrl';
+    if (reason !== undefined) {
+      const named = `#${index} (manifestUrl ${JSON.stringify(manifestUrl)})`;
+      console.error(`[demo-mfe widgets-host] Disabling the MFE package record ${named}: ${reason}`);
+      markUnusable(config, `record ${named}`);
+      return;
+    }
+    seenUrls.add(manifestUrl as string);
+    enabled.add(config);
+  });
+  for (const config of [...enabled]) {
     try {
       for (const schema of config.schemas ?? []) {
         registry.typeSystem.registerSchema(schema);
@@ -301,8 +387,8 @@ export async function bootstrapWidgetsRuntime(
   // here unconditionally. They MUST be registered here before ANY domain that
   // references them by `x-gts-type-ref` in its own `sharedProperties` - not only
   // the well-known `screenDomain` registered below, but also any
-  // manifest-declared domain in the loop that follows. Registering these
-  // solution schemas ahead of the manifest-driven domain loop cover the
+  // record-declared domain in the loop that follows. Registering these
+  // solution schemas ahead of the record-driven domain loop cover the
   // application-level schema ordering rule.
   registry.typeSystem.registerSchema(themeSchema);
   registry.typeSystem.registerSchema(languageCodeSchema);
@@ -328,13 +414,13 @@ export async function bootstrapWidgetsRuntime(
 
   if (!widgetsDomain) {
     throw new Error(
-      `[demo-mfe widgets-host] Widgets domain ${WIDGETS_DOMAIN_ID} not found in any registered MFE manifest's domains[].`,
+      `[demo-mfe widgets-host] Widgets domain ${WIDGETS_DOMAIN_ID} not found in any domains[] of generated-packages.json.`,
     );
   }
 
   // `screenDomain` is a well-known framework declaration (not authored in any
   // package's mfe.json), so it is registered directly here rather than
-  // sourced from the fetched manifest — this registry never takes ownership
+  // sourced from the fetched boot file — this registry never takes ownership
   // of it (no `registerDomain` call), it only needs the declaration present
   // for `x-gts-instance-ref` resolution (e.g. widget-a's "mount Hello World in the
   // shell's screen domain" escalates through here on its way up, and
@@ -353,6 +439,8 @@ export async function bootstrapWidgetsRuntime(
   if (!registry.typeSystem.validateInstance(screenDomain.id).valid) {
     registry.typeSystem.register(screenDomain);
   }
+
+  enabledRecords = [...enabled];
 
   // Guarded against a cached registry: every mount of the host lifecycle
   // runs this bootstrap against the same nested `MfeRegistry`, so a remount
@@ -374,7 +462,7 @@ export async function bootstrapWidgetsRuntime(
             : `domain '${extension.domain}'`;
           throw new Error(`its ${what} belongs to the disabled MFE package '${ownerOf}'`);
         }
-        // Register every extension declared by any fetched manifest opaquely
+        // Register every extension declared by any package record opaquely
         // on this nested type system — not just the widgets-domain ones this
         // registry owns and mounts below - so `x-gts-instance-ref` validation for an
         // action referencing a foreign-domain extension instance (e.g. the
@@ -620,7 +708,7 @@ class DemoMfeWidgetsHostLifecycle extends ThemeAwareReactLifecycle {
       throw new Error('demo-mfe widgets-host: app.mfeRegistry is undefined.');
     }
 
-    // Kick off the manifest fetch + domain-registration bootstrap
+    // Kick off the boot file fetch + domain-registration bootstrap
     // synchronously (still within the same synchronous prefix as the
     // registry read above — invoking an async function runs its
     // body up to its first `await` synchronously). `super.mount()` then
