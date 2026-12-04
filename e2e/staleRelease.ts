@@ -160,28 +160,23 @@ export interface ScreenPick {
   order: number;
 }
 
-interface AggregateEntry {
-  id: string;
-  exposeAssets?: { js?: { sync?: string[] } };
-}
-
 /**
  * The screens the built aggregate lists, in menu order: only screen-domain
  * extensions that carry `presentation`, lowest order first.
  */
 export function screenPicks(releaseDir: string): ScreenPick[] {
   const aggregate = JSON.parse(readFileSync(join(releaseDir, 'generated-mfe-manifests.json'), 'utf-8')) as Array<{
-    manifest: { metaData: { publicPath: string } };
-    entries: AggregateEntry[];
+    manifest: { metaData: { publicPath: string }; exposes?: Record<string, { entries: string[]; module: string }> };
     extensions: Array<{ id: string; domain: string; entry: string; route?: string; presentation?: { order?: number } }>;
   }>;
   const picks: ScreenPick[] = [];
   for (const pkg of aggregate) {
-    const entries = new Map(pkg.entries.map((entry) => [entry.id, entry]));
+    // The manifest references its entries: an entry's lifecycle chunk is the
+    // `module` of the expose that names it.
+    const exposes = Object.values(pkg.manifest.exposes ?? {});
     for (const extension of pkg.extensions) {
       if (!extension.domain.includes('layout.screen') || !extension.presentation) continue;
-      const entry = entries.get(extension.entry);
-      const chunk = entry?.exposeAssets?.js?.sync?.[0];
+      const chunk = exposes.find((expose) => expose.entries.includes(extension.entry))?.module;
       if (!chunk) continue;
       picks.push({
         extensionId: extension.id,
