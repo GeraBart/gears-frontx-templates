@@ -18,7 +18,7 @@ export async function resolveStartupEntries(page: Page, routes: readonly string[
     const base = new URL('.', document.baseURI);
     const aggregate = (await (await fetch(new URL('generated-mfe-manifests.json', base))).json()) as Array<{
       manifest: { metaData: { publicPath: string }; exposes?: Record<string, { entries: string[]; module: string }> };
-      entries?: Array<{ id: string }>;
+      entries?: Array<{ id: string; exposeAssets?: { js?: { sync?: string[] } } }>;
       extensions?: Array<{ id: string; domain: string; route?: string; entry?: string }>;
     }>;
     return routes.map((route) => {
@@ -26,7 +26,12 @@ export async function resolveStartupEntries(page: Page, routes: readonly string[
         const found = (config.extensions ?? []).find((e) => e.route === route);
         if (found === undefined) continue;
         const expose = Object.values(config.manifest.exposes ?? {}).find((e) => e.entries.includes(found.entry ?? ''));
-        const file = expose?.module;
+        // The fallback reads the merge base's aggregate shape (no `exposes`) for the load gate's base measurement.
+        const file =
+          expose?.module ??
+          (config.manifest.exposes === undefined
+            ? (config.entries ?? []).find((e) => e.id === found.entry)?.exposeAssets?.js?.sync?.[0]
+            : undefined);
         if (file === undefined) throw new Error(`extension ${found.id} declares no entry module`);
         return {
           id: found.id,
