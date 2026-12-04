@@ -1,6 +1,6 @@
 # Guideline: The `src-app/mfe_packages/*` Contract
 
-template-shell discovers, builds, and aggregates MFE packages under
+template-shell discovers, builds, and lists MFE packages under
 `src-app/mfe_packages/*` **by convention, not by name** — none of the shell's
 scripts or configs reference a specific MFE package name (only glob/scan). This
 is the concrete, code-verified shape every directory under that path must have
@@ -10,14 +10,14 @@ packages (hand-authored, generated, a different template) must match it too.
 
 This guideline is a snapshot of what the shell-owned scanners actually check —
 not a separate spec. If the scanners change, this file must be updated to match
-(`scripts/lib/mfe-tools.ts`, `scripts/generate-mfe-manifests.ts`).
+(`scripts/lib/mfe-tools.ts`, `scripts/publish-packages.ts` and the `scripts/publish-packages/` modules folder).
 
 ## Directory-level rules
 
 - Must live directly under `src-app/mfe_packages/<name>/`.
 
-Three scanners read this directory: manifest generation
-(`generate:mfe-manifests`), dev/build discovery (`getMFEPackages`, behind
+Three scanners read this directory: the package-list writer
+(`packages:publish`), dev/build discovery (`getMFEPackages`, behind
 `dev:all` and `build:mfes`), and `type-check:mfe`. Every rule below holds in all
 three, on one shared predicate per rule rather than a copy each.
 
@@ -52,7 +52,7 @@ three, on one shared predicate per rule rather than a copy each.
    `build-mfes.ts`) tries `preview` first, falls back to `dev`, and extracts the
    port with `/--port\s+(\d+)/` — a differently-spelled flag (`--port=3010`, no
    space) will not match and the package is silently skipped with a warning.
-   The port is strict and the package's own: the dev manifest addresses the
+   The port is strict and the package's own: the dev manifest's `publicPath` addresses the
    package at it, so `dev:all` stops before building any screen package when two
    packages declare the same port or the port is taken on a loopback address,
    naming the port and the packages, and starts the preview with `--strictPort`
@@ -60,13 +60,13 @@ three, on one shared predicate per rule rather than a copy each.
    starts every package with `npm run preview -- --strictPort`, so a package
    needs a `preview` script to be started; a `dev` script only supplies the port.
 2. **`mfe.json`** at the package root. This is the actual discovery predicate
-   `scripts/generate-mfe-manifests.ts`'s `discoverPackages()` checks for — a
-   directory without it is invisible to manifest generation even if it has a
+   `packages:publish` checks for — a
+   directory without it is invisible to the package list even if it has a
    valid `package.json`. Declares `manifest` (this package's own MF manifest
    ID), `entries[]` (exposed modules + required/optional shared properties +
    actions), and `extensions[]` (domain + presentation metadata per screen or
    widget the package contributes), plus the optional `templateExample` flag
-   described above. Optional `labelDictionaries[]` entries name a supported language code (`gts.frontx.i18n.lang.code.v1~`, each at most once) and a JSON file relative to the MFE's served root. Put those files in `public/labels/`. Each is an instance of `gts.frontx.i18n.dict.screen_labels.v1~`: `type` set to that id, `language` equal to the manifest entry's, and `labels` as `{ extension, label }` items naming only this package's own screen extensions, each once, with a non-empty label (the `template-mfe` `navigation-contribution` guideline shows one). Manifest generation fails the build on a missing or non-conforming file; a dictionary that cannot be loaded at runtime is ignored and the menu shows `presentation.label`. See the `gts-id-conventions` guideline in the `template-mfe`
+   described above. Optional `labelDictionaries[]` entries name a supported language code (`gts.frontx.i18n.lang.code.v1~`, each at most once) and a JSON file relative to the MFE's served root (each item is `{ language, file }`, author input). Put those files in `public/labels/`. Each is an instance of `gts.frontx.i18n.dict.screen_labels.v1~`: `type` set to that id, `language` equal to the manifest entry's, and `labels` as `{ extension, label }` items naming only this package's own screen extensions, each once, with a non-empty label (the `template-mfe` `navigation-contribution` guideline shows one). `packages:publish` fails on a missing or non-conforming file and writes each dictionary into the package's record in `generated-packages.json` as `{ language, url }`, `url` the explicit address where the file is served (production `mfe/<package>/<file>` relative to the boot file, dev the absolute preview-server address). The shell resolves `url` against the boot file URL and loads only the current language's dictionary; a dictionary is never resolved from an MFE's location, manifest or `publicPath`. A dictionary that cannot be loaded at runtime is ignored and the menu shows `presentation.label`. See the `gts-id-conventions` guideline in the `template-mfe`
    AI bundle for the ID taxonomy these fields use.
 3. **`vite.config.ts`** that runs the framework plugin plus
    `vitePluginMfeGts(...)` (imported from
@@ -80,7 +80,7 @@ three, on one shared predicate per rule rather than a copy each.
    a conflicting build setting is warned about and ignored. The MFE declares
    only its `exposes` map — passed to `vitePluginMfeGts({ exposes })` or
    carried as `exposes` in `mfe.json`. Building without
-   `vitePluginMfeGts()` fails manifest generation with an explicit error
+   `vitePluginMfeGts()` fails the package build with an explicit error
    naming the missing plugin. The shared set is derived from the build
    graph — every bare package the code imports, whichever `package.json`
    section declares it, plus the runtime dependencies of `dependencies` and
@@ -106,18 +106,27 @@ three, on one shared predicate per rule rather than a copy each.
   hash). Entries are pure GTS entities: they name no manifest, module or
   asset. The authored `remoteEntry` of `mfe.json` is an input
   only and is never served.
-  `scripts/generate-mfe-manifests.ts` reads **this** file, not
+  `packages:publish` reads **this** file, not
   `mf-manifest.json` directly, and throws if it is missing or was not built by
   a `vitePluginMfeGts()`-configured pipeline.
-- `npm run build` copies the `dist/` of each package the aggregate carries
-  into the shell's `dist/mfe/<name>/` (`scripts/layout-dist.ts`, which finds
-  packages by the same rules as manifest generation and refuses a manifest id
-  two packages declare), leaving out `index.html`,
-  `mf-stats.json`, every top-level `@mf-types` entry and
-  `mfe-manifest.json`, and addresses the package there in the shell's
-  `dist/generated-mfe-manifests.json` as
-  `mfe/<name>/`. Everything else a package build writes (`remoteEntry.js`,
-  `mf-manifest.json`, `assets/`, `shared/`, its `public/` files) is deployed.
+- `npm run packages:publish -- --dist <shell dist>` (also called by `npm run build`)
+  works on an already-built shell `dist/`, with no shell rebuild. It copies or
+  updates each package's `dist/` under the shell's `dist/mfe/<name>/`, leaving
+  out `index.html`, `mf-stats.json`, every top-level `@mf-types` entry and
+  `mfe-manifest.json`; writes the package's corrected bare manifest (the
+  `mfe-manifest.json` content with `metaData.publicPath` = `mfe/<name>/`) to
+  `dist/mfe/<name>/mfe-manifest.json`; and writes `dist/generated-packages.json`.
+  Everything else a package build writes (`remoteEntry.js`, `mf-manifest.json`,
+  `assets/`, `shared/`, its `public/` files) is deployed.
+  `packages:publish` refuses a manifest id that two packages declare, naming both,
+  before writing anything.
+- `generated-packages.json` holds one record per MFE package: `domains`,
+  `entries`, `extensions`, `schemas`, `labelDictionaries` (`[{ language, url }]`)
+  and `manifestUrl`, and no manifest. `manifestUrl` is explicit: in dev and prod
+  `mfe/<name>/mfe-manifest.json`, relative to the boot file; the shell has no
+  address in code and derives no path by convention. The file served there is the
+  bare manifest object (`id`, `metaData{publicPath, sharedBase}`, `exposes`,
+  `units`, `lists`; no wrapper keys).
 
 ## Shared dependencies
 
@@ -270,30 +279,54 @@ font (system-ui) there, and zeroes margin and padding on every element.
 ## What the shell does with a conforming package
 
 - `npm run dev:all` (`scripts/dev-all.ts`) builds every conforming package,
-  starts its preview server on the port read from step 1, and runs the host. A
-  package rebuilt by hand while `dev:all` runs keeps its stale entry in the
-  manifest the host already fetched: `npm run generate:mfe-manifests` picks up
-  its new hashed asset paths, and a page reload then loads it without
-  restarting `dev:all`.
+  runs `packages:publish` in its dev mode, starts each preview server on the
+  port read from step 1, and runs the host. A package rebuilt by hand while
+  `dev:all` runs is picked up by restarting `dev:all` (or `dev`), which rebuilds
+  and runs `packages:publish` again.
 - `npm run build:mfes` (`scripts/build-mfes.ts`) builds every conforming
   package with zero MFEs present, printing "skipping" and exiting 0 — the
   shell-only seed (no `template-mfe` applied) must stay green.
-- `npm run generate:mfe-manifests` aggregates every package's
-  `dist/mfe-manifest.json` into `public/generated-mfe-manifests.json`, the file
-  every FrontX app instance (host or nested) reads at runtime to discover MFEs.
-  It addresses each package at its preview port; the production copy in `dist/`
-  addresses it as `mfe/<name>/`, a path the MFE loader resolves against the
-  shell's page (the document), so the file has to be served from the folder
-  of the shell's `index.html`. The shell's bootstrap registers the domains,
-  entries and extensions from it at start and registers no manifest: the MFE
-  handler asks the shell's `provideManifest(entryId)` for the manifest that
-  serves an entry the first time that entry loads. The shell fetches the file
-  once for both.
+- `npm run packages:publish` without `--dist` is the dev mode (run by `dev` and
+  `dev:all` after the MFE builds): it writes `public/generated-packages.json` and
+  each package's bare manifest to `public/mfe/<name>/mfe-manifest.json` with
+  `metaData.publicPath` = that MFE's preview-server address (code still loads
+  from the preview server). With `--dist` the same command writes the production
+  layout described above. `generated-packages.json` is the file every FrontX app
+  instance (host or nested) reads at runtime to discover MFEs; the MFE loader
+  resolves `mfe/<name>/` against the shell's page (the document), so the file
+  has to be served from the folder of the shell's `index.html`.
+- The shell's bootstrap registers the domains, entries, extensions, schemas and
+  label dictionaries of every package alike at start; it registers no manifest
+  and prefetches none, and nothing about an MFE is downloaded or prepared before
+  its first use. The MFE handler asks the shell's `provideManifest(entryId)` only
+  when the entry's package has no registered manifest, on a mount
+  or on `load_ext`; both follow one path (`LoadExtHandler`, then
+  `DefaultMountManager.loadExtension`, then the handler load), so a mount after
+  `load_ext` requests nothing more. `provideManifest` finds the record whose
+  `entries` include `entryId` (an unknown entry rejects with no request), starts
+  the fetch of `manifestUrl` synchronously inside the call with priority `high`
+  and cache `no-cache`, shares one in-flight fetch per package among concurrent
+  entries, and keeps no copy after handing it over. A network error, a non-2xx
+  response or invalid JSON rejects with a message naming the package and the
+  address and drops the in-flight fetch, so the next mount or `load_ext` fetches
+  again; the shell has no retry and no timeout (the runtime's per-load timeout
+  bounds it). The shell performs no manifest id check; bootstrap bookkeeping such as
+  disabled owners keys on `manifestUrl` or record position. The demo-mfe
+  lifecycle-widgets-host keeps its own `provideManifest` with the same rules and
+  no release recovery.
+- Release recovery keeps the boot file text and the text of each handed-over
+  manifest keyed by `manifestUrl`; after a terminal screen load failure it
+  refetches (`no-cache`) the boot file and that screen's package manifest, and
+  either differing means a new release; if the manifest was never obtained only
+  the boot file is compared.
+- Menu icons come from the separate script `generate:menu-icons`, which writes
+  `public/generated-menu-icons.json`; `build`, `dev` and `dev:all` run it before
+  `vite build` / `vite`. `packages:publish` does not write them.
 - `npm run type-check:mfe` (`scripts/run-mfe-type-checks.ts`) type-checks every
   conforming, non-example package independently; it degrades to a no-op when
   none exist. A flagged package is skipped unless
-  `FRONTX_INCLUDE_TEMPLATE_EXAMPLES` is set to `1`, same as manifest generation
-  and dev/build discovery.
+  `FRONTX_INCLUDE_TEMPLATE_EXAMPLES` is set to `1`, same as the package-list
+  writer and dev/build discovery.
 
 ## Page chrome a mounted screen can rely on
 
@@ -324,7 +357,7 @@ font (system-ui) there, and zeroes margin and padding on every element.
 
 - No MFE package name is ever referenced by shell code, config, or scripts —
   every shell-side consumer of this directory (`dev-all.ts`, `build-mfes.ts`,
-  `generate-mfe-manifests.ts`, `run-mfe-type-checks.ts`, the `workspaces` glob,
+  the `packages:publish` command, `run-mfe-type-checks.ts`, the `workspaces` glob,
   the `eslint.config.js`/`tsconfig.app.json`/`vitest.config.ts` overrides) reads
   it by glob/scan. Comments in `src-app/app/mfe/bootstrap.ts` may mention example
   MFE names for illustration only — that is documentation, not a dependency.

@@ -45,7 +45,7 @@ lands.
 ## Add your own MFE
 
 Copy the blank scaffold, rename the copy and adjust it. There is no registry
-file to edit; `generate:mfe-manifests` / `dev:all` (shell scripts) discover
+file to edit; `packages:publish` / `dev:all` (shell scripts) discover
 packages by scanning this directory. The copy, the rename and the strip of the
 scaffold's example flag are one move, since a copy that keeps the flag is
 invisible to the shell and nothing fails to tell you so:
@@ -95,7 +95,7 @@ Then, inside `my-mfe/`:
    in `mfe.json` (never by hand-editing an externals list — there is none).
 
 The `add-mfe-package` skill carries the full list, from the port through the
-manifests and the final gate.
+package list (`packages:publish`) and the final gate.
 
 Existing packages here for reference: `demo-mfe` (`:3001`, a full worked
 example — Hello World, Profile, Theme, UIKit, Widgets Host), `_blank-mfe`
@@ -119,8 +119,8 @@ the scanners check. A change to the behaviour has to reach all of them.
 
 Every package listed above declares `"templateExample": true` in its `mfe.json`.
 They ship to be read and copied, so the shell's three package scanners leave
-them out: `generate:mfe-manifests` keeps them out of the aggregate the host
-registers from, `dev:all` neither builds nor serves them, and `type-check:mfe`
+them out: `packages:publish` keeps them out of the package list (`generated-packages.json`)
+the host registers from, `dev:all` neither builds nor serves them, and `type-check:mfe`
 skips them too. Your application's menu holds the screens you added and
 nothing else.
 
@@ -137,6 +137,6 @@ packages are copied from and has to stay usable. Type-checking is the
 exception: `type-check:mfe` skips a flagged package by default, the same as
 the other two scanners, so it type-checks only when the run sets
 `FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1`. What reports the skip is a single line in
-the `generate:mfe-manifests` / `dev:all` / `type-check:mfe` output naming the
+the `packages:publish` / `dev:all` / `type-check:mfe` output naming the
 packages left out. Inside the running application there is no sign of it at
 all - the screen is simply not in the menu.

@@ -15,10 +15,10 @@ npm run build:packages   # solution packages; the lib builds first via prebuild:
 npm run dev:all          # host + all MFE dev servers
 ```
 
-Open **http://localhost:5173**. The host shell boots, fetches the MFE manifest,
-and the left menu fills in with screens contributed by whatever MFE packages
+Open **http://localhost:5173**. The host shell boots, fetches the package list
+(`generated-packages.json`), and the left menu fills in with screens contributed by whatever MFE packages
 are present under `src-app/mfe_packages/`. Until you add one the menu stays
-empty and `generate:mfe-manifests` writes an empty manifest set - both expected.
+empty and `generated-packages.json` lists no packages - both expected.
 
 The packages [`frontx-template-mfe`](../template-mfe/README.md) contributes -
 `demo-mfe` `:3001`, `_blank-mfe` `:3099`, widget fixtures `:3201` / `:3202` - do
@@ -26,7 +26,8 @@ not change that: they are that template's own examples and stay out of your app,
 per `src-app/mfe_packages/README.md`.
 
 > First paint may briefly show an empty menu - the MFE system registers screens
-> asynchronously after the manifest loads, then the menu populates.
+> asynchronously after the package list loads, then the menu populates. An MFE's
+> manifest is fetched later, when the entry's package has no registered manifest, on a mount or on `load_ext`.
 
 ## Project structure
 
@@ -36,7 +37,7 @@ src-app/
 │   ├── App.tsx / main.tsx   # Boot: providers, registries, MFE bootstrap
 │   ├── components/ui/        # App-owned UI primitives (shadcn)
 │   ├── layout/               # CoreLayout: Menu, header, footer, screen container
-│   ├── mfe/                  # bootstrap.ts: registers MFEs from public/generated-mfe-manifests.json
+│   ├── mfe/                  # bootstrap.ts: registers MFEs from generated-packages.json
 │   ├── themes/               # Themes over the ui-kit palette
 │   ├── font.css              # Registers the kit's Inter face
 │   └── globals.css           # Base reset and global styles
@@ -57,9 +58,14 @@ The host shell is intentionally empty. Screens come from **microfrontends**:
 1. Each MFE declares screen **extensions** in its `mfe.json` (with a
    top-level `route` and a
    `presentation` block: label, icon, order).
-2. The build produces a manifest; `src-app/app/mfe/bootstrap.ts` fetches
-   `generated-mfe-manifests.json` from the shell's own folder and registers
-   everything at runtime.
+2. `packages:publish` (run by `dev`, `dev:all` and `build`) writes
+   `generated-packages.json`, one record per MFE package with a `manifestUrl`
+   and no manifest; `src-app/app/mfe/bootstrap.ts` fetches it from the shell's
+   own folder and registers domains, entries, extensions, schemas and label
+   dictionaries at runtime. The MFE's manifest is fetched from `manifestUrl`
+   only when the entry's package has no registered manifest, on a mount or on `load_ext`. To add an MFE to an
+   already-built shell, run `npm run packages:publish -- --dist <shell dist>`;
+   no shell rebuild is needed.
 3. `src-app/app/layout/Menu.tsx` reads the registered screen extensions and
    renders the menu - mounting the corresponding MFE remote on click.
 
@@ -169,7 +175,7 @@ guideline for the exact shape a new package must have.
 The template ships a complete `CoreLayout` (menu, header, footer, sidebar, and
 the screen container). You compose *into* it:
 
-- **Menu** is populated from screen extensions (`presentation.label`/`icon`/`order`). Optional `labelDictionaries` supply translated menu labels, with `presentation.label` as fallback.
+- **Menu** is populated from screen extensions (`presentation.label`/`icon`/`order`). Optional `labelDictionaries` supply translated menu labels: the package list lists each dictionary as `{ language, url }` with an explicit address written by the list writer (production `mfe/<package>/<file>` relative to the boot file, dev the absolute preview-server address); the shell resolves `url` against the boot file URL, loads only the current language's dictionary, and never resolves one from an MFE's location, manifest or `publicPath`. `presentation.label` is the fallback.
 - **Screen container** mounts one screen at a time (exclusive mount strategy).
 - **Sidebar / popup / overlay** are optional domains an MFE can target the same way.
 
@@ -286,7 +292,8 @@ npm run dev               # host only (rebuilds packages + MFEs, then vite)
 npm run build             # production build: one deployable dist/ (README, "Deploying the build")
 npm run build:packages    # build solution workspace packages
 npm run build:mfes        # build all MFE packages
-npm run generate:mfe-manifests   # regenerate the host MFE manifest index
+npm run packages:publish -- --dist dist   # add or update MFEs in a built shell dist, no shell rebuild
+npm run generate:menu-icons       # write public/generated-menu-icons.json (build, dev, dev:all run it)
 npm run preview           # preview a production build
 
 # Validation

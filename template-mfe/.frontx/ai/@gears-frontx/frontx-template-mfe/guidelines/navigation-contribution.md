@@ -54,7 +54,7 @@ with a thrown registration error, not a silent skip):
 `order` is a flat number per domain — there is no grouping or nesting, so
 coordinate values across packages if relative position matters.
 
-`label` is the English menu label. To translate it, declare one dictionary per language at the top of `mfe.json`, for example `"labelDictionaries": [{ "language": "de", "file": "labels/de.json" }]`. The file lives in `public/labels/`, relative to this MFE's served root. It contains one language's labels for this MFE:
+`label` is the English menu label. To translate it, declare one dictionary per language at the top of `mfe.json`, for example `"labelDictionaries": [{ "language": "de", "file": "labels/de.json" }]`. The file lives in `public/labels/`, relative to this MFE's served root. The package list (`generated-packages.json`) lists each dictionary as `{ language, url }` with an explicit address written by the list writer; the shell resolves `url` against the boot file URL and never resolves a dictionary from the MFE's location, manifest or `publicPath`. It contains one language's labels for this MFE:
 
 ```json
 {
@@ -112,11 +112,13 @@ involvement.
 
 `mfe.json` is read at build time by the package's `vitePluginMfeGts()` plugin
 (`@gears-frontx/vite-plugin-mfe-gts`), merged
-into `dist/mfe-manifest.json`, aggregated into
-`public/generated-mfe-manifests.json`, and registered by the host at runtime.
-Nothing else reads it — a change to `mfe.json` takes effect after the package
-is rebuilt and manifests are regenerated (`npm run generate:mfe-manifests`, or
-any script that runs it, e.g. `dev:all`).
+into `dist/mfe-manifest.json`, listed in a record of `generated-packages.json`
+(`domains`, `entries`, `extensions`, `schemas`, `labelDictionaries` and a
+`manifestUrl`, no manifest), and registered by the host at runtime; the MFE's
+manifest is fetched only when the entry's package has no registered manifest, on a mount or on `load_ext`. Nothing else reads
+it — a change to `mfe.json` takes effect after the package is rebuilt and the
+package list is rewritten (`npm run packages:publish`, or any script that runs
+it, e.g. `dev:all`).
 
 ## Boundaries
 
