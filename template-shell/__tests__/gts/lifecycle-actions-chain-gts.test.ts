@@ -25,9 +25,10 @@ const NOTIFY_ACTION_ID = 'gts.frontx.mfes.comm.action.v1~frontx.test.mfe.notify.
 
 // An application action derived from the base action that targets an
 // extension, which mount_ext's own schema does not allow (domains only).
-// The plugin checks a hook's action against the base action and requires
-// its type to be registered; this schema's own target shape is for the
-// reader and is not applied to the hook.
+// The plugin checks a hook's action against the base action and against the
+// action's own type, and the action's `target` must be registered or be the
+// declaration itself. The schema is closed, so it declares the base action's
+// `payload` too: without it its own type would refuse the action.
 const notifyActionSchema = {
   $id: `gts://${NOTIFY_ACTION_ID}`,
   $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -36,6 +37,7 @@ const notifyActionSchema = {
   properties: {
     type: { 'x-gts-type-ref': '/$id' },
     target: { 'x-gts-instance-ref': 'gts.frontx.mfes.ext.extension.v1~*' },
+    payload: { type: 'object' },
     timeout: { type: 'number', minimum: 1 },
   },
   required: ['type', 'target'],

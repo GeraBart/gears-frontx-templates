@@ -42,6 +42,7 @@ class FakeRegistry extends MfeRegistry {
     registerSchema: () => {},
     getSchema: () => undefined,
     isTypeOf: () => false,
+    query: () => [],
     validateInstance: () => ({ valid: true, errors: [] }),
     // Not exercised by ExtensionDomainSlot (it only calls registry.getMounter),
     // but required by the TypeSystemPlugin contract.

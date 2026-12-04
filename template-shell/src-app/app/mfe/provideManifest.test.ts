@@ -121,6 +121,7 @@ describe('the shell serves manifests on demand', () => {
     expect(aggregateRequests).toBe(1);
     expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('generated-mfe-manifests.json'), {
       priority: 'high',
+      cache: 'no-cache',
     });
   });
 
