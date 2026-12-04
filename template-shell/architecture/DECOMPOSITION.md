@@ -39,6 +39,7 @@ The template-shell architecture holds the behaviour of the unit producer package
   - The unit table and the fetch lists, keyed per target, with the union for a target two parents reach.
   - The alias unit for an unhashed cycle location.
   - The opaque-import report.
+  - The shell host's hand-over of manifests: the boot file `generated-packages.json` carries per-package records without manifests, and a manifest is fetched from the record's `manifestUrl` only on an entry's first mount or on `load_ext`.
 
 - **Out of scope**:
   - The format contract and the runtime that reads the output (FrontX).
