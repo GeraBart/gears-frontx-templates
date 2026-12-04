@@ -10,8 +10,12 @@
  * text file that named an old base name is rewritten, every content-hashed
  * file whose bytes the rewrite changed is renamed too, and the pass repeats
  * until no hashed file keeps changed bytes under an old name. Fixed-name
- * files (`index.html`, the manifest aggregate, `.vite/manifest.json`, the
- * screen packages' fixed files) are only rewritten, never renamed.
+ * files (`index.html`, the package list `generated-packages.json`, each
+ * package's bare manifest `mfe/<package>/mfe-manifest.json`,
+ * `.vite/manifest.json`, the screen packages' fixed files) are only rewritten,
+ * never renamed. The package list names no chunk, so it stays byte-identical
+ * between A and B: the release change reaches a visitor only through the
+ * manifests, which name the renamed chunks.
  *
  * Names of the form `<name>.<64 hex>.js` are NOT verified against their
  * content at load time (the shell and the MFE runtime admit fetched unit text
@@ -148,7 +152,7 @@ function replaceBaseName(text: string, oldBase: string, newBase: string): string
   return text.replace(new RegExp(`(?<![A-Za-z0-9_.-])${escaped}(?![A-Za-z0-9_.-])`, 'g'), newBase);
 }
 
-/** A screen extension the built aggregate declares, with its menu order and address token. */
+/** A screen extension the built package list declares, with its menu order and address token. */
 export interface ScreenPick {
   /** The extension id the host stamps on the menu item (`menu-item-<id>`). */
   extensionId: string;
@@ -156,32 +160,41 @@ export interface ScreenPick {
   token: string;
   /** The screen's lifecycle chunk, as a release-relative path. */
   chunkRel: string;
-  /** The menu order the aggregate declares (the boot screen is the first item). */
+  /** The `manifestUrl` of the record that holds the screen: the manifest its package is served from. */
+  manifestUrl: string;
+  /** The menu order the package list declares (the boot screen is the first item). */
   order: number;
 }
 
 /**
- * The screens the built aggregate lists, in menu order: only screen-domain
- * extensions that carry `presentation`, lowest order first.
+ * The screens the built package list lists, in menu order: only screen-domain
+ * extensions that carry `presentation`, lowest order first. Each record's
+ * bare manifest is read from the `manifestUrl` the record names, inside the
+ * release.
  */
 export function screenPicks(releaseDir: string): ScreenPick[] {
-  const aggregate = JSON.parse(readFileSync(join(releaseDir, 'generated-mfe-manifests.json'), 'utf-8')) as Array<{
-    manifest: { metaData: { publicPath: string }; exposes?: Record<string, { entries: string[]; module: string }> };
+  const records = JSON.parse(readFileSync(join(releaseDir, 'generated-packages.json'), 'utf-8')) as Array<{
+    manifestUrl: string;
     extensions: Array<{ id: string; domain: string; entry: string; route?: string; presentation?: { order?: number } }>;
   }>;
   const picks: ScreenPick[] = [];
-  for (const pkg of aggregate) {
+  for (const record of records) {
+    const manifest = JSON.parse(readFileSync(join(releaseDir, record.manifestUrl), 'utf-8')) as {
+      metaData: { publicPath: string };
+      exposes?: Record<string, { entries: string[]; module: string }>;
+    };
     // The manifest references its entries: an entry's lifecycle chunk is the
     // `module` of the expose that names it.
-    const exposes = Object.values(pkg.manifest.exposes ?? {});
-    for (const extension of pkg.extensions) {
+    const exposes = Object.values(manifest.exposes ?? {});
+    for (const extension of record.extensions) {
       if (!extension.domain.includes('layout.screen') || !extension.presentation) continue;
       const chunk = exposes.find((expose) => expose.entries.includes(extension.entry))?.module;
       if (!chunk) continue;
       picks.push({
         extensionId: extension.id,
         token: (extension.route ?? '').replace(/^\//, ''),
-        chunkRel: join(pkg.manifest.metaData.publicPath, chunk),
+        chunkRel: join(manifest.metaData.publicPath, chunk),
+        manifestUrl: record.manifestUrl,
         order: extension.presentation.order ?? 999,
       });
     }
@@ -222,7 +235,7 @@ export function bootUnitChunk(releaseDir: string): string {
  * The helper's own result check: the derivation left no file of the release
  * naming a base name the release lacks. Read against release A, because the
  * built releases carry one specifier of their own that names no file (the
- * `json-schema-library` rolldown runtime path in the aggregate and one unit,
+ * `json-schema-library` rolldown runtime path in a manifest and one unit,
  * which the runtime resolves through the import map, never from disk). Three
  * checks:
  *
@@ -301,7 +314,7 @@ export async function prepareStaleRelease(): Promise<{
     bootUnit: bootUnitChunk(releaseA),
   };
   const screens = screenPicks(releaseA);
-  if (screens.length < 4) throw new Error('the built aggregate lists fewer than four screens');
+  if (screens.length < 4) throw new Error('the built package list lists fewer than four screens');
   const bootScreen = screens[0];
   // The renamed screen is the menu's second item: the first is the screen the
   // shell mounts at boot, which the brief leaves alone. With a real release B
@@ -330,7 +343,7 @@ export async function prepareStaleRelease(): Promise<{
   try {
     if (envB) {
       // A real second build: take the first screen (in menu order past the boot
-      // screen) whose lifecycle chunk the two aggregates name differently.
+      // screen) whose lifecycle chunk the two releases name differently.
       const screenA = new Map(screens.map((candidate) => [candidate.extensionId, basename(candidate.chunkRel)]));
       const changed = screenPicks(releaseB).find(
         (candidate) =>
@@ -391,10 +404,10 @@ export async function prepareStaleRelease(): Promise<{
     // menu order, wrapping past the end. Computed here, once `screen` is final
     // (a real release B may have moved it to a later menu position), so the
     // picked screen can never name itself in this list. The setup check above
-    // already refused an aggregate with fewer than four screens, so the two
+    // already refused a package list with fewer than four screens, so the two
     // wrapped positions always name two other screens.
     const screenIndex = screens.findIndex((candidate) => candidate.extensionId === screen.extensionId);
-    if (screenIndex < 0) throw new Error('the picked screen is not in the aggregate the release declares');
+    if (screenIndex < 0) throw new Error('the picked screen is not in the package list the release declares');
     const moreScreens = [screens[(screenIndex + 1) % screens.length], screens[(screenIndex + 2) % screens.length]];
 
     picks.screenChunk = screen.chunkRel;

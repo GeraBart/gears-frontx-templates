@@ -102,7 +102,13 @@ function stageOf(url: string): BootStage {
   if (pathname.includes('/shared/')) {
     return 'unit';
   }
-  if (pathname.includes('generated-mfe-manifests') || pathname.includes('mfe-manifest'))
+  // Both shapes of the boot file and the manifests: the tree under test's
+  // package list and its per-package manifests, and the merge base's aggregate.
+  if (
+    pathname.includes('generated-packages') ||
+    pathname.includes('generated-mfe-manifests') ||
+    pathname.includes('mfe-manifest')
+  )
     return 'manifest';
   if (pathname.endsWith('/') || pathname.endsWith('.html')) return 'document';
   if (/\.(js|css|svg|png|woff2?|ttf|ico|json)$/.test(pathname)) return 'static';

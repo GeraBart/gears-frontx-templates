@@ -1,11 +1,13 @@
 import { test, expect, chromium, type Page } from '@playwright/test';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
-import { menuItemTestId } from './extensionIds.mjs';
+import { LAZY_IMPORT_EXTENSION_ID, menuItemTestId } from './extensionIds.mjs';
 import { waitForMountedScreen } from './mountedScreen';
 import {
+  defaultReleaseA,
   prepareStaleRelease,
   rewriteFile,
   startStand,
@@ -30,6 +32,12 @@ import { serverLogSettled, startStaleReleaseServer } from './staleReleaseServer.
  * folder by renaming the host entry chunk, one screen's lifecycle chunk and
  * one boot shared unit (see staleRelease.ts). Both releases are served by the
  * tiny server of staleReleaseServer.mjs under two header modes.
+ *
+ * A release is a shell dist holding the package list `generated-packages.json`
+ * and, per package, its bare manifest at `mfe/<package>/mfe-manifest.json`. A
+ * tab registers the entities of the list it fetched at boot and is handed a
+ * package's manifest when one of its screens first mounts; a release that
+ * changes only code leaves the list byte-identical and changes the manifests.
  */
 
 /** The card the shell shows instead of a screen that did not load. */
@@ -51,6 +59,8 @@ const PORT = {
   fallbackBoot: 4189,
   fallbackReload: 4190,
   otherOrigin: 4192,
+  codeOnly: 4193,
+  published: 4194,
 };
 
 /** The derivation is the same for the whole suite, so it runs once. */
@@ -365,7 +375,7 @@ test('T8 the recovery reloads once, then shows the card and keeps it (replace, s
 
   // The list changes once more (one more release), and the visitor retries:
   // the tab has already reloaded itself once, so this time it only asks.
-  const listFile = join(stand.published, 'generated-mfe-manifests.json');
+  const listFile = join(stand.published, 'generated-packages.json');
   rewriteFile(listFile, Buffer.concat([readFileSync(listFile), Buffer.from('\n')]));
   await page.getByRole('button', { name: 'Retry' }).click();
   await expect(page.getByText('A new version is available')).toBeVisible({ timeout: 15_000 });
@@ -406,4 +416,114 @@ test('T10 an address with the reserved parameter mounts the screen it names and 
 
   expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
   expect(new URL(page.url()).searchParams.has(RESERVED_RELOAD_PARAM)).toBe(false);
+});
+
+// A release that changes code and nothing the package list holds: the list is
+// byte-identical in A and B, and only the manifests (which name the chunks)
+// differ. The tab registered the screen's package from A's manifest; the
+// screen's chunk is gone from the replaced folder, so the load fails, and the
+// recovery finds B through the manifest alone.
+test('T11 a code-only release B (byte-identical package list) is detected from the manifest (replace, strict)', async ({
+  page,
+}) => {
+  const release = await staleRelease();
+  const listA = readFileSync(join(release.releaseA, 'generated-packages.json'));
+  const listB = readFileSync(join(release.releaseB, 'generated-packages.json'));
+  // The derived release B is code-only by construction: its list must equal A's.
+  if (release.derived) expect(listA.equals(listB)).toBe(true);
+  test.skip(!listA.equals(listB), 'a real release B whose package list differs is not a code-only release');
+  test.skip(
+    release.screen.manifestUrl !== release.bootScreen.manifestUrl,
+    "the screen's package is not the boot screen's package",
+  );
+  const manifestA = readFileSync(join(release.releaseA, release.screen.manifestUrl));
+  const manifestB = readFileSync(join(release.releaseB, release.screen.manifestUrl));
+  expect(manifestB.equals(manifestA)).toBe(false);
+
+  stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.codeOnly });
+  const { documents } = watchPage(page);
+  await bootShell(page, stand.origin);
+  await waitForMountedScreen(page, release.bootScreen.extensionId);
+
+  stand.publishReplace();
+  expect(readFileSync(join(stand.published, 'generated-packages.json')).equals(listA)).toBe(true);
+
+  const mark = stand.server.mark();
+  const documentsBefore = documents.length;
+  await mountScreen(page, release.screen.extensionId);
+  await waitForMountedScreen(page, release.screen.extensionId, 15_000);
+  expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
+  expect(documents.length - documentsBefore).toBe(1);
+  await expect(page.getByText(FAILURE_CARD_TEXT)).toHaveCount(0);
+
+  // The check refetched the package list and the failed screen's manifest.
+  const asked = stand.server.log().slice(mark).map((entry) => entry.path);
+  expect(asked).toContain('/generated-packages.json');
+  expect(asked).toContain(`/${release.screen.manifestUrl}`);
+});
+
+// A package published into a built shell dist, without a shell rebuild: the
+// command lays the package under `mfe/<package>/`, writes its bare manifest
+// there and puts its record into the package list. Loading the shell from that
+// dist mounts the package's screen, and its manifest is the first request for it.
+test('T12 a package published into a built dist mounts, and its manifest is its first request', async ({ page }) => {
+  const releaseA = defaultReleaseA();
+  // The composed workspace the dist was built in: `packages:publish` reads its MFE packages.
+  const shellRoot = dirname(releaseA);
+  const dir = mkdtempSync(join(tmpdir(), 'stale-release-publish-'));
+  try {
+    const dist = join(dir, 'dist');
+    cpSync(releaseA, dist, { recursive: true });
+
+    // The built dist lacks the package: its folder and its record are gone.
+    const listFile = join(dist, 'generated-packages.json');
+    const records = JSON.parse(readFileSync(listFile, 'utf-8')) as Array<{
+      extensions: Array<{ id: string }>;
+      manifestUrl: string;
+    }>;
+    const extra = records.find((record) => record.extensions.some((e) => e.id === LAZY_IMPORT_EXTENSION_ID));
+    expect(extra, 'the built dist lists the package to publish').toBeDefined();
+    const manifestUrl = extra!.manifestUrl;
+    const packageDir = manifestUrl.split('/')[1];
+    rmSync(join(dist, 'mfe', packageDir), { recursive: true, force: true });
+    writeFileSync(listFile, JSON.stringify(records.filter((record) => record !== extra)));
+    expect(existsSync(join(dist, manifestUrl))).toBe(false);
+
+    // The shell is not rebuilt: only the publish command runs. Every fixture
+    // ships as a template example, which the command skips without the opt-in.
+    execFileSync('npm', ['run', 'packages:publish', '--', '--dist', dist], {
+      cwd: shellRoot,
+      env: { ...process.env, FRONTX_INCLUDE_TEMPLATE_EXAMPLES: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    const published = JSON.parse(readFileSync(listFile, 'utf-8')) as typeof records;
+    const record = published.find((r) => r.extensions.some((e) => e.id === LAZY_IMPORT_EXTENSION_ID));
+    expect(record?.manifestUrl).toBe(manifestUrl);
+    const served = JSON.parse(readFileSync(join(dist, manifestUrl), 'utf-8')) as Record<string, unknown> & {
+      metaData: { publicPath: string };
+    };
+    for (const key of ['manifest', 'entries', 'extensions', 'domains', 'schemas', 'labelDictionaries']) {
+      expect(Object.keys(served), `the published manifest carries ${key}`).not.toContain(key);
+    }
+    expect(served.metaData.publicPath).toBe(`mfe/${packageDir}/`);
+
+    const server = await startStaleReleaseServer({ root: dist, port: PORT.published });
+    try {
+      await bootShell(page, server.origin);
+      await mountScreen(page, LAZY_IMPORT_EXTENSION_ID);
+      await waitForMountedScreen(page, LAZY_IMPORT_EXTENSION_ID, 60_000);
+      // The whole log from the server's start: nothing of the package precedes its manifest.
+      const own = server
+        .log()
+        .map((entry) => entry.path)
+        .filter((path) => path.startsWith(`/mfe/${packageDir}/`));
+      expect(own[0]).toBe(`/${manifestUrl}`);
+      expect(own.length).toBeGreaterThan(1);
+    } finally {
+      await server.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

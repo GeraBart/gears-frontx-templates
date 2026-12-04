@@ -43,7 +43,7 @@ describe('FillRequestWatcher', () => {
     const watcher = new FillRequestWatcher(page, PREFIX);
     page.emit('request', request(`${PREFIX}a.js`, 'script'));
     page.emit('request', request('http://localhost:3099/shared/a.js', 'fetch'));
-    page.emit('request', request('http://localhost:4173/generated-mfe-manifests.json', 'fetch'));
+    page.emit('request', request('http://localhost:4173/generated-packages.json', 'fetch'));
     expect(watcher.requestCount).toBe(0);
     await expect(watcher.settled(50)).rejects.toThrow(/issued no request within 50ms/);
   });
