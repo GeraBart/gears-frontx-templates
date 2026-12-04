@@ -123,7 +123,7 @@ function fakeManifestResponse() {
     ok: true,
     json: async () => [
       {
-        manifest: { id: 'manifest.demo', remoteEntry: 'http://localhost:3001/assets/remoteEntry.js' },
+        manifestUrl: 'mfe/demo-mfe/mfe-manifest.json',
         domains: [
           {
             id: WIDGETS_DOMAIN_ID,
@@ -136,8 +136,15 @@ function fakeManifestResponse() {
             extensionsLifecycleStages: [],
           },
         ],
-        entries: [],
+        entries: [{ id: 'entry.fixture' }, { id: 'entry.fixture.second' }],
         extensions: WIDGET_IDS.map((id) => ({ id, domain: WIDGETS_DOMAIN_ID, entry: 'entry.fixture', route: ROUTE_OF[id] })),
+        schemas: [],
+      },
+      {
+        manifestUrl: 'mfe/other-mfe/mfe-manifest.json',
+        domains: [],
+        entries: [{ id: 'entry.other' }],
+        extensions: [],
         schemas: [],
       },
     ],
@@ -324,16 +331,115 @@ describe('demo-mfe widgets-host lifecycle', () => {
     expect(container.querySelector('[data-testid="widgets-domain-slot"]')).not.toBeNull();
   });
 
-  it('requests the manifest list with revalidation on every fetch (cache "no-cache")', async () => {
+  it('requests the boot file with revalidation on every fetch (cache "no-cache")', async () => {
     await mount(fakeBridge());
 
-    const manifestCalls = fetchMock.mock.calls.filter(([input]: unknown[]) =>
-      String(input).includes('generated-mfe-manifests.json'),
+    const bootFileCalls = fetchMock.mock.calls.filter(([input]: unknown[]) =>
+      String(input).includes('generated-packages.json'),
     );
-    // A copy of the list stored by an earlier release names files that
+    // A copy of the boot file stored by an earlier release names files that
     // release removed, so the fetch must never serve it from the HTTP cache.
-    expect(manifestCalls).toHaveLength(1);
-    expect(manifestCalls[0][1]).toEqual({ cache: 'no-cache' });
+    expect(bootFileCalls).toHaveLength(1);
+    expect(bootFileCalls[0][1]).toEqual({ cache: 'no-cache' });
+  });
+
+  it('fetches no package manifest while mounting; the boot file is the only request', async () => {
+    await mount(fakeBridge());
+
+    expect(fetchMock.mock.calls.map(([input]: unknown[]) => String(input))).toEqual([
+      expect.stringContaining('generated-packages.json'),
+    ]);
+  });
+
+  describe('provideManifest', () => {
+    const BARE_MANIFEST = { id: 'manifest.bare', metaData: { publicPath: 'mfe/demo-mfe/' } };
+    const okManifest = () => ({ ok: true, json: async () => BARE_MANIFEST });
+
+    it('fetches the serving record\'s manifest when called, once per record, handing it over unchanged', async () => {
+      await mount(fakeBridge());
+      const { provideManifest } = await import('./lifecycle-widgets-host');
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(async () => okManifest());
+
+      const first = provideManifest('entry.fixture');
+      // The request is started inside the call.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [address, options] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(address).toBe(new URL('/mfe/demo-mfe/mfe-manifest.json', document.baseURI).href);
+      expect(options).toEqual({ priority: 'high', cache: 'no-cache' });
+      await expect(first).resolves.toBe(BARE_MANIFEST);
+
+      await provideManifest('entry.other');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(String(fetchMock.mock.calls[1][0])).toContain('mfe/other-mfe/mfe-manifest.json');
+    });
+
+    it('shares one in-flight request between concurrent entries of one record', async () => {
+      await mount(fakeBridge());
+      const { provideManifest } = await import('./lifecycle-widgets-host');
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(async () => okManifest());
+
+      const [a, b] = await Promise.all([provideManifest('entry.fixture'), provideManifest('entry.fixture.second')]);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(a).toBe(b);
+    });
+
+    it('rejects an unknown entry without any request', async () => {
+      await mount(fakeBridge());
+      const { provideManifest } = await import('./lifecycle-widgets-host');
+      fetchMock.mockClear();
+
+      await expect(provideManifest('entry.unknown')).rejects.toThrow(/generated-packages\.json.*entry\.unknown/);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a network error', () => Promise.reject(new TypeError('offline')), /offline/],
+      ['a non-2xx answer', async () => ({ ok: false, status: 404, statusText: 'Not Found', json: async () => ({}) }), /404 Not Found/],
+      ['a body that is not JSON', async () => ({ ok: true, json: async () => { throw new SyntaxError('bad json'); } }), /bad json/],
+    ])('rejects on %s naming the package and the address, then fetches again on the next call', async (_kind, answer, reason) => {
+      await mount(fakeBridge());
+      const { provideManifest } = await import('./lifecycle-widgets-host');
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(answer);
+
+      await expect(provideManifest('entry.fixture')).rejects.toThrow(
+        new RegExp(`mfe/demo-mfe/mfe-manifest\\.json.*mfe/demo-mfe/mfe-manifest\\.json.*${reason.source}`),
+      );
+      fetchMock.mockImplementation(async () => okManifest());
+      await expect(provideManifest('entry.fixture')).resolves.toBe(BARE_MANIFEST);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('resolves a relative manifestUrl against a boot file at a sub-path', async () => {
+      const { requestManifest } = await import('./lifecycle-widgets-host');
+      fetchMock = vi.fn(async () => okManifest());
+      vi.stubGlobal('fetch', fetchMock);
+
+      await requestManifest(
+        'entry.x',
+        [{ manifestUrl: 'mfe/x/mfe-manifest.json', entries: [{ id: 'entry.x' }] } as never],
+        'https://host/sub/generated-packages.json',
+      );
+
+      expect(fetchMock.mock.calls[0][0]).toBe('https://host/sub/mfe/x/mfe-manifest.json');
+    });
+
+    it('keeps an absolute manifestUrl as it is', async () => {
+      const { requestManifest } = await import('./lifecycle-widgets-host');
+      fetchMock = vi.fn(async () => okManifest());
+      vi.stubGlobal('fetch', fetchMock);
+
+      await requestManifest(
+        'entry.y',
+        [{ manifestUrl: 'http://localhost:3001/mfe-manifest.json', entries: [{ id: 'entry.y' }] } as never],
+        'https://host/sub/generated-packages.json',
+      );
+
+      expect(fetchMock.mock.calls[0][0]).toBe('http://localhost:3001/mfe-manifest.json');
+    });
   });
 
   it('auto-mounts every registered widget with an opening mount_ext chain carrying history "replace" (auto-mount, ADR 0036 "Mounting, unmounting, and the history intent")', async () => {

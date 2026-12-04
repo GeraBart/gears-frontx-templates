@@ -154,10 +154,10 @@
       "package": "drafts-mfe",
       "route": "/drafts",
       "label": "Drafts",
-      "reason": "not in public/generated-mfe-manifests.json"
+      "reason": "not in public/generated-packages.json"
     }
   ],
-  "registry": "public/generated-mfe-manifests.json",
+  "registry": "public/generated-packages.json",
   "services": [
     {
       "name": "AccountsApiService",

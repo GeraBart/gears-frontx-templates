@@ -9,7 +9,7 @@
  *
  * That is the order this file can observe: the application-layer derived
  * schemas (theme, language, extension_screen) before the framework
- * `screenDomain` and before any manifest-declared domain that references
+ * `screenDomain` and before any record-declared domain that references
  * them. It cannot observe where the manifest goes. A domain does not
  * reference the manifest, and the real validator does not resolve an
  * entry's `manifest` reference (an `mf_manifest.v1~*` pattern) to a
@@ -34,7 +34,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GtsPlugin, FRONTX_ACTION_UNMOUNT_EXT } from '@gears-frontx/gts-plugin';
-import type { ExtensionDomain, MfManifest } from '@gears-frontx/react/mfe';
+import type { ExtensionDomain } from '@gears-frontx/react/mfe';
 import {
   themeSchema,
   languageCodeSchema,
@@ -75,21 +75,6 @@ const WIDGETS_DOMAIN = {
 } as unknown as ExtensionDomain;
 
 /**
- * Shaped to satisfy the real `mf_manifest.v1~` GTS schema (required:
- * id/exposes/metaData/units/lists, with metaData itself requiring
- * publicPath). `demo-mfe/mfe.json` is only the authoring form;
- * `scripts/generate-mfe-manifests.ts` enriches it to this shape before the
- * runtime ever registers it, and the schema validates the enriched shape.
- */
-const MANIFEST: MfManifest = {
-  id: 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1',
-  metaData: {
-    publicPath: 'http://localhost:3001/assets/',
-  },
-  shared: [],
-} as unknown as MfManifest;
-
-/**
  * A minimal registry double whose `typeSystem` is a REAL, freshly-constructed
  * `GtsPlugin` with a private store — every `register`/`registerSchema` call
  * below runs the real validator.
@@ -119,14 +104,14 @@ function buildRealTypeSystemRegistry() {
   };
 }
 
-/** Serves `domains` as the one fetched manifest's domain declarations. */
+/** Serves `domains` as the one fetched package record's domain declarations. */
 function stubManifestFetch(domains: readonly ExtensionDomain[]): void {
   vi.stubGlobal(
     'fetch',
     vi.fn().mockResolvedValue({
       ok: true,
       json: async () => [
-        { manifest: MANIFEST, domains, entries: [], extensions: [], schemas: [] },
+        { manifestUrl: 'mfe/demo-mfe/mfe-manifest.json', domains, entries: [], extensions: [], schemas: [] },
       ],
     }),
   );
@@ -147,10 +132,10 @@ describe('bootstrapWidgetsRuntime — GTS registration order (RM-LIVE1)', () => 
     await expect(bootstrapWidgetsRuntime(app)).resolves.toBe(WIDGETS_DOMAIN);
   });
 
-  it('registers the derived schemas before a manifest-declared domain that references them', async () => {
+  it('registers the derived schemas before a record-declared domain that references them', async () => {
     const registry = buildRealTypeSystemRegistry();
     // The widgets domain as `mfe.json` declares it references no schema, so
-    // this variant gives it the theme and language properties a manifest
+    // this variant gives it the theme and language properties a package record's
     // domain may declare. Registered ahead of the derived schemas, it would
     // be refused with "Referenced entity ... not found".
     const referencingDomain = {

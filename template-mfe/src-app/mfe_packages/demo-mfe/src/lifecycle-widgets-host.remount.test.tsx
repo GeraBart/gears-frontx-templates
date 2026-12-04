@@ -61,7 +61,6 @@ import {
   type ExtensionDomain,
   type MfeEntryLifecycle,
   type MfeEntryMF,
-  type MfManifest,
   type MfeRegistry,
 } from '@gears-frontx/react/mfe';
 import { bootstrapWidgetsRuntime, widgetsHostApp } from './lifecycle-widgets-host';
@@ -136,29 +135,6 @@ async function loadTestLifecycle(_entry: MfeEntryMF, extensionId: string): Promi
   };
 }
 
-function buildManifest(id: string, name: string): MfManifest {
-  return {
-    id,
-    metaData: {
-      publicPath: `http://localhost:0/${name}/assets/`,
-    },
-    shared: [],
-  } as unknown as MfManifest;
-}
-
-const DEMO_MANIFEST = buildManifest(
-  'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.demo.mfe.manifest.v1',
-  'demo-mfe',
-);
-const FIXTURE_A_MANIFEST = buildManifest(
-  'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.widgets.fixture_a.manifest.v1',
-  'widgets-fixture-a',
-);
-const FIXTURE_B_MANIFEST = buildManifest(
-  'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.widgets.fixture_b.manifest.v1',
-  'widgets-fixture-b',
-);
-
 /** Copied verbatim (field-for-field) from `demo-mfe/mfe.json`'s own `domains[0]` — the same real fixture `lifecycle-widgets-host.gts-order.test.ts` uses, for the same reason. */
 const WIDGETS_DOMAIN: ExtensionDomain = {
   id: WIDGETS_DOMAIN_ID,
@@ -209,9 +185,9 @@ function fakeManifestResponse() {
   return {
     ok: true,
     json: async () => [
-      { manifest: DEMO_MANIFEST, domains: [WIDGETS_DOMAIN], entries: [], extensions: [], schemas: [] },
+      { manifestUrl: 'mfe/demo-mfe/mfe-manifest.json', domains: [WIDGETS_DOMAIN], entries: [], extensions: [], schemas: [] },
       {
-        manifest: FIXTURE_A_MANIFEST,
+        manifestUrl: 'mfe/widgets-fixture-a/mfe-manifest.json',
         domains: [],
         entries: [FIXTURE_A_ENTRY],
         extensions: [
@@ -221,7 +197,7 @@ function fakeManifestResponse() {
         schemas: [],
       },
       {
-        manifest: FIXTURE_B_MANIFEST,
+        manifestUrl: 'mfe/widgets-fixture-b/mfe-manifest.json',
         domains: [],
         entries: [FIXTURE_B_ENTRY],
         extensions: [extension(GAMMA_ID, FIXTURE_B_ENTRY.id, 'widget-b')],
