@@ -43,7 +43,7 @@ node "$S/scripts/survey-app.mjs" --project . --out ".frontx/proposals/<page-id>/
 
 It prints a short list (`--json` prints only the JSON instead); `--out` refuses to write through a symbolic link:
 
-- the screens the app shows: registered in `public/generated-mfe-manifests.json`, in menu order, with route, label, source folder and the kit components each imports. Template examples, blank scaffolds and unregistered packages are listed apart as "not shown": never draw them;
+- the screens the app shows: registered in `public/generated-packages.json`, in menu order, with route, label, source folder and the kit components each imports. Template examples, blank scaffolds and unregistered packages are listed apart as "not shown": never draw them;
 - the chrome: side menu or top header, where the header links sit, how the active link is marked (underline, pill or filled), the brand mark (the app's own logo, cleaned and ready to inline, which `brandHtml` carries with the app name, or the square or initials with the reason), and the phone header (a second row of links or a menu button), each with the file it was read from;
 - the drawing kit classes for the window, the navigation, the phone header and the brand (`variants`);
 - the look: every `--d-*` value with its source file, read in the order the app uses it (the shown screens' CSS Modules, the shell's header and menu styles, the active theme, the kit last), desktop pixel sizes already scaled to the drawing window by the scale rule (`references/drawing-kit.md`), the real value beside each scaled one, and where the app's own value beats the kit's;

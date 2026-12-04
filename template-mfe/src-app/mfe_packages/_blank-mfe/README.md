@@ -122,8 +122,10 @@ root `package.json` globs `src-app/mfe_packages/*` as workspaces, and the
 shell's dev orchestrator discovers every package under that directory and
 reads its port from the package's own `preview` script. A copied directory is
 picked up by both as soon as it exists. Once the flag is dropped, the shell registers the package's
-`mfe.json` declarations through its manifest pipeline
-(`npm run generate:mfe-manifests`, which `dev:all` runs); no shell code names
+`mfe.json` declarations through its package list
+(`npm run packages:publish`, which `dev:all` runs; its record in
+`generated-packages.json` carries a `manifestUrl`, and the MFE's manifest is
+fetched only when the entry's package has no registered manifest, on a mount or on `load_ext`); no shell code names
 the package.
 
 ## Project Structure

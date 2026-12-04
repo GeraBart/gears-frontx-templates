@@ -15,7 +15,7 @@ Authoritative files:
 - `src-app/app/layout/menuIcons.ts` - the bundled menu icons: fetch of
   `public/generated-menu-icons.json`, registration with
   `@iconify/react/offline`, the unknown-icon dev warning
-- `src-app/app/mfe/bootstrap.ts` - manifest ingestion, after the domains the
+- `src-app/app/mfe/bootstrap.ts` - package-record ingestion from `generated-packages.json`, after the domains the
   host implements are registered
 - `src-app/app/mfe/menuLabels.ts` - loads each MFE's label dictionary for the
   current language and maps extension ids to menu labels
@@ -32,7 +32,7 @@ Authoritative files:
 - `src/gts/schemas/extension_screen.v1.json` — the derived screen extension type
 - `src/gts/instances/domains/screen.v1.json` -
   the screen domain instance
-- `scripts/generate-mfe-manifests.ts`, `scripts/generate-menu-icons.ts` and the
+- the `packages:publish` command, `scripts/generate-menu-icons.ts` and the
   MFE-side `vitePluginMfeGts()` (`@gears-frontx/vite-plugin-mfe-gts`) — the
   build-time pipeline
 
@@ -42,7 +42,7 @@ Authoritative files:
 `mfeRegistry.getExtensionsForDomain(FRONTX_SCREEN_DOMAIN)` returns, sorted by
 `presentation.order` (a missing `order` defaults to `999`, i.e. last). The list
 is read once, after bootstrap. The active item carries `aria-current="page"`.
-For the current language, the menu loads each MFE's declared `labelDictionaries` file and uses its screen extension labels for text and tooltip. It falls back to the required `presentation.label` when no dictionary label is available.
+For the current language, the menu loads each MFE's dictionary and uses its screen extension labels for text and tooltip. The package list (`generated-packages.json`) lists each dictionary as `{ language, url }` with an explicit address written by the list writer (production `mfe/<package>/<file>` relative to the boot file, dev the absolute preview-server address); the shell resolves `url` against the boot file URL and loads only the current language's dictionary. A dictionary is never resolved from an MFE's location, manifest or `publicPath`. The menu falls back to the required `presentation.label` when no dictionary label is available.
 
 A click does **not** navigate. It dispatches a mount action:
 
@@ -122,19 +122,23 @@ screen does (`demo-mfe`, `src/screens/settings/SettingsScreen.tsx`).
 src-app/mfe_packages/<pkg>/mfe.json        # hand-written; source of truth
   → <pkg>/dist/mfe-manifest.json           # build: vitePluginMfeGts() merges mfe.json
                                            #   with Module Federation's mf-manifest.json
-  → public/generated-mfe-manifests.json    # npm run generate:mfe-manifests aggregates all MFEs
-  → fetch('/generated-mfe-manifests.json') # runtime: bootstrap.ts
+  → generated-packages.json                # npm run packages:publish: one record per package,
+                                           #   with manifestUrl and no manifest
+  → mfe/<pkg>/mfe-manifest.json            # packages:publish: the bare manifest, served at manifestUrl
+  → fetch('generated-packages.json')       # runtime: bootstrap.ts, relative to the page
   → GTS registration (see order below)
   → Menu.tsx reads the registry
+  → manifest fetched from manifestUrl      # only when the entry's package has no registered manifest: on a mount or on load_ext
 ```
 
-Menu icons ride the same command: `npm run generate:mfe-manifests` also writes
-`public/generated-menu-icons.json`, one Iconify collection per prefix holding
+Menu icons come from a separate script: `npm run generate:menu-icons` writes
+`public/generated-menu-icons.json` (`build`, `dev` and `dev:all` run it before
+`vite build` / `vite`; `packages:publish` does not), one Iconify collection per prefix holding
 the `presentation.icon` names the packages declare (plus the parents an alias
 chains through, so the alias still resolves offline), read from the
 installed `@iconify-json/<prefix>` packages (a new prefix needs that package as
 a shell devDependency). At run time bootstrap starts the icons fetch beside the
-aggregate fetch, and `Menu.tsx` renders icons from those registered
+package-list fetch, and `Menu.tsx` renders icons from those registered
 collections through `@iconify/react/offline`: an icon the build did not see
 renders no icon and one dev console warning, and no icon is ever fetched from
 an external host.
@@ -144,14 +148,21 @@ browser the declarations live in one static JSON file served as a public
 asset. A deployment that sources declarations elsewhere (e.g. a type
 registry service) replaces exactly that link: `bootstrap.ts` needs a different
 URL returning the same shape, and nothing downstream changes. That shape, per
-package (`MfeManifestConfig` in `bootstrap.ts`):
+MFE package record:
 
 ```ts
-{ manifest, entries, extensions?, domains?, schemas?, labelDictionaries? }
+{ domains, entries, extensions, schemas, labelDictionaries: [{ language, url }], manifestUrl }
 ```
 
-`domains` is present only when the package itself owns an extension domain;
-`extensions` is optional because a package may declare only loadable entries.
+A record carries no manifest. `manifestUrl` is explicit: in dev and prod
+`mfe/<package>/mfe-manifest.json`, relative to the boot file; the shell has no
+address in code and derives no path by convention. The file served there is the
+bare manifest (`id`, `metaData{publicPath, sharedBase}`, `exposes`, `units`,
+`lists`; no wrapper keys), written by `packages:publish` with the corrected
+`publicPath` (dev: the MFE's preview-server address; prod: `mfe/<package>/`).
+
+`domains` lists only the extension domains the package itself owns;
+`extensions` may be empty because a package may declare only loadable entries.
 
 ## Registration order and ownership
 
@@ -178,19 +189,19 @@ renders one.
    step: the modal extension type (`extension_modal.v1.json`), the `sign_in`
    action schema, then the domain with `OptionalMountStrategy`. The walk
    decides per extension whether this host admits it by checking which domains
-   are registered, so this step comes before the manifests are walked.
+   are registered, so this step comes before the records are walked.
 3. Broadcast initial shared properties (`theme`, `language`).
-4. Fetch the manifest aggregate. An empty aggregate ends the bootstrap here
-   with a warning.
-5. Walk the aggregate in three passes, each over **every** package, so a
-   reference to a type, a manifest, a domain or an entry does not depend on
-   package order in the aggregate (a lifecycle hook's action `target` aside,
+4. Fetch the boot file `generated-packages.json`. An empty list ends the
+   bootstrap here with a warning.
+5. Walk the records in three passes, each over **every** package alike, so a
+   reference to a type, a domain or an entry does not depend on package order
+   in the list (a lifecycle hook's action `target` aside,
    see pass 3 below):
    1. **Schemas.** Every schema with an `$id` that a package ships (its
       action types and any derived extension or domain type) goes to
       `registerSchema`, which resolves no reference and keeps the first
       definition of an id.
-   2. **Entities.** Per package: `manifest`, then `domains`, then `entries`,
+   2. **Entities.** Per package: `domains`, then `entries`,
       each through `register()`, which validates the instance against its
       type and checks every type and instance it references.
    3. **Extensions.** Per package, every extension in declared order (see
@@ -201,14 +212,35 @@ renders one.
       checked when its domain or extension registers, so it must be itself
       or an instance registered before it (a host domain from step 2
       included): a domain's hook can target itself or a domain registered
-      before it, never an extension the manifests declare, since every
+      before it, never an extension the records declare, since every
       domain registers before any extension. No template declares such a
       reference or a lifecycle hook.
-6. Hand all packages to the menu labels:
-   `menuLabels.configure(manifests, aggregateUrl, registry.typeSystem)`. The
-   menu then loads the current language's dictionaries on its own.
+6. Hand all records to the menu labels:
+   `menuLabels.configure(records, bootFileUrl, registry.typeSystem)`. The menu
+   then loads the current language's dictionaries on its own, each `url`
+   resolved against the boot file URL.
 
-Every failure in the walk is thrown: a failed manifest fetch, an instance
+No manifest is registered at boot and none is prefetched: a manifest is
+downloaded only when the entry's package has no registered manifest, on a mount or on `load_ext`, both of
+which go through the same path (`LoadExtHandler`, then
+`DefaultMountManager.loadExtension`, then the handler load), so a mount after
+`load_ext` requests nothing more. The handler calls the shell's
+`provideManifest(entryId)`, which finds the record whose `entries` include the
+entry (an unknown entry rejects with no request), starts the fetch of
+`manifestUrl` synchronously with priority `high` and cache `no-cache`, shares
+one in-flight fetch per package among concurrent entries, and keeps no copy. A
+network error, a non-2xx response or invalid JSON rejects with a message naming
+the package and the address and drops the in-flight fetch so the next mount or
+`load_ext` fetches again; the shell has no retry and no timeout (the runtime's
+per-load timeout bounds it), and no manifest id check. Release recovery keeps
+the boot file text and each handed-over manifest's text keyed by `manifestUrl`;
+after a terminal screen load failure it refetches (`no-cache`) the boot file and
+that screen's package manifest, and either differing means a new release (when
+the manifest was never obtained only the boot file is compared). The demo-mfe
+lifecycle-widgets-host keeps its own `provideManifest` with the same rules and
+no release recovery.
+
+Every failure in the walk is thrown: a failed boot file fetch, an instance
 that does not match its type, or a reference to a type or instance that is
 not registered. The bootstrap stops at the first one, nothing after it is
 registered, and `MfeScreenContainer` shows the `LoadFailed` state.
@@ -232,7 +264,7 @@ Both ways need the target domain on the type system. An extension whose
 domain no package declares and no host registration made is disabled
 like any other rejected extension, whether the domain would be this host's
 or another runtime's, and the shell boots without it: a domain
-registered after the walk admits none of the extensions the manifests
+registered after the walk admits none of the extensions the records
 declare for it.
 
 ## The type contract
@@ -248,7 +280,7 @@ type's fields:
 
 | Field | Required | Meaning |
 |---|---|---|
-| `label` | yes | fallback menu item text; the MFE's label dictionary for the current language overrides it (`labelDictionaries`, see `mfe-package-contract`) |
+| `label` | yes | fallback menu item text; the MFE's label dictionary for the current language overrides it (the record's `labelDictionaries`, see `mfe-package-contract`) |
 | `route` (top level, beside `id`/`domain`/`entry`) | yes | route value the FrontX router finds the extension by |
 | `icon` | no | Iconify icon name (e.g. `lucide:user`) |
 | `order` | no | sort key, lower = earlier; missing = `999` |

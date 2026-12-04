@@ -7,7 +7,7 @@ each step names the concrete command or file template-mfe ships.
 ## Preconditions
 
 - An applied `template-shell` is already in the project (root `package.json`,
-  `src-app/app/`, build/test/manifest pipeline) — `template-mfe` adds MFE packages
+  `src-app/app/`, build/test/package-list pipeline) — `template-mfe` adds MFE packages
   into that shell and does not scaffold a repository on its own.
 - The screenset/screen the new MFE will contribute to is already decided.
 
@@ -35,7 +35,7 @@ each step names the concrete command or file template-mfe ships.
    and `package '@gears-frontx/blank-mfe' has conflicts in the following paths`,
    so no npm command at the project root runs between the copy and the rename.
    `"templateExample": true` is what keeps the scaffold out of the running
-   application: a package carrying it is left out by manifest generation, by
+   application: a package carrying it is left out by the package-list writer (`packages:publish`), by
    `dev:all`, and by `type-check:mfe`, and its screen never reaches the menu.
 
 3. **Edit package metadata**
@@ -119,13 +119,21 @@ each step names the concrete command or file template-mfe ships.
    rename (step 2) and the install (step 4) are complete before it runs, so it
    cannot overlap a copy.
 
-8. **Regenerate manifests**
+8. **Publish the package list**
    ```bash
    npm run build:mfes
-   npm run generate:mfe-manifests
+   npm run packages:publish
    ```
+   Without `--dist` this is the dev mode: it writes `public/generated-packages.json`
+   (one record per MFE package, with a `manifestUrl` and no manifest) and each
+   package's bare manifest to `public/mfe/<package>/mfe-manifest.json`, with
+   `publicPath` the MFE's preview address; `dev` and `dev:all` run it after the MFE
+   builds, so restart them to pick up a rebuilt MFE. To add the MFE to an
+   already-built shell, run `npm run packages:publish -- --dist <shell dist>`
+   instead; no shell rebuild is required. The shell fetches the MFE's manifest
+   only when the entry's package has no registered manifest, on a mount or on `load_ext`.
    While iterating after this first full pass, rebuild only the changed MFE
-   (`npm run build --workspace=<package-name>`) before regenerating manifests;
+   (`npm run build --workspace=<package-name>`) before publishing again;
    `build:mfes` rebuilds every MFE and belongs in the final gate.
 
 9. **Validate**
@@ -161,7 +169,7 @@ each step names the concrete command or file template-mfe ships.
 ## Rollback
 
 If the addition is abandoned before being committed: delete
-`src-app/mfe_packages/{screenset}-mfe/`, re-run `npm run generate:mfe-manifests` to
-drop it from `public/generated-mfe-manifests.json`, revert any workspace/script
+`src-app/mfe_packages/{screenset}-mfe/`, re-run `npm run packages:publish` to
+drop it from `public/generated-packages.json`, revert any workspace/script
 edits made in step 3, and run `npm install` again so `package-lock.json` drops
 the entry the step 4 install recorded.

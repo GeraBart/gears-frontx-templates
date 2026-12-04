@@ -26,7 +26,7 @@ working starting point; what you build on top is yours.
   [`frontx-template-mfe`](../template-mfe/README.md)) — `demo-mfe` (Hello World,
   Profile, Current Theme, UIKit Elements, Widgets Host), a minimal `_blank-mfe`
   to copy from, and two widget fixtures. A shell-only seed has zero MFEs; the
-  host, build, and manifest pipeline all work with none present. These ship to be
+  host, build, and package-list pipeline all work with none present. These ship to be
   read and copied and stay out of your running app; `src-app/mfe_packages/README.md`
   says how, and how to run them anyway.
 - **Solution packages** (`packages/`) — `react`, `framework`, `state`, `i18n`,
@@ -115,15 +115,17 @@ npm run dev:all
 #    Host:  http://localhost:5173
 ```
 
-A shell-only seed has no MFEs yet, so `dev:all` just runs the host, and
-`generate:mfe-manifests` writes an empty manifest set — both expected, not
+A shell-only seed has no MFEs yet, so `dev:all` just runs the host (it runs
+`packages:publish` after the MFE builds; restart `dev` or `dev:all` to pick up a
+rebuilt MFE), and
+`generated-packages.json` lists no packages — both expected, not
 errors. Add MFE packages with `frontx add frontx-template-mfe` (see
 [`template-mfe`](../template-mfe/README.md)), then run `npm install` again —
 `add` changes what the workspace glob matches, so the lock must be
 regenerated — before their preview ports (`:3001` demo, `:3099` blank,
 `:3201`/`:3202` widget fixtures) come up alongside the host. Each preview
 server runs on exactly the port its package declares, because the dev manifest
-points the host there: when two packages declare the same port or a declared
+`publicPath` points the host there: when two packages declare the same port or a declared
 port is taken, `dev:all` stops before building any screen package and names the
 port and the packages.
 
@@ -141,15 +143,15 @@ my-app/
 │   ├── app/                 # Shell: App, providers, wiring
 │   │   ├── components/ui/   # App-owned UI primitives (shadcn)
 │   │   ├── layout/          # CoreLayout: menu, header, footer, screen slot
-│   │   ├── mfe/             # MFE bootstrap + generated manifests
+│   │   ├── mfe/             # MFE bootstrap (reads generated-packages.json)
 │   │   ├── themes/          # Themes over the ui-kit palette
 │   │   ├── font.css         # Registers the kit's Inter face
 │   │   └── globals.css      # Base reset and global styles
 │   └── mfe_packages/        # Microfrontends (empty until `frontx add frontx-template-mfe`)
 ├── src/                     # Shared solution lib (api, build, gts)
 ├── packages/                # Solution packages: react, framework, state, i18n, studio, auth
-├── public/                  # Static assets + generated-mfe-manifests.json
-├── scripts/                 # dev-all, build-mfes, manifest generation, dist layout
+├── public/                  # Static assets + generated-packages.json (dev), generated-menu-icons.json
+├── scripts/                 # dev-all, build-mfes, packages:publish, menu icons
 ├── vite.config.ts           # Host Vite config (`vitePluginShell`)
 └── .frontx/                 # Template provenance (managed by the frontx CLI)
 ```
@@ -163,8 +165,8 @@ my-app/
 | `npm run build` | Production build: the shell and every screen in `dist/`, deployable as one folder (see [Deploying the build](#deploying-the-build)) |
 | `npm run build:packages` | Build the solution workspace packages |
 | `npm run build:mfes` | Build all microfrontend packages |
-| `npm run generate:mfe-manifests` | Regenerate the host's MFE manifest index; the same run rewrites the bundled menu icons (`public/generated-menu-icons.json`) |
-| `npm run layout:dist` | Copy the built screens into `dist/mfe/` and address them relative to `dist/` (the last step of `build`) |
+| `npm run packages:publish -- --dist <shell dist>` | Add or update MFE packages in an already-built shell `dist/` with no shell rebuild (see [Deploying the build](#deploying-the-build)); without `--dist` it writes the dev package list; `build`, `dev` and `dev:all` run it |
+| `npm run generate:menu-icons` | Write the bundled menu icons (`public/generated-menu-icons.json`); `build`, `dev` and `dev:all` run it before `vite build` / `vite` |
 | `npm run publish:release` | Lay a new release over the published folder without deleting the earlier ones (see [Publishing a release](#publishing-a-release)) |
 | `npm run publish:prune` | Delete, by age, the files only superseded releases carry (see [Publishing a release](#publishing-a-release)) |
 | `npm run preview` | Preview a production build |
@@ -185,27 +187,73 @@ dist/
 ├── index.html                    # the shell, with its import map and boot preloads
 ├── assets/                       # the shell's modules and styles, hashed names
 ├── shared/                       # the shell's shared units: <package>@<version>/<name>.<content hash>.js
-├── generated-mfe-manifests.json  # every screen, addressed as mfe/<package>/
+├── generated-packages.json       # one record per MFE package, each with a manifestUrl and no manifest
 └── mfe/<package>/                # one folder per screen package
     ├── remoteEntry.js
     ├── mf-manifest.json
+    ├── mfe-manifest.json         # the package's bare manifest, publicPath mfe/<package>/
     ├── assets/                   # hashed names
     ├── labels/                   # optional per-language menu labels
     └── shared/                   # the screen's shared units, content hash in the name
 ```
 
-A screen package's preview page, type bundles, build statistics and enriched
-`mfe-manifest.json` stay out of `dist/`. The shell is built with base `./`, reads
-`generated-mfe-manifests.json` from its own folder, and the MFE loader resolves
-each screen's `mfe/<package>/` against the shell's page, which is served from
-that same folder; nothing in the shell or the manifest names a domain or a
-path. Copy `dist/` to any static host, at the root of a domain or under a
-sub-path (`https://example.com/apps/console/`); no build-time URL is needed. The
-dev manifest in `public/` keeps the preview-server addresses. A screen package
-that writes addresses into its own files (a CSS `url()` to an image or font, an
+A screen package's preview page, type bundles and build statistics stay out of
+`dist/`. The shell is built with base `./`, reads `generated-packages.json` from
+its own folder, and resolves each record's `manifestUrl` and each menu-label
+dictionary `url` against that file; the MFE loader resolves each screen's
+`mfe/<package>/` against the shell's page, which is served from that same
+folder; nothing in the shell or the manifest names a domain or a path. Copy
+`dist/` to any static host, at the root of a domain or under a sub-path
+(`https://example.com/apps/console/`); no build-time URL is needed. The dev
+package list and dev manifests in `public/` keep the preview-server addresses.
+A screen package that writes addresses into its own files (a CSS `url()` to an image or font, an
 imported asset URL) builds them against its own Vite `base`, so such a package
 sets `base: './'` in its `vite.config.ts`; the `template-mfe` packages write
 none.
+
+**What the package list carries.** `generated-packages.json` is the shell's boot
+file: one record per MFE package, with `domains`, `entries`, `extensions`,
+`schemas`, `labelDictionaries` (`[{ language, url }]`) and `manifestUrl`, and no
+manifest. `manifestUrl` is explicit in each record: in dev and in production
+`mfe/<package>/mfe-manifest.json`, relative to the boot file; the shell has no
+address in code and derives no path by convention. The file served there is the
+bare manifest (`id`, `metaData` with `publicPath` and `sharedBase`, `exposes`,
+`units`, `lists`; no wrapper keys), written with the corrected
+`metaData.publicPath`: in `dist/` it is `mfe/<package>/`; in the dev `public/` it
+is the MFE's preview-server address. A menu-label dictionary is never resolved
+from an MFE's location, manifest or `publicPath`: each dictionary is listed as
+`{ language, url }` with an explicit address written next to the package list
+(production `mfe/<package>/<file>` relative to the boot file, dev the absolute
+preview-server address), the shell resolves `url` against the boot file URL and
+loads only the current language's dictionary, and a screen shows
+`presentation.label` until it arrives or where the MFE ships none for that
+language.
+
+**On-demand manifests.** The shell registers domains, entries, extensions,
+schemas and label dictionaries at boot for every package alike; it registers no
+manifest at boot and prefetches none. A manifest is downloaded only when the entry's
+package has no registered manifest, on a mount or on `load_ext`; nothing about an MFE is
+downloaded or prepared before that. `provideManifest(entryId)` finds the record
+whose `entries` include the entry (an unknown entry rejects with no request),
+starts the fetch of `manifestUrl` inside the call with priority `high` and cache
+`no-cache`, shares one in-flight fetch per package among concurrent entries, and
+keeps no copy after handing the manifest over. There is no manifest id check.
+
+**Adding an MFE to a built shell.** Run the standalone command against the
+already-built shell `dist/`; no shell rebuild is required:
+
+```bash
+npm run packages:publish -- --dist <shell dist>
+```
+
+It copies or updates the MFE packages under `mfe/<package>/`, writes each
+package's corrected bare manifest to `mfe/<package>/mfe-manifest.json` and writes
+`generated-packages.json` into that `dist/`. The shell build calls the same
+command. Without `--dist` it is the dev mode: it writes
+`public/generated-packages.json` and `public/mfe/<package>/mfe-manifest.json`
+(`publicPath` = the preview address), and `dev` and `dev:all` run it after the MFE
+builds; restart them to pick up a rebuilt MFE. Menu icons come from the separate
+`generate:menu-icons` script, not from `packages:publish`.
 
 **Links and reloads.** Open the shell at its folder address with the trailing
 slash (`/apps/console/`). Without the slash the page resolves its relative
@@ -229,7 +277,7 @@ declares and computes none, so an unknown path there must return 404, never
 | Files | `Cache-Control` |
 |-------|-----------------|
 | `assets/*` and `mfe/*/assets/*`, and the files under `shared/` and `mfe/*/shared/` whose name ends in a content hash (`<name>.<64 hex characters>.js`) | `public, max-age=31536000, immutable` |
-| everything else: `index.html`, `generated-mfe-manifests.json`, `mfe/*/remoteEntry.js`, `mfe/*/mf-manifest.json`, a file under `shared/` or `mfe/*/shared/` without a hash in its name, files copied from a `public/` folder | `no-cache` (revalidate on every request) |
+| everything else: `index.html`, `generated-packages.json`, `mfe/*/mfe-manifest.json`, `mfe/*/remoteEntry.js`, `mfe/*/mf-manifest.json`, a file under `shared/` or `mfe/*/shared/` without a hash in its name, files copied from a `public/` folder | `no-cache` (revalidate on every request) |
 
 A file without a hash in its name changes content under the same name on every
 release, so a long cache on it would keep serving the previous release. Keep
@@ -262,8 +310,8 @@ npm run publish:prune -- --to <published folder>
 nothing: the earlier releases' files stay reachable, and the files are written
 in an order that keeps a reader from seeing a pointer before its target - the
 hashed files first, then the other fixed-name files, then every
-`mf-manifest.json` (each names its own `remoteEntry.js`), then the manifest
-aggregate, and the page (`index.html`) last. `publish:prune` is a separate
+`mf-manifest.json` (each names its own `remoteEntry.js`), then every
+`mfe-manifest.json`, then the package list, and the page (`index.html`) last. `publish:prune` is a separate
 step: it deletes, by age, the files that
 belong only to releases superseded at least 14 days ago by default
 (`--keep-days` changes the window), and only when a file's bytes are still the
@@ -299,7 +347,7 @@ record knows about.
 **Cache headers.** The table above stays the same for a published folder:
 content-hashed files (`assets/`, `shared/`, and the same folders under
 `mfe/<name>/`) may be cached for a year as `immutable`; `index.html` and
-`generated-mfe-manifests.json` must be revalidated on every request
+`generated-packages.json` must be revalidated on every request
 (`Cache-Control: no-cache`); a missing file must answer 404, never the page,
 and a 404 must not be cached. The headers do not replace keeping the earlier
 files: revalidating a file the prune or a full upload has removed still fails.
@@ -314,7 +362,7 @@ published folder has a fixed owner and group, restore them afterwards:
 `chown -R <owner>:<group> <published folder>`.
 
 **Post-deploy check.** After the upload, check that the page (`index.html`)
-and the list (`generated-mfe-manifests.json`) answer 200 with
+and the list (`generated-packages.json`) answer 200 with
 `Cache-Control: no-cache`, and that one hashed file of the previous release
 still answers 200.
 
@@ -326,27 +374,32 @@ HTTP/1.1 queues requests per connection, so boot is slower.
 error state with a Retry in its place, and navigation and the other screens
 keep working. Retry repeats the navigation that failed with its own history
 intent: a failed menu click still adds its history entry, a screen the address
-opened is mounted without writing one. A manifest that fails to load shows the
-same state, and its Retry reloads the page.
+opened is mounted without writing one. A manifest that fails to load (network
+error, non-2xx response or invalid JSON) shows the same state; its message names
+the package and the address, the shell retries nothing by itself, and the next
+mount or `load_ext` fetches the manifest again.
 
 A screen that reads the shell's own files by an absolute address (the
-`demo-mfe` widgets host fetches `/generated-mfe-manifests.json`) works only at
+`demo-mfe` widgets host fetches `/generated-packages.json`) works only at
 the root of a domain until screens can learn the shell's address.
 
 ### When a screen fails after a release
 
-A tab opened before a release keeps the screen list it fetched at boot. When
+A tab opened before a release keeps the package list it fetched at boot, and
+the text of each manifest it was handed. When
 the published folder is replaced (the earlier files are gone), the next screen
 that tab opens asks for files the new release renamed, and shows "This screen
 could not be loaded" with Retry; Retry cannot help, because it repeats the
 same request against the list still in memory. Once that failure is settled
-(`releaseRecovery.ts`), the shell fetches the list once more: when the
-published list has changed, the tab reloads itself once, straight onto the
+(`releaseRecovery.ts`), the shell fetches, with `no-cache`, the package list and
+that screen's package manifest once more: when either differs from the kept
+text, it is a new release and the tab reloads itself once, straight onto the
 screen the visitor asked for (`?screen=<token>`); the latch the reload writes
 (`sessionStorage`, one record per site base, never cleared) keeps every later
 detection in the same tab on the card, so a tab reloads by itself at most
-once. When the list is unchanged, or the request fails or times out (5 s),
-today's card stays as it is.
+once. When the manifest was never obtained, only the package list is compared.
+When both are unchanged, or the request fails or times out (5 s), today's card
+stays as it is.
 
 The self-reload is one field of the shell's release-recovery configuration
 (`releaseRecoveryConfig`, next to `bootstrap.ts`), with two values:
@@ -381,7 +434,8 @@ The limits: the recovery runs after a failure, it does not keep an old tab
 working - keeping the earlier release's files does (see
 [Publishing a release](#publishing-a-release)). A blank page from a stored
 page is not covered by it (a page that never boots cannot run it), and
-neither is the nested widgets host, which loads its own list.
+neither is the nested widgets host: the `demo-mfe` lifecycle-widgets-host keeps
+its own `provideManifest` with the same rules and has no release recovery.
 
 ### When the shell itself does not boot
 
@@ -454,7 +508,11 @@ vitePluginShell({ include: [] });
 declares lifecycle hooks, and the `init` stage runs when the shell registers the
 extension. An `init` actions chain that runs `load_ext` with an extension as the
 subject (itself, or another extension) loads that extension and its shared
-files before anyone opens it, so the first open finds them in the cache. An
+files before anyone opens it, so the first open finds them in the cache. It
+follows the same path as a mount (`LoadExtHandler`, then
+`DefaultMountManager.loadExtension`, then the handler load): the first one to
+need a package's manifest downloads it, and a mount after `load_ext` requests
+nothing more. An
 `init` chain that runs `mount_ext` on itself mounts the extension at startup.
 
 ```json

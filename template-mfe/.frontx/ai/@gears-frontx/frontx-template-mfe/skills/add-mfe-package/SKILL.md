@@ -1,6 +1,6 @@
 ---
 name: frontx-template-mfe-add-mfe-package
-description: "Scaffold a new microfrontend (MFE) package inside template-mfe — copy the _blank-mfe reference scaffold, assign a port and GTS identifiers that conform to this bundle's naming scheme, and register it with the shell's manifest pipeline."
+description: "Scaffold a new microfrontend (MFE) package inside template-mfe — copy the _blank-mfe reference scaffold, assign a port and GTS identifiers that conform to this bundle's naming scheme, and register it with the shell's package-list pipeline."
 ---
 
 # Add an MFE Package (template-mfe)
@@ -8,12 +8,12 @@ description: "Scaffold a new microfrontend (MFE) package inside template-mfe —
 **Seeing it first:** when the design guardrails template is installed (check for `.frontx/ai/*/*/skills/frontx-design-proposal/`), its `frontx-design-proposal` skill decides first, by the rule its SKILL.md names, whether a new page is drawn before it is built: at once when the person asked to see the page or options first; otherwise offered once, in one short line in the person's language, when they have neither seen nor described its look. The offer ends the agent's turn: nothing is built in that turn. A reply that declines it, asks to build at once or ignores the offer means build now, with no second ask. When there is a record, the frontx-design-proposal skill's `build.md` in its `references/` ("Find the record") reads it first and is the authority: a record that is `awaiting selection` or `replaced` is never built from.
 
 This skill is specific to **template-mfe**. It relies on template-mfe's concrete
-scaffold (`src-app/mfe_packages/_blank-mfe/`) and manifest pipeline
-(`scripts/generate-mfe-manifests.ts`, `public/generated-mfe-manifests.json`) — none of
+scaffold (`src-app/mfe_packages/_blank-mfe/`) and package-list pipeline
+(`packages:publish`, `generated-packages.json`) — none of
 which is base-kit (F15) content, which stays solution-agnostic.
 
 **Precondition:** requires an applied `template-shell` (root `package.json`,
-`src-app/app/`, and the build/test/manifest pipeline) already in the project —
+`src-app/app/`, and the build/test/package-list pipeline) already in the project —
 `template-mfe` only adds MFE packages into that shell; it does not scaffold a
 repository standalone.
 
@@ -42,15 +42,17 @@ opens from the menu.
 - An `mfe.json` manifest describing the MFE's Module Federation `manifest`, its
   `entries[]` (exposed modules + required shared properties), and its `extensions[]`
   (domain + presentation metadata for the screen it contributes).
-- `npm run generate:mfe-manifests` (`scripts/generate-mfe-manifests.ts`), which reads
-  every MFE package's built manifest and aggregates them into
-  `public/generated-mfe-manifests.json` — the file every FrontX app instance (host or
-  nested) reads at runtime to discover MFEs.
+- `npm run packages:publish`, which reads every MFE package's built manifest and
+  writes `generated-packages.json` (one record per package, with a `manifestUrl`
+  and no manifest) plus each package's bare manifest at
+  `mfe/<package>/mfe-manifest.json` — `generated-packages.json` is the file every
+  FrontX app instance (host or nested) reads at runtime to discover MFEs, and an
+  MFE's manifest is fetched only when the entry's package has no registered manifest, on a mount or on `load_ext`.
 - `npm run dev:all` (`scripts/dev-all.ts`), which auto-discovers any package under
   `src-app/mfe_packages/*/package.json` by reading the port out of its `dev`/`preview`
   script — no manual wiring required once the package exists.
 - Packages template-mfe ships as its own worked examples, and the scaffold itself,
-  all declare `"templateExample": true` in their `mfe.json`. Manifest generation,
+  all declare `"templateExample": true` in their `mfe.json`. The package-list writer (`packages:publish`),
   `dev:all`, and `type-check:mfe` all leave those out, so a project runs and
   type-checks the packages its developer added and nothing else;
   `FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1` puts them back for anyone wanting to see
@@ -85,7 +87,7 @@ opens from the menu.
    invisible the same way. Such a copy still installs and still runs its own
    tests, and `type-check:mfe` skips it by default too, so it compiles only when
    the run sets `FRONTX_INCLUDE_TEMPLATE_EXAMPLES=1`. The only report is one line
-   in the `generate:mfe-manifests` / `dev:all` / `type-check:mfe` output naming
+   in the `packages:publish` / `dev:all` / `type-check:mfe` output naming
    what was left out - nothing fails, and the new screen is simply absent from
    the menu. Verify the rename and the strip before moving on:
 
@@ -151,7 +153,7 @@ opens from the menu.
    at build time from the installed `@iconify-json/<prefix>` packages, so a new
    prefix needs that package added as a devDependency of the shell. A prefix
    package that is not installed, or a set that does not carry the name, fails
-   the shell's build step (`generate:mfe-manifests`, and so `dev` and `build`)
+   the shell's icon step (`generate:menu-icons`, and so `dev`, `dev:all` and `build`)
    with an error naming the icon and the package to install - the generator
    validates every declared icon and removes the half-written bundle. An icon
    missing only from a stale bundled file (the shell's
@@ -294,14 +296,16 @@ opens from the menu.
    after steps 1-4, so the copy, its rename and the install are complete before
    it starts: a copy that lands during this build is a duplicate workspace and
    the build exits 1 with `EDUPLICATEWORKSPACE`.
-9. **Regenerate manifests** - run `npm run generate:mfe-manifests` so the host's
-   `public/generated-mfe-manifests.json` picks up the new package (the same
-   command rewrites the bundled menu icons from the installed `@iconify-json`
-   sets); this step is mandatory before the new MFE is discoverable at runtime.
-   It is also the command that picks up a package rebuilt by hand (`npm run
-   build` in that package) while `dev:all` runs: the manifest gains the new
-   hashed asset paths and the next page load finds them, with no restart of
-   `dev:all`.
+9. **Publish the package list** - run `npm run packages:publish` so the host's
+   `public/generated-packages.json` picks up the new package (dev mode, `publicPath`
+   = the MFE's preview address); this step is mandatory before the new MFE is
+   discoverable at runtime. Menu icons are written by the separate
+   `generate:menu-icons` script from the installed `@iconify-json` sets, which
+   `build`, `dev` and `dev:all` run. To add the MFE to an already-built shell,
+   run `npm run packages:publish -- --dist <shell dist>`; no shell rebuild is
+   required. A package rebuilt by hand (`npm run build` in that package) while
+   `dev:all` runs is picked up by restarting `dev:all` (or `dev`), which runs
+   `packages:publish` after the MFE builds.
 10. **Verify** - while iterating on the MFE, scope checks to its workspace:
    `npm run type-check --workspace=<package-name>` and
    `npm run test:unit --workspace=<package-name>` (a full `type-check` or
@@ -322,8 +326,8 @@ opens from the menu.
 
 - Do not add Redux/host-store imports inside the MFE; MFEs stay isolated and consume
   only bridge-provided shared properties and mock/local state.
-- Do not hand-edit `public/generated-mfe-manifests.json`; it is a generated artifact —
-  always regenerate via `npm run generate:mfe-manifests`.
+- Do not hand-edit `public/generated-packages.json`; it is a generated artifact —
+  always regenerate via `npm run packages:publish`.
 - This skill does not cover ecosystem-level MFE runtime concepts (registration,
   cardinality, mount strategies) — those are base-kit (`@gears-frontx/mfes`) fluency,
   already provided by the framework's base AI capabilities.

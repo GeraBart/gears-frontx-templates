@@ -11,7 +11,7 @@ approaches the slowest single package instead of the sum.
 The structural rule the whole workflow enforces: **every write to a shared
 file happens in a serial phase; the parallel phase writes only inside each
 agent's own package directory.** Shared files are the root `package.json` and
-lockfile, `public/generated-mfe-manifests.json`, and anything under
+lockfile, `public/generated-packages.json`, and anything under
 `src-app/app/` — nothing else on this list should ever need touching for a
 new MFE.
 
@@ -106,7 +106,7 @@ Hard boundaries for every parallel agent, stated in the dispatch prompt:
 - no `npm install`, no lockfile or root-manifest edits — a mid-fill
   dependency need is a blocking return to the orchestrator, which applies it
   serially and re-dispatches that one agent;
-- no `generate:mfe-manifests`, no full type-check/test/build sweeps, no dev
+- no `packages:publish`, no full type-check/test/build sweeps, no dev
   server — rendered verification belongs to Phase 3.
 
 Each agent returns its changed files, the states it implemented, and its
@@ -115,7 +115,7 @@ in the `frontx-design` skill when the guardrails bundle governs).
 
 ## Phase 3 — Integrate serially (orchestrator)
 
-1. `npm run build:mfes`, then `npm run generate:mfe-manifests` — once, after
+1. `npm run build:mfes`, then `npm run packages:publish` — once, after
    every agent has returned.
 2. The full gate, once: `npm run type-check`, `npm run test:unit`,
    `npm run arch:deps`.
