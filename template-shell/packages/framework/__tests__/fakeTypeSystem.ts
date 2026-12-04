@@ -4,8 +4,10 @@
  * The framework is type-system agnostic, so its own tests run the MFE host
  * plugin against this stand-in instead of a concrete type system: every
  * entity registers and validates, `getSchema` answers whatever was registered
- * under that ID, a type is of a base type when its ID starts with the base ID,
- * and the lifecycle actions and stages resolve to the opaque IDs below.
+ * under that ID, `query` matches the stored IDs (a trailing `*` is a prefix
+ * match, anything else an exact match), a type is of a base type when its ID
+ * starts with the base ID, and the lifecycle actions and stages resolve to the
+ * opaque IDs below.
  */
 import type { TypeSystemPlugin } from '@gears-frontx/mfes';
 
@@ -26,6 +28,12 @@ export function createFakeTypeSystem(): TypeSystemPlugin {
     getSchema: (typeId) => store.get(typeId),
     register: keep,
     validateInstance: () => ({ valid: true, errors: [] }),
+    query: (pattern) => {
+      const ids = [...store.keys()];
+      return pattern.endsWith('*')
+        ? ids.filter((id) => id.startsWith(pattern.slice(0, -1)))
+        : ids.filter((id) => id === pattern);
+    },
     isTypeOf: (typeId, baseTypeId) => typeId.startsWith(baseTypeId),
     resolveLoadExtActionId: () => FAKE_LOAD_EXT,
     resolveMountExtActionId: () => FAKE_MOUNT_EXT,
