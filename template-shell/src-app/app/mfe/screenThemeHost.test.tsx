@@ -19,9 +19,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import type { ChildMfeBridge, MfeEntryLifecycle, MfeEntryMF } from '@gears-frontx/react/mfe';
 import { exposedModuleOf } from './__test-utils__/exposedModule';
+import { serveBootFile } from './__test-utils__/modalHarness';
 
 const SCREEN_DOMAIN = 'gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1';
-const MANIFEST_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.themehost.mfe.manifest.v1';
+const MANIFEST_URL = 'mfe/themehost/mfe-manifest.json';
 const THEME = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~';
 const LANGUAGE = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~';
 
@@ -30,16 +31,10 @@ const entryId = (name: string) =>
 const extensionId = (name: string) =>
   `gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.themehost.screens.${name}.v1`;
 
-const manifest = {
-  id: MANIFEST_ID,
-  metaData: {
-    publicPath: 'http://localhost:3999/',
-  },
-};
-
-const aggregate = [
+const bootFile = [
   {
-    manifest,
+    manifestUrl: MANIFEST_URL,
+    labelDictionaries: [{ language: 'en', url: 'mfe/themehost/labels/en.json' }],
     entries: [
       {
         id: entryId('overview'),
@@ -107,15 +102,14 @@ describe('the screen host the container hooks create', () => {
   beforeEach(() => {
     registry = undefined;
     vi.resetModules();
-    // URL-aware: the icons file must not be answered with the MFE aggregate,
+    // URL-aware: the icons file must not be answered with the boot file,
     // which menuIcons.ts would reject entry-by-entry, sending the test down
     // the icons failure path (silently, under the warn mock below).
+    const serve = serveBootFile(bootFile);
     vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) =>
-      Promise.resolve(
-        String(input).includes('generated-menu-icons.json')
-          ? new Response('[]', { status: 200 })
-          : new Response(JSON.stringify(aggregate), { status: 200 }),
-      ),
+      String(input).includes('generated-menu-icons.json')
+        ? Promise.resolve(new Response('[]', { status: 200 }))
+        : serve(input),
     );
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});

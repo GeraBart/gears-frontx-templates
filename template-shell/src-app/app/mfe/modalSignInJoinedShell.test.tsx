@@ -27,7 +27,8 @@ import { SIGN_IN_EXTENSION_ID } from '@/app/auth/signIn';
 import { clearAutomaticReload } from './automaticReload';
 import {
   buildApp,
-  makeSignInAggregate,
+  makeSignInBootFile,
+  serveBootFile,
   renderContainer,
   stubAuthProvider,
   teardownModalSuite,
@@ -70,9 +71,7 @@ describe('a shell that joins the session a microfrontend app passed', () => {
     reloadPage.mockReset();
     clearAutomaticReload();
     sessionStorage.clear();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-      Promise.resolve(new Response(JSON.stringify(makeSignInAggregate(SIGN_IN_EXTENSION_ID)))),
-    );
+    vi.spyOn(globalThis, 'fetch').mockImplementation(serveBootFile(makeSignInBootFile(SIGN_IN_EXTENSION_ID)));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});

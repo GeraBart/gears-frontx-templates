@@ -4,7 +4,7 @@
  * end through the real runtime: the framework's `microfrontends()` plugin
  * builds the registry with the router of `@gears-frontx/routing`, the
  * container registers the popup domain the shell presents as a modal extension
- * domain together with the extensions of the manifest aggregate - whose one
+ * domain together with the extensions of the boot file - whose one
  * modal extension is the sign-in one, under the id `app/auth/signIn.ts` names -
  * and the dialog layer presents what the domain mounts. The triggers are the
  * real `wireSignInTriggers`, wired before the first render the way `main.tsx`
@@ -26,7 +26,8 @@ import { SIGN_IN_EXTENSION_ID } from '@/app/auth/signIn';
 import { CHROME_SIGN_IN } from './chrome-actions';
 import {
   buildApp,
-  makeSignInAggregate,
+  makeSignInBootFile,
+  serveBootFile,
   renderContainer,
   stubAuthProvider,
   teardownModalSuite,
@@ -43,9 +44,7 @@ describe('a start with a session and the sign-in extension in the address', () =
     vi.resetModules();
     reloadPage.mockReset();
     sessionStorage.clear();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-      Promise.resolve(new Response(JSON.stringify(makeSignInAggregate(SIGN_IN_EXTENSION_ID)))),
-    );
+    vi.spyOn(globalThis, 'fetch').mockImplementation(serveBootFile(makeSignInBootFile(SIGN_IN_EXTENSION_ID)));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});

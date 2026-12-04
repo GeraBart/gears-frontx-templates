@@ -185,7 +185,7 @@ describe('MfeScreenContainer', () => {
     expect(mockBootstrapMFE).toHaveBeenCalledTimes(1);
   });
 
-  it('logs the error and shows the error state when bootstrap rejects (the manifest aggregate unreachable)', async () => {
+  it('logs the error and shows the error state when bootstrap rejects (the boot file unreachable)', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const { MfeScreenContainer } = await import('./MfeScreenContainer');

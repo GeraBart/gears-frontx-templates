@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTOMATIC_RELOAD_WINDOW_MS } from './automaticReload';
 
-const LIST_URL = 'https://site.example/app/generated-mfe-manifests.json';
+const LIST_URL = 'https://site.example/app/generated-packages.json';
 const SITE_BASE = 'https://site.example/app/';
 const LATCH_KEY = 'frontx:release-recovery:v1:https://site.example/app/';
 // The sessionStorage key the sign-in chain's guard stamps its last allowed
@@ -16,16 +16,27 @@ const LATCH_KEY = 'frontx:release-recovery:v1:https://site.example/app/';
 const GUARD_STAMP_KEY = 'frontx.sign-in-chain.automatic-reload-at';
 const TARGET = `${SITE_BASE}?screen=orders`;
 const TARGET_REPORTS = `${SITE_BASE}?screen=reports`;
+const TARGET_INVOICES = `${SITE_BASE}?screen=invoices`;
+const MANIFEST_ADDRESS = 'mfe/demo/mfe-manifest.json';
+const MANIFEST_URL = `${SITE_BASE}${MANIFEST_ADDRESS}`;
 const EXT_ID =
   'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.demo.screens.orders.v1';
 
-/** The list text with the extension carrying one route; two texts differ iff their routes do. */
+/** The boot file text with the extension carrying one route; two texts differ iff their routes do. */
 function listText(route: string): string {
   return JSON.stringify([
     {
-      manifest: { metaData: { publicPath: 'mfe/demo/' } },
-      entries: [],
-      extensions: [{ id: EXT_ID, domain: 'screen-domain', entry: 'entry.orders', route }],
+      manifestUrl: MANIFEST_ADDRESS,
+      entries: [{ id: 'entry.orders' }, { id: 'entry.invoices' }],
+      extensions: [
+        { id: EXT_ID, domain: 'screen-domain', entry: 'entry.orders', route },
+        { id: 'ext.invoices', domain: 'screen-domain', entry: 'entry.invoices', route: '/invoices' },
+      ],
+    },
+    {
+      manifestUrl: 'mfe/other/mfe-manifest.json',
+      entries: [{ id: 'entry.reports' }],
+      extensions: [{ id: 'ext.reports', domain: 'screen-domain', entry: 'entry.reports', route: '/reports' }],
     },
   ]);
 }
@@ -272,7 +283,7 @@ describe('the release recovery', () => {
     expect(window.location.replace).not.toHaveBeenCalled();
   });
 
-  it('makes one request for two concurrent calls', async () => {
+  it('makes one request for two concurrent calls of one package', async () => {
     const recovery = await load();
     recovery.rememberReleaseList(LIST_URL, LIST_A);
     useLocation(SITE_BASE);
@@ -281,7 +292,7 @@ describe('the release recovery', () => {
       () => new Promise<Response>((resolve) => { resolveFetch = resolve; }),
     );
     const first = recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET });
-    const second = recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET_REPORTS });
+    const second = recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET_INVOICES });
     expect(vi.spyOn(globalThis, 'fetch').mock.calls.length).toBe(1);
 
     resolveFetch?.(new Response(LIST_B, { status: 200 }));
@@ -301,7 +312,7 @@ describe('the release recovery', () => {
     // The first call names the screen the visitor asked for; the second one
     // arrives while the check still runs, because they navigated on.
     const stale = recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET });
-    const latest = recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET_REPORTS });
+    const latest = recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET_INVOICES });
     resolveFetch?.(new Response(LIST_B, { status: 200 }));
 
     // The visitor left the first screen behind, so its check must not reload
@@ -309,7 +320,7 @@ describe('the release recovery', () => {
     expect(await stale).toBe('unchanged');
     expect(await latest).toBe('reloading');
     expect(replace).toHaveBeenCalledTimes(1);
-    expect(replace).toHaveBeenCalledWith(TARGET_REPORTS);
+    expect(replace).toHaveBeenCalledWith(TARGET_INVOICES);
   });
 
   it('does nothing for a cancelled check: no navigation, no latch, no guard stamp', async () => {
@@ -410,6 +421,143 @@ describe('the release recovery', () => {
 
       expect(replace).toHaveBeenCalledTimes(1);
       expect(replace).toHaveBeenCalledWith(TARGET);
+    });
+  });
+
+  describe('the manifest of the failed screen\'s package', () => {
+    const MANIFEST_A = JSON.stringify({ id: 'manifest.demo', metaData: { publicPath: 'mfe/demo/' } });
+    const MANIFEST_B = JSON.stringify({ id: 'manifest.demo', metaData: { publicPath: 'mfe/demo-2/' } });
+
+    /** Answers the boot file and the demo package's manifest address, each with its own text. */
+    function serveFiles(files: Record<string, string | Response>): ReturnType<typeof vi.spyOn> {
+      const spy = vi.spyOn(globalThis, 'fetch');
+      spy.mockImplementation(async (input: RequestInfo | URL) => {
+        const answer = files[String(input)];
+        if (answer === undefined) return new Response('', { status: 404 });
+        return answer instanceof Response ? answer.clone() : new Response(answer);
+      });
+      return spy;
+    }
+
+    it('treats a changed manifest under an identical boot file as a new release', async () => {
+      const recovery = await load();
+      recovery.rememberReleaseList(LIST_URL, LIST_A);
+      recovery.rememberReleaseManifest(MANIFEST_ADDRESS, MANIFEST_URL, MANIFEST_A);
+      const fetchSpy = serveFiles({ [LIST_URL]: LIST_A, [MANIFEST_URL]: MANIFEST_B });
+      const { replace } = useLocation(SITE_BASE);
+
+      expect(await recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET })).toBe('reloading');
+
+      expect(replace).toHaveBeenCalledWith(TARGET);
+      expect(fetchSpy).toHaveBeenCalledWith(MANIFEST_URL, { cache: 'no-cache', signal: expect.any(AbortSignal) });
+    });
+
+    it('keeps today\'s card when the boot file and the manifest are both unchanged', async () => {
+      const recovery = await load();
+      recovery.rememberReleaseList(LIST_URL, LIST_A);
+      recovery.rememberReleaseManifest(MANIFEST_ADDRESS, MANIFEST_URL, MANIFEST_A);
+      const fetchSpy = serveFiles({ [LIST_URL]: LIST_A, [MANIFEST_URL]: MANIFEST_A });
+      const { replace } = useLocation(SITE_BASE);
+
+      expect(await recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET })).toBe('unchanged');
+
+      expect(replace).not.toHaveBeenCalled();
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('compares the boot file only when the screen\'s manifest was never obtained', async () => {
+      const recovery = await load();
+      recovery.rememberReleaseList(LIST_URL, LIST_A);
+      // Another package's manifest was handed over; the failed screen's was not.
+      recovery.rememberReleaseManifest('mfe/other/mfe-manifest.json', `${SITE_BASE}mfe/other/mfe-manifest.json`, MANIFEST_A);
+      const fetchSpy = serveFiles({ [LIST_URL]: LIST_A, [MANIFEST_URL]: MANIFEST_B });
+      const { replace } = useLocation(SITE_BASE);
+
+      expect(await recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET })).toBe('unchanged');
+
+      expect(replace).not.toHaveBeenCalled();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).toHaveBeenCalledWith(LIST_URL, expect.anything());
+    });
+
+    it('still detects a changed boot file when the screen\'s manifest was never obtained', async () => {
+      const recovery = await load();
+      recovery.rememberReleaseList(LIST_URL, LIST_A);
+      serveFiles({ [LIST_URL]: LIST_B });
+      useLocation(SITE_BASE);
+
+      expect(await recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET })).toBe('reloading');
+    });
+
+    it('does not compare the manifest of a package other than the failed screen\'s', async () => {
+      const recovery = await load();
+      recovery.rememberReleaseList(LIST_URL, LIST_A);
+      recovery.rememberReleaseManifest(MANIFEST_ADDRESS, MANIFEST_URL, MANIFEST_A);
+      const fetchSpy = serveFiles({ [LIST_URL]: LIST_A, [MANIFEST_URL]: MANIFEST_B });
+      useLocation(SITE_BASE);
+
+      expect(await recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET_REPORTS })).toBe('unchanged');
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the first manifest text remembered for an address: a later fetch does not replace it', async () => {
+      const recovery = await load();
+      recovery.rememberReleaseList(LIST_URL, LIST_A);
+      recovery.rememberReleaseManifest(MANIFEST_ADDRESS, MANIFEST_URL, MANIFEST_A);
+      recovery.rememberReleaseManifest(MANIFEST_ADDRESS, MANIFEST_URL, MANIFEST_B);
+      serveFiles({ [LIST_URL]: LIST_A, [MANIFEST_URL]: MANIFEST_B });
+      const { replace } = useLocation(SITE_BASE);
+
+      // The page registered the first manifest, so the served one differs from it.
+      expect(await recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET })).toBe('reloading');
+
+      expect(replace).toHaveBeenCalledWith(TARGET);
+    });
+
+    it('compares each package\'s own manifest when two checks overlap for different packages', async () => {
+      const recovery = await load();
+      const otherAddress = 'mfe/other/mfe-manifest.json';
+      const otherUrl = `${SITE_BASE}${otherAddress}`;
+      recovery.rememberReleaseList(LIST_URL, LIST_A);
+      recovery.rememberReleaseManifest(MANIFEST_ADDRESS, MANIFEST_URL, MANIFEST_A);
+      recovery.rememberReleaseManifest(otherAddress, otherUrl, MANIFEST_A);
+      // Only the second package's manifest changed.
+      serveFiles({ [LIST_URL]: LIST_A, [MANIFEST_URL]: MANIFEST_A, [otherUrl]: MANIFEST_B });
+      const { replace } = useLocation(SITE_BASE);
+
+      const first = recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET });
+      const second = recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET_REPORTS });
+
+      expect(await first).toBe('unchanged');
+      expect(await second).toBe('reloading');
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(replace).toHaveBeenCalledWith(TARGET_REPORTS);
+    });
+
+    it('keeps today\'s card when the manifest cannot be read again', async () => {
+      const recovery = await load();
+      recovery.rememberReleaseList(LIST_URL, LIST_A);
+      recovery.rememberReleaseManifest(MANIFEST_ADDRESS, MANIFEST_URL, MANIFEST_A);
+      serveFiles({ [LIST_URL]: LIST_A, [MANIFEST_URL]: new Response('', { status: 503 }) });
+      const { replace } = useLocation(SITE_BASE);
+
+      expect(await recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET })).toBe('unchanged');
+
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it('offers the card in prompt mode when only the manifest changed', async () => {
+      const recovery = await load();
+      recovery.releaseRecoveryConfig.mode = 'prompt';
+      recovery.rememberReleaseList(LIST_URL, LIST_A);
+      recovery.rememberReleaseManifest(MANIFEST_ADDRESS, MANIFEST_URL, MANIFEST_A);
+      serveFiles({ [LIST_URL]: LIST_A, [MANIFEST_URL]: MANIFEST_B });
+      const { replace } = useLocation(SITE_BASE);
+
+      expect(await recovery.checkReleaseAfterLoadFailure({ targetUrl: TARGET })).toBe('new-version');
+
+      expect(replace).not.toHaveBeenCalled();
     });
   });
 

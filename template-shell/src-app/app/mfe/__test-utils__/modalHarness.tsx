@@ -1,7 +1,7 @@
 /**
  * The shared harness of the four modal suites (`modalDomain.test.tsx`,
  * `modalDomainDeepLink.test.tsx`, `modalSignIn.test.tsx`,
- * `modalSignInDeepLink.test.tsx`): the manifest and aggregate builders, the
+ * `modalSignInDeepLink.test.tsx`): the manifest and boot file builders, the
  * inline Module Federation handler and the app it builds, the container
  * render, the detach settle, the auth provider stub, and the teardown that
  * hands the routed routes back. One copy keeps the four files from drifting
@@ -39,13 +39,32 @@ export function extensionId(name: string): string {
   return `${MODAL_TYPE}frontx.modal.modals.${name}.v1`;
 }
 
-/** The manifest of one MFE, the way the aggregate endpoint answers it. */
-function makeManifest(prefix: string) {
-  return {
-    id: `gts.frontx.mfes.mfe.mf_manifest.v1~frontx.${prefix}.mfe.manifest.v1`,
-    metaData: {
-      publicPath: 'http://localhost:3999/',
-    },
+/** The address a package record names its manifest at, for the MFE prefix: relative to the boot file. */
+function manifestUrlOf(prefix: string): string {
+  return `mfe/${prefix}/mfe-manifest.json`;
+}
+
+/** The label dictionaries a package record lists, for the MFE prefix. */
+function labelDictionariesOf(prefix: string) {
+  return [{ language: 'en', url: `mfe/${prefix}/labels/en.json` }];
+}
+
+/**
+ * A `fetch` implementation that answers the boot file with `records`; any
+ * other address (a manifest, the menu icons file, a label dictionary) is not
+ * served. The suites that use it replace the handler's `load()`, so none of
+ * them fetches a manifest; `served`, when given, collects every URL asked
+ * for, so a suite can assert which requests the boot made.
+ */
+export function serveBootFile(
+  records: readonly { manifestUrl: string }[],
+  served?: string[],
+): (input: RequestInfo | URL) => Promise<Response> {
+  return (input) => {
+    const url = String(input);
+    served?.push(url);
+    if (url.endsWith('/generated-packages.json')) return Promise.resolve(new Response(JSON.stringify(records)));
+    return Promise.resolve(new Response('', { status: 404 }));
   };
 }
 
@@ -55,12 +74,12 @@ const modals = [
   { name: 'locked', label: 'Session locked', size: 'medium', cancelable: false },
 ] as const;
 
-/** The aggregate the modal suites' cases load: two modal extensions, terms and locked. */
-export function makeModalAggregate() {
-  const manifest = makeManifest('modal');
+/** The boot file the modal suites' cases load: one package record with two modal extensions, terms and locked. */
+export function makeModalBootFile() {
   return [
     {
-      manifest,
+      manifestUrl: manifestUrlOf('modal'),
+      labelDictionaries: labelDictionariesOf('modal'),
       entries: modals.map(({ name }) => ({
         id: entryId(name, 'modal'),
         requiredProperties: [THEME, LANGUAGE],
@@ -79,15 +98,15 @@ export function makeModalAggregate() {
 }
 
 /**
- * The aggregate the sign-in suites' cases load: the one modal extension the
+ * The boot file the sign-in suites' cases load: the one modal extension the
  * sign-in flow mounts, declared under the id `app/auth/signIn.ts` names, which
  * the caller passes.
  */
-export function makeSignInAggregate(signInExtensionId: string) {
-  const manifest = makeManifest('demo');
+export function makeSignInBootFile(signInExtensionId: string) {
   return [
     {
-      manifest,
+      manifestUrl: manifestUrlOf('demo'),
+      labelDictionaries: labelDictionariesOf('demo'),
       entries: [
         {
           id: entryId('signin', 'demo'),

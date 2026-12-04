@@ -3,15 +3,16 @@ import { gtsPlugin } from '@gears-frontx/gts-plugin';
 
 const screenLabelsType = (screenLabelsSchema.$id ?? '').replace(/^gts:\/\//, '');
 
-export interface LabelDictionaryManifest {
+/** A label dictionary as a package record lists it: a language and the address its file is served at. */
+export interface LabelDictionaryLocation {
   language: string;
-  file: string;
+  /** Relative to the boot file, or absolute. */
+  url: string;
 }
 
 interface LabelSource {
-  manifest: { metaData: { publicPath: string } };
   extensions?: Array<{ id: string }>;
-  labelDictionaries?: LabelDictionaryManifest[];
+  labelDictionaries?: LabelDictionaryLocation[];
 }
 
 interface ScreenLabels {
@@ -20,23 +21,19 @@ interface ScreenLabels {
   labels: Array<{ extension: string; label: string }>;
 }
 
-export function labelDictionaryUrl(file: string, publicPath: string, aggregateUrl: string): string {
-  return new URL(file, new URL(publicPath, aggregateUrl)).href;
-}
-
 export class MenuLabels {
   private sources: readonly LabelSource[] = [];
-  private aggregateUrl = '';
+  private bootFileUrl = '';
   private readonly cache = new Map<string, Promise<ScreenLabels | null | undefined>>();
   private readonly resolved = new Map<string, Map<string, string>>();
   private generation = 0;
 
   constructor(private typeSystem: Pick<typeof gtsPlugin, 'register'>) {}
 
-  configure(sources: readonly LabelSource[], aggregateUrl: string, typeSystem = this.typeSystem): void {
+  configure(sources: readonly LabelSource[], bootFileUrl: string, typeSystem = this.typeSystem): void {
     this.typeSystem = typeSystem;
     this.sources = sources;
-    this.aggregateUrl = aggregateUrl;
+    this.bootFileUrl = bootFileUrl;
     this.cache.clear();
     this.resolved.clear();
     this.generation += 1;
@@ -54,7 +51,7 @@ export class MenuLabels {
       return (Array.isArray(source.labelDictionaries) ? source.labelDictionaries : [])
         .filter((dictionary) => dictionary?.language === language)
         .map(async (dictionary) => {
-          const result = await this.fetchOnce(language, dictionary.file, source.manifest.metaData.publicPath);
+          const result = await this.fetchOnce(language, dictionary.url);
           if (result === undefined) complete = false;
           return (result?.labels ?? []).filter(({ extension }) => owned.has(extension));
         });
@@ -65,16 +62,25 @@ export class MenuLabels {
     return labels;
   }
 
-  private fetchOnce(language: string, file: string, publicPath: string): Promise<ScreenLabels | null | undefined> {
-    const key = JSON.stringify([language, publicPath, file]);
+  /** Loads the dictionary served at `address`, resolved against the boot file's address; one load per resolved URL. */
+  private fetchOnce(language: string, address: string): Promise<ScreenLabels | null | undefined> {
+    // The address is resolved once: its result (or its failure) is the cache
+    // key's URL and the address the request goes to.
+    let resolved: { url: string } | { error: unknown };
+    try {
+      resolved = { url: new URL(address, this.bootFileUrl).href };
+    } catch (error) {
+      resolved = { error };
+    }
+    const keyUrl = 'url' in resolved ? resolved.url : address;
+    const key = JSON.stringify([language, keyUrl]);
     let pending = this.cache.get(key);
     if (!pending) {
       pending = (async () => {
-        let url = file;
         let retry = false;
         try {
-          url = labelDictionaryUrl(file, publicPath, this.aggregateUrl);
-          const response = await fetch(url, { signal: AbortSignal.timeout(10_000) }).catch((error: unknown) => {
+          if ('error' in resolved) throw resolved.error;
+          const response = await fetch(resolved.url, { signal: AbortSignal.timeout(10_000) }).catch((error: unknown) => {
             retry = true;
             throw error;
           });
@@ -84,7 +90,7 @@ export class MenuLabels {
           }
           const dictionary = (await response.json()) as ScreenLabels;
           if (dictionary.type !== screenLabelsType) throw new Error('unexpected dictionary type');
-          if (dictionary.language !== language) throw new Error('dictionary language does not match manifest');
+          if (dictionary.language !== language) throw new Error("dictionary language does not match the record's language");
           const clean = {
             type: dictionary.type,
             language: dictionary.language,
@@ -95,7 +101,7 @@ export class MenuLabels {
         } catch (error) {
           retry ||= ['TimeoutError', 'AbortError'].includes((error as Error | null)?.name ?? '');
           if (retry && this.cache.get(key) === pending) this.cache.delete(key);
-          console.warn(`[Menu labels] Ignoring ${url}:`, error);
+          console.warn(`[Menu labels] Ignoring ${keyUrl}:`, error);
           return retry ? undefined : null;
         }
       })();

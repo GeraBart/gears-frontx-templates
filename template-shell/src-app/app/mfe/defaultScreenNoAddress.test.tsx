@@ -23,8 +23,9 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import type { ChildMfeBridge, MfeEntryLifecycle, MfeEntryMF } from '@gears-frontx/react/mfe';
 import { SCREEN_DOMAIN, releaseRoutedDomains } from './__test-utils__/releaseRoutedDomains';
 import { exposedModuleOf } from './__test-utils__/exposedModule';
+import { serveBootFile } from './__test-utils__/modalHarness';
 
-const MANIFEST_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.defaultscreen.mfe.manifest.v1';
+const MANIFEST_URL = 'mfe/defaultscreen/mfe-manifest.json';
 const THEME = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~';
 const LANGUAGE = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~';
 
@@ -32,13 +33,6 @@ const entryId = (name: string) =>
   `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.defaultscreen.mfe.${name}.v1`;
 const extensionId = (name: string) =>
   `gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.defaultscreen.screens.${name}.v1`;
-
-const manifest = {
-  id: MANIFEST_ID,
-  metaData: {
-    publicPath: 'http://localhost:3999/',
-  },
-};
 
 /**
  * Registration order: alpha, zulu, mid. The lowest `presentation.order` is
@@ -51,9 +45,10 @@ const screens = [
   { name: 'mid', order: 2 },
 ] as const;
 
-const aggregateWithScreens = () => [
+const bootFileWithScreens = () => [
   {
-    manifest,
+    manifestUrl: MANIFEST_URL,
+    labelDictionaries: [{ language: 'en', url: 'mfe/defaultscreen/labels/en.json' }],
     entries: screens.map((screen) => ({
       id: entryId(screen.name),
       requiredProperties: [THEME, LANGUAGE],
@@ -70,9 +65,10 @@ const aggregateWithScreens = () => [
   },
 ];
 
-const aggregateWithoutScreens = () => [
+const bootFileWithoutScreens = () => [
   {
-    manifest,
+    manifestUrl: MANIFEST_URL,
+    labelDictionaries: [{ language: 'en', url: 'mfe/defaultscreen/labels/en.json' }],
     entries: [
       {
         id: entryId('alpha'),
@@ -85,9 +81,9 @@ const aggregateWithoutScreens = () => [
   },
 ];
 
-// Reassigned by the case that needs an aggregate without screens, before it
+// Reassigned by the case that needs a boot file without screens, before it
 // renders anything: the fetch mock below reads it at call time.
-let aggregate = aggregateWithScreens();
+let bootFile = bootFileWithScreens();
 
 /**
  * The real Module Federation handler, except that a load answers a lifecycle
@@ -157,9 +153,9 @@ describe('the default screen when the address names no screen', () => {
     // One app per module instance: the framework refuses a second build in a
     // runtime, so every case starts from an empty module registry.
     vi.resetModules();
-    aggregate = aggregateWithScreens();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-      Promise.resolve(new Response(JSON.stringify(aggregate))),
+    bootFile = bootFileWithScreens();
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL) =>
+      serveBootFile(bootFile)(input),
     );
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
@@ -197,7 +193,7 @@ describe('the default screen when the address names no screen', () => {
   });
 
   it('mounts nothing when no screens are registered', async () => {
-    aggregate = aggregateWithoutScreens();
+    bootFile = bootFileWithoutScreens();
     window.history.replaceState(null, '', '/');
     const { react, app, registry, loadedEntries } = await buildApp();
     // The container registers both routed domains, so both routes are handed

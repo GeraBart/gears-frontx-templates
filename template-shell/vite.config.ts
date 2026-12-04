@@ -48,8 +48,8 @@ export default defineConfig({
   build: {
     target: 'esnext',
     // Every built module lands here, one level below the shell folder;
-    // `manifestsUrl` in src-app/app/mfe/bootstrap.ts reads the manifest
-    // aggregate one level up from its own module for that reason.
+    // `bootFileUrl` in src-app/app/mfe/bootstrap.ts reads
+    // `generated-packages.json` one level up from its own module for that reason.
     assetsDir: 'assets',
     // Increase chunk size warning limit or disable it
     chunkSizeWarningLimit: 500,

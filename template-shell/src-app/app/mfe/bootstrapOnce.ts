@@ -10,7 +10,7 @@ import { bootstrapMFE, type DomainRegistration } from './bootstrap';
  * already ran and would re-invoke `bootstrapMFE`, re-registering every domain
  * and extension a second time on the same `mfeRegistry`.
  *
- * `bootstrapMFE` rejects only when the host itself cannot go on (the aggregate
+ * `bootstrapMFE` rejects only when the host itself cannot go on (the boot file
  * is unreachable, a domain the host implements fails to register); a package
  * or an extension that is an MFE's own fault is disabled and does not reject
  * it. The promise is deliberately never cleared on rejection: a rejection can

@@ -3,7 +3,7 @@
  * framework's `microfrontends()` plugin builds the registry with the router of
  * `@gears-frontx/routing`, the container registers the popup domain the shell
  * presents as a modal extension domain (`modalDomain.ts`) together with the
- * extensions of the manifest aggregate, and the dialog layer presents what
+ * extensions of the boot file, and the dialog layer presents what
  * the domain mounts. Nothing routing or mounting related is stubbed. Only the
  * loading of a remote is: the handler is the real `MfeHandlerMF` with `load`
  * answering an inline lifecycle instead of fetching a Module Federation
@@ -21,7 +21,8 @@ import styles from './MfeScreenContainer.module.css';
 import {
   buildApp,
   extensionId,
-  makeModalAggregate,
+  makeModalBootFile,
+  serveBootFile,
   mountedModalText,
   renderContainer,
   teardownModalSuite,
@@ -33,9 +34,7 @@ describe('a modal deep link through the real router', () => {
   beforeEach(() => {
     registry = undefined;
     vi.resetModules();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-      Promise.resolve(new Response(JSON.stringify(makeModalAggregate()))),
-    );
+    vi.spyOn(globalThis, 'fetch').mockImplementation(serveBootFile(makeModalBootFile()));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
   });

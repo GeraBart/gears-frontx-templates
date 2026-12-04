@@ -2,8 +2,8 @@
  * A deep link mounts the screen it names, end to end through the real
  * runtime: the framework's `microfrontends()` plugin builds the registry with
  * the router of `@gears-frontx/routing`, `bootstrapMFE` registers the screen
- * domain the container implements and the extensions of the manifest
- * aggregate, and `MfeScreenContainer` renders the screen domain's slot, whose
+ * domain the container implements and the extensions of the boot
+ * file, and `MfeScreenContainer` renders the screen domain's slot, whose
  * attach starts the routed domain. Nothing routing-related is stubbed. Only the loading of a
  * remote is: the handler is the real `MfeHandlerMF` with `load` answering an
  * inline lifecycle instead of fetching a Module Federation bundle.
@@ -33,9 +33,10 @@ import { MfeScreenContainer } from './MfeScreenContainer';
 import { screenState } from './screenState';
 import { gtsPlugin, FRONTX_ACTION_MOUNT_EXT } from '@gears-frontx/gts-plugin';
 import { exposedModuleOf } from './__test-utils__/exposedModule';
+import { serveBootFile } from './__test-utils__/modalHarness';
 
 const SCREEN_DOMAIN = 'gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1';
-const MANIFEST_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.deeplink.mfe.manifest.v1';
+const MANIFEST_URL = 'mfe/deeplink/mfe-manifest.json';
 const THEME = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~';
 const LANGUAGE = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~';
 
@@ -43,18 +44,12 @@ const entryId = (name: string) => `gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.
 const extensionId = (name: string) =>
   `gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.deeplink.screens.${name}.v1`;
 
-const manifest = {
-  id: MANIFEST_ID,
-  metaData: {
-    publicPath: 'http://localhost:3999/',
-  },
-};
-
 const screens = ['overview', 'orders'] as const;
 
-const aggregate = [
+const bootFile = [
   {
-    manifest,
+    manifestUrl: MANIFEST_URL,
+    labelDictionaries: [{ language: 'en', url: 'mfe/deeplink/labels/en.json' }],
     entries: screens.map((name) => ({
       id: entryId(name),
       requiredProperties: [THEME, LANGUAGE],
@@ -102,7 +97,7 @@ describe('a deep link through the real router', () => {
     gtsPlugin.registerSchema(languageCodeSchema);
     gtsPlugin.registerSchema(languageSchema);
     gtsPlugin.registerSchema(screenLabelsSchema);
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(new Response(JSON.stringify(aggregate))));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(serveBootFile(bootFile));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
