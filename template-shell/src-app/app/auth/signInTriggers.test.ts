@@ -223,7 +223,7 @@ describe('wireSignInTriggers', () => {
     const { app, executeActionsChain } = stubApp(undefined);
 
     wireSignInTriggers(app, provider);
-    bootstrap.current.reject(new Error('manifest aggregate unreachable'));
+    bootstrap.current.reject(new Error('boot file unreachable'));
     await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
 
     // The 401 hits a page whose bootstrap failed: the send runs, meets the

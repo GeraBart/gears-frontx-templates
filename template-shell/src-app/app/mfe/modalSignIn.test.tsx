@@ -3,7 +3,7 @@
  * `microfrontends()` plugin builds the registry with the router of
  * `@gears-frontx/routing`, the container registers the popup domain the shell
  * presents as a modal extension domain together with the extensions of the
- * manifest aggregate - whose one modal extension is the sign-in one, under the
+ * boot file - whose one modal extension is the sign-in one, under the
  * id `app/auth/signIn.ts` names - and the dialog layer presents what the
  * domain mounts. Nothing routing or mounting related is stubbed. Only the
  * loading of a remote is: the handler is the real `MfeHandlerMF` with `load`
@@ -27,7 +27,8 @@ import {
   POPUP_DOMAIN,
   SCREEN_DOMAIN,
   buildApp,
-  makeSignInAggregate,
+  makeSignInBootFile,
+  serveBootFile,
   renderContainer,
   stubAuthProvider,
   teardownModalSuite,
@@ -37,10 +38,10 @@ const reloadPage = vi.hoisted(() => vi.fn());
 vi.mock('./pageReload', () => ({ reloadPage }));
 
 /**
- * A second modal extension in the same aggregate, for the case that displaces
+ * A second modal extension in the same boot file, for the case that displaces
  * the sign-in one: the zero-or-one strategy mounts one modal at a time, and
  * this one is what takes the sign-in modal's place. It rides along in every
- * case's aggregate and stays dormant there - nothing mounts it outside its
+ * case's boot file and stays dormant there - nothing mounts it outside its
  * own case.
  */
 const SECOND_MODAL_ENTRY =
@@ -49,23 +50,23 @@ const SECOND_MODAL_EXTENSION_ID =
   'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.popup.v1~frontx.demo.modal.second.v1';
 
 /**
- * The sign-in aggregate the harness builds, plus the second modal: its entry
+ * The sign-in boot file the harness builds, plus the second modal: its entry
  * and extension clone the sign-in ones, so this file carries only what differs
  * (the ids, the route and the presentation) and the harness keeps the shape.
  */
-function makeSignInAggregateWithSecondModal() {
-  const [aggregate] = makeSignInAggregate(SIGN_IN_EXTENSION_ID);
-  const [signInEntry] = aggregate.entries;
-  const [signInExtension] = aggregate.extensions;
+function makeSignInBootFileWithSecondModal() {
+  const [bootFile] = makeSignInBootFile(SIGN_IN_EXTENSION_ID);
+  const [signInEntry] = bootFile.entries;
+  const [signInExtension] = bootFile.extensions;
   return [
     {
-      ...aggregate,
+      ...bootFile,
       entries: [
-        ...aggregate.entries,
+        ...bootFile.entries,
         { ...signInEntry, id: SECOND_MODAL_ENTRY },
       ],
       extensions: [
-        ...aggregate.extensions,
+        ...bootFile.extensions,
         {
           ...signInExtension,
           id: SECOND_MODAL_EXTENSION_ID,
@@ -107,9 +108,7 @@ describe('the sign-in chain through the real runtime', () => {
     // bound the next case's.
     clearAutomaticReload();
     sessionStorage.clear();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-      Promise.resolve(new Response(JSON.stringify(makeSignInAggregateWithSecondModal()))),
-    );
+    vi.spyOn(globalThis, 'fetch').mockImplementation(serveBootFile(makeSignInBootFileWithSecondModal()));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -1378,9 +1377,7 @@ describe('the sign-in chain through the real runtime', () => {
     expect(state.session).toBeNull();
     await teardownModalSuite(registry);
     vi.resetModules();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-      Promise.resolve(new Response(JSON.stringify(makeSignInAggregateWithSecondModal()))),
-    );
+    vi.spyOn(globalThis, 'fetch').mockImplementation(serveBootFile(makeSignInBootFileWithSecondModal()));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});

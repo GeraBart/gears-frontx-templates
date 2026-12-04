@@ -9,25 +9,20 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { serveBootFile } from './__test-utils__/modalHarness';
 
 const SCREEN_DOMAIN = 'gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1';
-const MANIFEST_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.order.mfe.manifest.v1';
+const MANIFEST_URL = 'mfe/order/mfe-manifest.json';
 const THEME = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~';
 const LANGUAGE = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~';
 const ENTRY_ID = 'gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~frontx.order.mfe.overview.v1';
 const EXTENSION_ID =
   'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.order.screens.overview.v1';
 
-const manifest = {
-  id: MANIFEST_ID,
-  metaData: {
-    publicPath: 'http://localhost:3999/',
-  },
-};
-
-const aggregate = [
+const bootFile = [
   {
-    manifest,
+    manifestUrl: MANIFEST_URL,
+    labelDictionaries: [{ language: 'en', url: 'mfe/order/labels/en.json' }],
     entries: [
       {
         id: ENTRY_ID,
@@ -70,7 +65,7 @@ async function buildApp() {
 describe('the screen domain and the manifest walk', () => {
   beforeEach(() => {
     vi.resetModules();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(new Response(JSON.stringify(aggregate))));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(serveBootFile(bootFile));
     vi.spyOn(console, 'info').mockImplementation(() => {});
   });
 

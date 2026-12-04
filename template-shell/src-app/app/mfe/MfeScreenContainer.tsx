@@ -7,7 +7,7 @@
  * with the registrations of the domains this shell implements (the screen
  * domain, `screenDomain.ts`, and the popup domain presented as a modal
  * extension domain, `modalDomain.ts`), so the domains and their types are
- * registered before the manifests are walked, then renders the per-domain
+ * registered before the package records are walked, then renders the per-domain
  * `<ExtensionDomainSlot>` for the screen domain and the dialog layer that
  * holds the popup domain's slot. A shell that renders no screen container has
  * neither domain. The registry starts and stops each routed domain when its
@@ -17,7 +17,7 @@
  * `registry.executeActionsChain`.
  *
  * A screen that fails to load or mount (`screenLoadFailure`, reported by the
- * screen domain's mount handler) and a failed bootstrap (the manifest aggregate
+ * screen domain's mount handler) and a failed bootstrap (the boot file
  * unreachable) show the `LoadFailed` error state instead of an empty page. A
  * failed screen's card waits for the release check below to answer (no card
  * renders while it is out); a failed bootstrap is not a release check and its

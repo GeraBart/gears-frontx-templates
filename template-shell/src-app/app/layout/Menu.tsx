@@ -86,7 +86,7 @@ export const Menu: React.FC<MenuProps> = ({ children }) => {
   const [translated, setTranslated] = useState<{ language: string; labels: Map<string, string> }>();
 
   // The menu icon bundle may land after the first paint (it is fetched in
-  // parallel with the manifest aggregate during bootstrap), so the menu
+  // parallel with the boot file during bootstrap), so the menu
   // subscribes to the registrations and re-renders when they arrive.
   const menuIconsSnapshot = useSyncExternalStore(menuIconsStore.subscribe, menuIconsStore.getSnapshot);
 

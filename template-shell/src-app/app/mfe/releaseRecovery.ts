@@ -2,21 +2,27 @@
  * The release recovery: what the shell does when a screen fails to load
  * because the site was released over the one the tab holds.
  *
- * A tab opened before a release registers the extensions of the list it
- * fetched at boot and holds that list's text. When the site is published over
+ * A tab opened before a release registers the extensions of the boot file it
+ * fetched at boot and holds that file's text. When the site is published over
  * (the earlier files kept) the tab keeps working; when the published folder is
  * replaced, the next screen it opens asks for a chunk that is gone, the
  * loader's retries fail, and the screen domain reports a failed mount. Retry
- * cannot help: it repeats the same request against the list still in memory.
+ * cannot help: it repeats the same request against the boot file still in memory.
  *
  * The container calls `checkReleaseAfterLoadFailure` once that failure is
- * terminal. The check fetches the list again from the URL the boot fetched it
- * from (`rememberReleaseList`, which `bootstrap.ts` hands the fetched text
- * to). Until the check answers, the container renders no card at all, so the
+ * terminal. The check fetches the boot file again from the URL the boot
+ * fetched it from (`rememberReleaseList`, which `bootstrap.ts` hands the
+ * fetched text to), and the manifest of the failed screen's package when the
+ * page obtained one (`rememberReleaseManifest`, which `provideManifest` hands
+ * each manifest's text to, keyed by the record's `manifestUrl`). Either one
+ * differing from the text this page holds means a new release: a package
+ * republished under the same boot file changes its manifest alone. A screen
+ * whose manifest was never obtained (its fetch failed) compares the boot file
+ * only. Until the check answers, the container renders no card at all, so the
  * visit never sees one the answer replaces; the wait is bounded by the
- * check's own time limit (`CHECK_TIMEOUT_MS` below). An unchanged list, a
+ * check's own time limit (`CHECK_TIMEOUT_MS` below). An unchanged boot file, a
  * failed request and an unreadable one all resolve
- * `'unchanged'` and the visit keeps today's load-failed card. A changed list
+ * `'unchanged'` and the visit keeps today's load-failed card. A changed boot file
  * means the site was released, and then:
  *
  * - mode `'reload'` (the default): the tab reloads itself once, straight onto
@@ -34,9 +40,9 @@
  *   requested screen's address, loading a document
  *   (`navigateLoadingDocument` below).
  *
- * The list is never re-registered into the running shell: the reload is the
+ * The boot file is never re-registered into the running shell: the reload is the
  * only way this module brings a tab onto the new release, and a fresh page
- * bootstraps from the new list on its own.
+ * bootstraps from the new boot file on its own.
  *
  * Relation to the sign-in chain's reload guard (`automaticReload.ts`): both
  * reload the page by themselves, so they can fire one after the other in one
@@ -86,7 +92,7 @@ export const releaseRecoveryConfig: ReleaseRecoveryConfig = { mode: 'reload' };
 export const RELEASE_RELOAD_EVENT = 'frontx:release-reload';
 
 /**
- * How long the check waits for the list before it gives up and resolves
+ * How long the check waits for the boot file before it gives up and resolves
  * `'unchanged'`: the check sits behind a load failure the visitor is already
  * looking at, and a slow answer must not hold the card hostage.
  */
@@ -113,7 +119,7 @@ const LATCH_KEY_PREFIX = 'frontx:release-recovery:v1:';
 const AUTOMATIC_RELOAD_STAMP_KEY = 'frontx.sign-in-chain.automatic-reload-at';
 
 /**
- * The list the boot fetched: its URL, and its exact text. The text is kept
+ * The boot file the page fetched: its URL, and its exact text. The text is kept
  * verbatim, not parsed, so the comparison below is the bytes against the
  * bytes, and the routes the boot registered this page's extensions from stay
  * readable (`screenTargetUrl`).
@@ -122,33 +128,61 @@ let rememberedUrl = '';
 let rememberedText: string | undefined;
 
 /**
- * One shared check while it runs: concurrent callers make one request, and
- * the fetch-and-compare half of the answer is the same for all of them.
- * `'changed'` is only the list's verdict; what a caller does with it is
+ * The manifests this page registered, keyed by the `manifestUrl` of the
+ * record that names each one: the address it was fetched from and its exact
+ * text. The text is kept only to be compared; the manifest itself is not kept.
+ * The first text remembered for a `manifestUrl` is kept for the page's life:
+ * the runtime registers a provided manifest without replacing one it holds,
+ * so the first registered manifest is the one the page runs, and a later
+ * fetch of the same address does not change it.
+ */
+const rememberedManifests = new Map<string, { url: string; text: string }>();
+
+/**
+ * One shared check per package while it runs: concurrent callers for screens
+ * of one package make one request, and the fetch-and-compare half of the
+ * answer is the same for all of them. The key is the `manifestUrl` of the
+ * failed screen's package, or the empty string (the boot file alone is
+ * compared) when the address names no package. `'changed'` is only the
+ * verdict on the boot file and manifest; what a caller does with it is
  * decided per call below.
  */
 type ListCheck = 'unchanged' | 'changed';
-let inFlightCheck: Promise<ListCheck> | undefined;
+const inFlightChecks = new Map<string, Promise<ListCheck>>();
 
 /**
  * The target of the latest call. A check that resolves after the visitor has
  * navigated to another screen must not reload for the screen they left: every
  * call re-stamps this, and a call that is no longer the latest resolves
- * `'unchanged'` without reloading, whatever the list's verdict was.
+ * `'unchanged'` without reloading, whatever the verdict was.
  */
 let latestTargetUrl: string | undefined;
 
 /**
- * Remembers the list the boot fetched, before it is parsed. The single fetch
+ * Remembers the boot file the page fetched, before it is parsed. The single fetch
  * stays single: `bootstrap.ts` reads the response as text once, hands the
  * text over here, then parses the same text for the walk.
  *
- * @param url - The address the list was fetched from
+ * @param url - The address the boot file was fetched from
  * @param text - The response's exact text
  */
 export function rememberReleaseList(url: string, text: string): void {
   rememberedUrl = url;
   rememberedText = text;
+}
+
+/**
+ * Remembers the text of a manifest `provideManifest` handed to the runtime,
+ * for the comparison a later load failure runs.
+ *
+ * The first text for a `manifestUrl` stays; later calls for it are ignored.
+ *
+ * @param manifestUrl - The `manifestUrl` of the record that names the manifest
+ * @param url - The address the manifest was fetched from
+ * @param text - The response's exact text
+ */
+export function rememberReleaseManifest(manifestUrl: string, url: string, text: string): void {
+  if (!rememberedManifests.has(manifestUrl)) rememberedManifests.set(manifestUrl, { url, text });
 }
 
 /**
@@ -163,10 +197,16 @@ export function rememberReleaseList(url: string, text: string): void {
  */
 export function checkReleaseAfterLoadFailure({ targetUrl }: { targetUrl: string }): Promise<ReleaseRecoveryOutcome> {
   latestTargetUrl = targetUrl;
-  const check = (inFlightCheck ??= checkList());
-  return check
+  const packageKey = manifestUrlOfScreen(targetUrl) ?? '';
+  let check = inFlightChecks.get(packageKey);
+  if (check === undefined) {
+    check = checkList(packageKey);
+    inFlightChecks.set(packageKey, check);
+  }
+  const shared = check;
+  return shared
     .then((verdict) => {
-      if (inFlightCheck === check) inFlightCheck = undefined;
+      if (inFlightChecks.get(packageKey) === shared) inFlightChecks.delete(packageKey);
       // Superseded while the check ran: the visitor has navigated elsewhere.
       if (verdict === 'unchanged' || latestTargetUrl !== targetUrl) return 'unchanged';
       return offerReload(targetUrl);
@@ -184,7 +224,7 @@ export function checkReleaseAfterLoadFailure({ targetUrl }: { targetUrl: string 
  * target, its name is dropped, so a check still in flight for it resolves
  * `'unchanged'` without offering anything - no navigation, no latch, no guard
  * stamp, no card. The caller is the container's effect cleanup, when the
- * failure the check belongs to is gone before the list fetch answered (a new
+ * failure the check belongs to is gone before the fetch answered (a new
  * mount clears the failure, Back, a Retry that succeeds): the visitor has
  * left the screen the check would reload onto. A check for another target is
  * untouched.
@@ -195,12 +235,19 @@ export function cancelReleaseCheck(targetUrl: string): void {
   if (latestTargetUrl === targetUrl) latestTargetUrl = undefined;
 }
 
-/** Fetches the list again and compares it against the remembered text. */
-async function checkList(): Promise<ListCheck> {
+/**
+ * Fetches the boot file again, and the manifest of the screen's package when
+ * the page obtained one, and compares each against the remembered text.
+ */
+async function checkList(packageKey: string): Promise<ListCheck> {
   if (rememberedText === undefined || rememberedUrl === '') return 'unchanged';
-  const text = await fetchList();
+  const manifest = rememberedManifests.get(packageKey);
+  const [text, manifestText] = await Promise.all([
+    fetchText(rememberedUrl),
+    manifest === undefined ? undefined : fetchText(manifest.url),
+  ]);
   if (text === undefined) return 'unchanged';
-  // The answer counts as a new release only when it is a list the boot
+  // The answer counts as a new release only when it is a boot file the page
   // could have registered extensions from: an array of packages. Anything
   // else - a body that does not parse, a null, an error object or a bare
   // string served with HTTP 200 - cannot confirm a release, and reloading
@@ -212,15 +259,32 @@ async function checkList(): Promise<ListCheck> {
     return 'unchanged';
   }
   if (!Array.isArray(parsed)) return 'unchanged';
-  return text !== rememberedText ? 'changed' : 'unchanged';
+  if (text !== rememberedText) return 'changed';
+  // The boot file is the one the page holds; the package's manifest may still
+  // have been republished under it. A manifest that cannot be read says
+  // nothing about the release, like a boot file that cannot be read.
+  if (manifest !== undefined && manifestText !== undefined && isJsonObject(manifestText)) {
+    return manifestText !== manifest.text ? 'changed' : 'unchanged';
+  }
+  return 'unchanged';
 }
 
-/** The list fetch: revalidated, no cache, bounded by the check's time limit. */
-async function fetchList(): Promise<string | undefined> {
+/** Whether `text` is a JSON object, the shape a manifest is served in. */
+function isJsonObject(text: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
+/** A revalidated, uncached fetch of `url`'s text, bounded by the check's time limit. */
+async function fetchText(url: string): Promise<string | undefined> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
   try {
-    const response = await fetch(rememberedUrl, { cache: 'no-cache', signal: controller.signal });
+    const response = await fetch(url, { cache: 'no-cache', signal: controller.signal });
     if (!response.ok) return undefined;
     return await response.text();
   } catch {
@@ -233,7 +297,7 @@ async function fetchList(): Promise<string | undefined> {
 }
 
 /**
- * The reload-or-ask decision for the latest call, on a list the check found
+ * The reload-or-ask decision for the latest call, on a boot file or manifest the check found
  * changed. Every path that does not end in the navigation resolves
  * `'new-version'`: the card is always available, the self-reload is the one
  * outcome with conditions.
@@ -329,16 +393,16 @@ function latchKey(): string {
 
 /**
  * The address of the screen `extensionId` names, as a page load accepts it
- * (`?screen=<token>`): the failed extension's route from the remembered list
+ * (`?screen=<token>`): the failed extension's route from the remembered boot file
  * - the exact text the boot registered this page's extensions from - turned
  * into the token the router itself derives from a route by dropping its
  * leading slash, set under the screen domain's route key on the live
  * address.
  *
  * The registry's reads carry no `route` (only the injected router receives
- * it), so the remembered list is the one source the shell has for the failed
+ * it), so the remembered boot file is the one source the shell has for the failed
  * extension's route. Returns `undefined` when no token can be derived - the
- * list was never remembered, the extension is not in it, its route is
+ * boot file was never remembered, the extension is not in it, its route is
  * missing or yields no valid name - and the caller falls back to the live
  * address, which a failed mount has left at the bare base.
  *
@@ -363,7 +427,7 @@ export function screenTargetUrl(extensionId: string): string | undefined {
 
 /**
  * The token the address carries for `extensionId`, read from the remembered
- * list, or `undefined` when none can be derived. Ids are unique across the
+ * boot file, or `undefined` when none can be derived. Ids are unique across the
  * page (the registry keys on them), so the first extension that matches is
  * the one the boot registered.
  */
@@ -389,4 +453,39 @@ function extensionTokenOf(extensionId: string): string | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * The `manifestUrl` of the package that serves the screen `targetUrl` names,
+ * read from the remembered boot file: the screen token in the address (the
+ * one `screenTargetUrl` writes) names an extension by its route, the
+ * extension names its entry, and the record whose entries include that entry
+ * names the manifest. `undefined` when the address names no screen (the
+ * live-address fallback) or the boot file does not lead to a record.
+ */
+function manifestUrlOfScreen(targetUrl: string): string | undefined {
+  const routeKey = screenDomain.route;
+  if (!routeKey || rememberedText === undefined) return undefined;
+  let token: string | null;
+  let parsed: unknown;
+  try {
+    token = new URL(targetUrl).searchParams.get(routeKey);
+    parsed = JSON.parse(rememberedText);
+  } catch {
+    return undefined;
+  }
+  if (token === null || !Array.isArray(parsed)) return undefined;
+  const records = parsed as Array<{
+    entries?: Array<{ id?: unknown }>;
+    extensions?: Array<{ route?: unknown; entry?: unknown }>;
+    manifestUrl?: unknown;
+  } | null>;
+  const entryId = records
+    .flatMap((record) => (Array.isArray(record?.extensions) ? record.extensions : []))
+    .find((extension) => typeof extension?.route === 'string' && extension.route.replace(/^\//, '') === token)?.entry;
+  if (entryId === undefined) return undefined;
+  const owner = records.find(
+    (record) => Array.isArray(record?.entries) && record.entries.some((entry) => entry?.id === entryId),
+  );
+  return typeof owner?.manifestUrl === 'string' ? owner.manifestUrl : undefined;
 }

@@ -219,6 +219,8 @@ describe('bundled menu icons', () => {
     expect(screen.getByTestId('menu-item-home').querySelector('svg')).toBeNull();
     await waitFor(() => expect(warnSpy).toHaveBeenCalledTimes(1));
     expect(String(warnSpy.mock.calls[0][0])).toContain('generated-menu-icons.json');
+    // The warning names the menu icons step, the command that writes the file.
+    expect(String(warnSpy.mock.calls[0][0])).toContain('npx tsx scripts/generate-menu-icons.ts');
     expectOnlyLocalIconFetches();
   });
 
@@ -249,6 +251,7 @@ describe('bundled menu icons', () => {
     // One warning, naming the icon, none for the icon that did render.
     await waitFor(() => expect(warnSpy).toHaveBeenCalledTimes(1));
     expect(String(warnSpy.mock.calls[0][0])).toContain('lucide:deployed-elsewhere');
+    expect(String(warnSpy.mock.calls[0][0])).toContain('npx tsx scripts/generate-menu-icons.ts');
     // And no request went out to learn about the missing icon.
     expectOnlyLocalIconFetches();
   });

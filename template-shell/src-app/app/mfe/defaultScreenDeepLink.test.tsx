@@ -19,8 +19,9 @@ import { cleanup, render, waitFor } from '@testing-library/react';
 import type { ChildMfeBridge, MfeEntryLifecycle, MfeEntryMF } from '@gears-frontx/react/mfe';
 import { SCREEN_DOMAIN, releaseRoutedDomains } from './__test-utils__/releaseRoutedDomains';
 import { exposedModuleOf } from './__test-utils__/exposedModule';
+import { serveBootFile } from './__test-utils__/modalHarness';
 
-const MANIFEST_ID = 'gts.frontx.mfes.mfe.mf_manifest.v1~frontx.defaultscreen.mfe.manifest.v1';
+const MANIFEST_URL = 'mfe/defaultscreen/mfe-manifest.json';
 const THEME = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.theme.v1~';
 const LANGUAGE = 'gts.frontx.mfes.comm.shared_property.v1~frontx.mfes.comm.language.v1~';
 
@@ -29,13 +30,6 @@ const entryId = (name: string) =>
 const extensionId = (name: string) =>
   `gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.defaultscreen.screens.${name}.v1`;
 
-const manifest = {
-  id: MANIFEST_ID,
-  metaData: {
-    publicPath: 'http://localhost:3999/',
-  },
-};
-
 /** Registration order: alpha, zulu, mid; the menu's first item is zulu's. */
 const screens = [
   { name: 'alpha', order: 3 },
@@ -43,9 +37,10 @@ const screens = [
   { name: 'mid', order: 2 },
 ] as const;
 
-const aggregate = () => [
+const bootFile = () => [
   {
-    manifest,
+    manifestUrl: MANIFEST_URL,
+    labelDictionaries: [{ language: 'en', url: 'mfe/defaultscreen/labels/en.json' }],
     entries: screens.map((screen) => ({
       id: entryId(screen.name),
       requiredProperties: [THEME, LANGUAGE],
@@ -118,9 +113,7 @@ describe('the default screen against a deep link', () => {
   beforeEach(() => {
     registry = undefined;
     vi.resetModules();
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-      Promise.resolve(new Response(JSON.stringify(aggregate()))),
-    );
+    vi.spyOn(globalThis, 'fetch').mockImplementation(serveBootFile(bootFile()));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
   });

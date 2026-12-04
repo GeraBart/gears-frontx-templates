@@ -5,7 +5,7 @@
  * `presentation.icon`) from data bundled with the shell: the build-time
  * generator `scripts/generate-menu-icons.ts` writes the used icons into
  * `public/generated-menu-icons.json`, bootstrap starts the fetch of that file
- * in parallel with the manifest aggregate, and this module registers what it
+ * in parallel with the boot file, and this module registers what it
  * carries with `addCollection` from `@iconify/react/offline`. Nothing here
  * contacts an icon API: an icon the file does not carry simply renders
  * without an icon (with one console warning per name in dev), which is what
@@ -94,13 +94,13 @@ export function warnMenuIconMissing(name: string): void {
     `[Menu icons] Icon "${name}" is not in the registered menu icon bundle ` +
       `(${MENU_ICONS_FILE}). The menu item renders without an icon. If the MFE was ` +
       `built apart from this shell, rebuild them together, or regenerate the file with ` +
-      `npm run generate:mfe-manifests.`
+      `npx tsx scripts/generate-menu-icons.ts.`
   );
 }
 
 /**
  * Where the icons file is served: in the shell's own folder, resolved the way
- * `manifestsUrl` in `../mfe/bootstrap.ts` resolves the manifest aggregate (a
+ * `bootFileUrl` in `../mfe/bootstrap.ts` resolves the boot file (a
  * relative base resolves against this module's own address, an absolute one
  * is used as it is).
  *
@@ -164,7 +164,7 @@ function isIconifyCollection(value: unknown): value is IconifyJSON {
 
 /**
  * Fetches the icons file and registers its collections. Called once, by
- * bootstrap, at the moment the manifest aggregate fetch starts, so the two
+ * bootstrap, at the moment the boot file fetch starts, so the two
  * requests run in parallel; resolving is fire-and-forget, and every failure
  * (a non-200 response, a broken body, a network error) collapses to one
  * console warning and a menu without icons.
@@ -206,7 +206,7 @@ export function startMenuIconsFetch(base: string, moduleUrl: string): void {
       status = 'unavailable';
       console.warn(
         `[Menu icons] Could not load ${url}: ${error instanceof Error ? error.message : String(error)}. ` +
-          `The menu renders without icons. Regenerate the file with npm run generate:mfe-manifests.`
+          `The menu renders without icons. Regenerate the file with npx tsx scripts/generate-menu-icons.ts.`
       );
     }
     notify();

@@ -7,7 +7,7 @@ import {
   themeSchema,
   screenDomain,
 } from '../../../src/index';
-import { labelDictionaryUrl, MenuLabels } from './menuLabels';
+import { MenuLabels } from './menuLabels';
 import { gtsPlugin } from '@gears-frontx/gts-plugin';
 
 const extension = 'gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~frontx.demo.screens.profile.v1';
@@ -81,29 +81,49 @@ describe('screen label schemas', () => {
 });
 
 describe('menu label loading', () => {
-  it('resolves files against dev, production, and sub-path MFE roots', () => {
-    expect(labelDictionaryUrl('labels/en.json', 'http://localhost:3001/', 'http://localhost:3000/generated-mfe-manifests.json'))
-      .toBe('http://localhost:3001/labels/en.json');
-    expect(labelDictionaryUrl('labels/en.json', 'mfe/demo-mfe/', 'https://example.com/generated-mfe-manifests.json'))
-      .toBe('https://example.com/mfe/demo-mfe/labels/en.json');
-    expect(labelDictionaryUrl('labels/en.json', 'mfe/demo-mfe/', 'https://example.com/apps/console/generated-mfe-manifests.json'))
-      .toBe('https://example.com/apps/console/mfe/demo-mfe/labels/en.json');
+  it.each([
+    ['a relative production url', 'mfe/demo-mfe/labels/en.json', 'https://example.com/generated-packages.json', 'https://example.com/mfe/demo-mfe/labels/en.json'],
+    ['a relative production url under a sub-path', 'mfe/demo-mfe/labels/en.json', 'https://example.com/apps/console/generated-packages.json', 'https://example.com/apps/console/mfe/demo-mfe/labels/en.json'],
+    ['an absolute development url', 'http://localhost:3001/labels/en.json', 'http://localhost:3000/generated-packages.json', 'http://localhost:3001/labels/en.json'],
+  ])('loads the dictionary of a record without a manifest from %s', async (_name, url, bootFileUrl, expected) => {
+    const loader = new MenuLabels(store());
+    loader.configure([{
+      extensions: [{ id: extension }],
+      labelDictionaries: [{ language: 'en', url }],
+    }], bootFileUrl);
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, json: async () => dictionary('en') }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect((await loader.load('en')).get(extension)).toBe('Profile');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(expected);
+  });
+
+  it('shares one load between records that name the same resolved address', async () => {
+    const loader = new MenuLabels(store());
+    loader.configure([
+      { extensions: [{ id: extension }], labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }] },
+      { extensions: [{ id: blankExtension }], labelDictionaries: [{ language: 'en', url: 'https://example.com/mfe/demo-mfe/labels/en.json' }] },
+    ], 'https://example.com/generated-packages.json');
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, json: async () => dictionary('en') }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await loader.load('en');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('loads only the selected language, caches each file, and leaves absent languages empty', async () => {
     const loader = new MenuLabels(store());
     loader.configure([
       {
-        manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
         extensions: [{ id: extension }],
-        labelDictionaries: [{ language: 'en', file: 'labels/en.json' }, { language: 'fr', file: 'labels/fr.json' }],
+        labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }, { language: 'fr', url: 'mfe/demo-mfe/labels/fr.json' }],
       },
       {
-        manifest: { metaData: { publicPath: 'mfe/_blank-mfe/' } },
         extensions: [{ id: blankExtension }],
-        labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
+        labelDictionaries: [{ language: 'en', url: 'mfe/_blank-mfe/labels/en.json' }],
       },
-    ], 'https://example.com/apps/console/generated-mfe-manifests.json');
+    ], 'https://example.com/apps/console/generated-packages.json');
     const fetchMock = vi.fn(async (url: string) => ({
       ok: true,
       json: async () => url.includes('/_blank-mfe/')
@@ -131,10 +151,9 @@ describe('menu label loading', () => {
     const register = vi.spyOn(plugin, 'register');
     const loader = new MenuLabels(plugin);
     loader.configure([{
-      manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
       extensions: [{ id: extension }],
-      labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
-    }], 'https://example.com/generated-mfe-manifests.json');
+      labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }],
+    }], 'https://example.com/generated-packages.json');
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ ...dictionary('en', 'Translated'), ...extra }) })));
 
     expect((await loader.load('en')).get(extension)).toBe('Translated');
@@ -145,10 +164,9 @@ describe('menu label loading', () => {
   it('validates labels after removing unrelated dictionary fields', async () => {
     const loader = new MenuLabels(store());
     loader.configure([{
-      manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
       extensions: [{ id: extension }],
-      labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
-    }], 'https://example.com/generated-mfe-manifests.json');
+      labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }],
+    }], 'https://example.com/generated-packages.json');
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
       ...dictionary('en', ''),
       id: extension,
@@ -168,10 +186,9 @@ describe('menu label loading', () => {
     const plugin = store();
     const loader = new MenuLabels(gtsPlugin);
     loader.configure([{
-      manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
       extensions: [{ id: extension }],
-      labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
-    }], 'https://example.com/generated-mfe-manifests.json', plugin);
+      labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }],
+    }], 'https://example.com/generated-packages.json', plugin);
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => dictionary('en', 'Translated') })));
 
     expect((await loader.load('en')).get(extension)).toBe('Translated');
@@ -186,10 +203,9 @@ describe('menu label loading', () => {
   ])('%s responses follow the retry policy', async (_name, responses, count, expected) => {
     const loader = new MenuLabels(store());
     loader.configure([{
-      manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
       extensions: [{ id: extension }],
-      labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
-    }], 'https://example.com/generated-mfe-manifests.json');
+      labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }],
+    }], 'https://example.com/generated-packages.json');
     const fetchMock = vi.fn(async (_url: string, _options?: RequestInit) => {
       const next = responses.shift();
       if (next instanceof Error) throw next;
@@ -208,10 +224,9 @@ describe('menu label loading', () => {
   it('does not publish a load with a retryable failure to peek', async () => {
     const loader = new MenuLabels(store());
     loader.configure([{
-      manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
       extensions: [{ id: extension }],
-      labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
-    }], 'https://example.com/generated-mfe-manifests.json');
+      labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }],
+    }], 'https://example.com/generated-packages.json');
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, statusText: 'Unavailable' })));
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -223,16 +238,15 @@ describe('menu label loading', () => {
   it('does not publish a load superseded by a later configure to peek', async () => {
     const loader = new MenuLabels(store());
     const source = {
-      manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
       extensions: [{ id: extension }],
-      labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
+      labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }],
     };
-    loader.configure([source], 'https://example.com/generated-mfe-manifests.json');
+    loader.configure([source], 'https://example.com/generated-packages.json');
     let respond = (_value: unknown) => {};
     vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { respond = resolve; })));
 
     const stale = loader.load('en');
-    loader.configure([source], 'https://example.com/other/generated-mfe-manifests.json');
+    loader.configure([source], 'https://example.com/other/generated-packages.json');
     respond({ ok: true, json: async () => dictionary('en') });
 
     expect((await stale).get(extension)).toBe('Profile');
@@ -243,15 +257,13 @@ describe('menu label loading', () => {
     const loader = new MenuLabels(store());
     loader.configure([
       {
-        manifest: { metaData: { publicPath: 'mfe/broken/' } },
         labelDictionaries: 'invalid' as never,
       },
       {
-        manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
         extensions: [{ id: extension }],
-        labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
+        labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }],
       },
-    ], 'https://example.com/generated-mfe-manifests.json');
+    ], 'https://example.com/generated-packages.json');
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => dictionary('en') }));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -263,10 +275,9 @@ describe('menu label loading', () => {
   it('skips non-object dictionary entries and loads valid siblings', async () => {
     const loader = new MenuLabels(store());
     loader.configure([{
-      manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
       extensions: [{ id: extension }],
-      labelDictionaries: [null, 'labels/en.json', { language: 'en', file: 'labels/en.json' }] as never,
-    }], 'https://example.com/generated-mfe-manifests.json');
+      labelDictionaries: [null, 'mfe/demo-mfe/labels/en.json', { language: 'en', url: 'mfe/demo-mfe/labels/en.json' }] as never,
+    }], 'https://example.com/generated-packages.json');
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => dictionary('en') }));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -278,16 +289,14 @@ describe('menu label loading', () => {
     const loader = new MenuLabels(store());
     loader.configure([
       {
-        manifest: { metaData: { publicPath: 'mfe/_blank-mfe/' } },
         extensions: [{ id: blankExtension }],
-        labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
+        labelDictionaries: [{ language: 'en', url: 'mfe/_blank-mfe/labels/en.json' }],
       },
       {
-        manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
         extensions: [{ id: extension }],
-        labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
+        labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }],
       },
-    ], 'https://example.com/generated-mfe-manifests.json');
+    ], 'https://example.com/generated-packages.json');
     vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
       ok: true,
       json: async () => url.includes('/_blank-mfe/')
@@ -311,10 +320,9 @@ describe('menu label loading', () => {
       value: 'en',
     };
     loader.configure([{
-      manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
       extensions: [{ id: extension }],
-      labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
-    }], 'https://example.com/generated-mfe-manifests.json');
+      labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }],
+    }], 'https://example.com/generated-packages.json');
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => unrelated })));
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -334,10 +342,9 @@ describe('menu label loading', () => {
   ])('ignores a %s with one warning', async (_name, response) => {
     const loader = new MenuLabels(store());
     loader.configure([{
-      manifest: { metaData: { publicPath: 'mfe/demo-mfe/' } },
       extensions: [{ id: extension }],
-      labelDictionaries: [{ language: 'en', file: 'labels/en.json' }],
-    }], 'https://example.com/generated-mfe-manifests.json');
+      labelDictionaries: [{ language: 'en', url: 'mfe/demo-mfe/labels/en.json' }],
+    }], 'https://example.com/generated-packages.json');
     const fetchMock = vi.fn(async () => response());
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubGlobal('fetch', fetchMock);

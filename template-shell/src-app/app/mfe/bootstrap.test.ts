@@ -144,7 +144,7 @@ describe('bootstrapMFE (host-app)', () => {
 
   /**
    * Serves a fresh Response per fetch call, the way a real server does:
-   * bootstrap now starts a menu icons fetch beside the manifest aggregate
+   * bootstrap now starts a menu icons fetch beside the boot file
    * fetch, and `mockResolvedValue(new Response(...))` would hand both calls
    * one Response object whose body the first reader consumes.
    */
@@ -182,7 +182,7 @@ describe('bootstrapMFE (host-app)', () => {
     Object.assign(app.actions, originalActions);
   });
 
-  it('registers the screen domain and the screen extension type before fetching manifests', async () => {
+  it('registers the screen domain and the screen extension type before fetching the boot file', async () => {
     serve('[]', { status: 200 });
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -200,13 +200,13 @@ describe('bootstrapMFE (host-app)', () => {
     expect(warnSpy).toHaveBeenCalled();
   });
 
-  it('starts the menu icons fetch beside the manifests fetch and never waits for it', async () => {
+  it('starts the menu icons fetch beside the boot file fetch and never waits for it', async () => {
     const requestedUrls: string[] = [];
     fetchSpy.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       requestedUrls.push(url);
       if (url.includes('generated-menu-icons.json')) {
-        // The icons file never arrives; the manifests path must not care.
+        // The icons file never arrives; the boot file path must not care.
         return new Promise<Response>(() => {});
       }
       return new Response('[]', { status: 200 });
@@ -217,34 +217,54 @@ describe('bootstrapMFE (host-app)', () => {
     await expect(bootstrapMFE(app)).resolves.toBeUndefined();
 
     // Both requests went out, and the icons one is not queued behind the
-    // manifests: it is the first fetch of the bootstrap.
+    // boot file: it is the first fetch of the bootstrap.
     expect(requestedUrls.some((url) => url.includes('generated-menu-icons.json'))).toBe(true);
     expect(requestedUrls[0].includes('generated-menu-icons.json')).toBe(true);
   });
 
-  it('requests the extension manifest aggregate with high fetch priority and revalidation', async () => {
+  it('requests the boot file with high fetch priority and revalidation', async () => {
     serve('[]', { status: 200 });
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const { bootstrapMFE } = await loadBootstrap();
     await bootstrapMFE(app);
 
-    // Two requests and no more: the menu icons bundle and the aggregate,
+    // Two requests and no more: the menu icons bundle and the boot file,
     // fetched once, with high priority and revalidated on every request.
     expect(fetchSpy).toHaveBeenCalledTimes(2);
-    const aggregateCalls = fetchSpy.mock.calls.filter(([input]: unknown[]) =>
-      String(input).includes('generated-mfe-manifests.json'),
+    const bootFileCalls = fetchSpy.mock.calls.filter(([input]: unknown[]) =>
+      String(input).includes('generated-packages.json'),
     );
-    expect(aggregateCalls).toHaveLength(1);
-    expect(aggregateCalls[0][1]).toEqual({ priority: 'high', cache: 'no-cache' });
+    expect(bootFileCalls).toHaveLength(1);
+    expect(bootFileCalls[0][1]).toEqual({ priority: 'high', cache: 'no-cache' });
     expect(
       fetchSpy.mock.calls.filter(([input]: unknown[]) => String(input).includes('generated-menu-icons.json')),
     ).toHaveLength(1);
   });
 
-  it('hands the fetched list text to the release recovery once, before parsing it', async () => {
+  it('fetches and registers no manifest at boot, whatever the records name', async () => {
+    const records = [
+      { manifestUrl: 'mfe/alpha/mfe-manifest.json', entries: [{ id: 'entry.alpha' }], extensions: [] },
+      { manifestUrl: 'https://cdn.example/beta/mfe-manifest.json', entries: [{ id: 'entry.beta' }], extensions: [] },
+    ];
+    serve(JSON.stringify(records), { status: 200 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const { bootstrapMFE } = await loadBootstrap();
+    await bootstrapMFE(app);
+
+    const requested = fetchSpy.mock.calls.map(([input]: unknown[]) => String(input));
+    expect(requested.some((url: string) => url.includes('mfe-manifest.json'))).toBe(false);
+    expect(requested).toHaveLength(2);
+    expect(registerInstance.mock.calls.map(([instance]) => (instance as { id: string }).id)).toEqual([
+      'entry.alpha',
+      'entry.beta',
+    ]);
+  });
+
+  it('hands the fetched boot file text to the release recovery once, before parsing it', async () => {
     const body = JSON.stringify([
-      { manifest: { id: 'manifest.demo' }, entries: [], extensions: [{ id: 'ext.demo', domain: 'screen-domain' }] },
+      { manifestUrl: 'mfe/demo/mfe-manifest.json', entries: [], extensions: [{ id: 'ext.demo', domain: 'screen-domain' }] },
     ]);
     serve(body, { status: 200 });
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -253,25 +273,25 @@ describe('bootstrapMFE (host-app)', () => {
     await bootstrapMFE(app);
 
     // The text goes over once, with the URL it was fetched from, and the
-    // list itself is still fetched exactly once.
+    // boot file itself is still fetched exactly once.
     expect(rememberReleaseList).toHaveBeenCalledTimes(1);
     expect(rememberReleaseList).toHaveBeenCalledWith(
-      expect.stringContaining('generated-mfe-manifests.json'),
+      expect.stringContaining('generated-packages.json'),
       body,
     );
     expect(
-      fetchSpy.mock.calls.filter(([input]: unknown[]) => String(input).includes('generated-mfe-manifests.json')),
+      fetchSpy.mock.calls.filter(([input]: unknown[]) => String(input).includes('generated-packages.json')),
     ).toHaveLength(1);
   });
 
   it('configures menu labels on the registry type system', async () => {
-    const aggregate = [{
-      manifest: { id: 'manifest.demo', metaData: { publicPath: '/mfe/demo/' } },
+    const bootFile = [{
+      manifestUrl: 'mfe/demo/mfe-manifest.json',
       entries: [],
       extensions: [{ id: 'ext.demo', domain: 'foreign-domain' }],
-      labelDictionaries: [{ language: 'fr', file: 'labels/fr.json' }],
+      labelDictionaries: [{ language: 'fr', url: 'mfe/demo/labels/fr.json' }],
     }];
-    serve(JSON.stringify(aggregate), { status: 200 });
+    serve(JSON.stringify(bootFile), { status: 200 });
     const { bootstrapMFE } = await loadBootstrap();
     const { menuLabels } = await import('./menuLabels');
     const configure = vi.spyOn(menuLabels, 'configure');
@@ -279,9 +299,9 @@ describe('bootstrapMFE (host-app)', () => {
     await bootstrapMFE(app);
 
     expect(configure).toHaveBeenCalledTimes(1);
-    const [manifests, aggregateUrl, typeSystem] = configure.mock.calls[0];
-    expect(manifests).toEqual(aggregate);
-    expect(aggregateUrl).toMatch(/generated-mfe-manifests\.json$/);
+    const [records, bootFileAddress, typeSystem] = configure.mock.calls[0];
+    expect(records).toEqual(bootFile);
+    expect(bootFileAddress).toMatch(/generated-packages\.json$/);
     expect(typeSystem).toBe(app.mfeRegistry?.typeSystem);
   });
 
@@ -472,18 +492,17 @@ describe('bootstrapMFE (host-app)', () => {
     expect(screenDeclaration.actions).not.toContain(unmountActionId);
   });
 
-  it('throws when the manifest fetch fails', async () => {
+  it('throws when the boot file fetch fails', async () => {
     serve('not found', { status: 404, statusText: 'Not Found' });
 
     const { bootstrapMFE } = await loadBootstrap();
-    await expect(bootstrapMFE(app)).rejects.toThrow(/Failed to load MFE manifests/);
+    await expect(bootstrapMFE(app)).rejects.toThrow(/Failed to load the MFE package records/);
   });
 
-  it('registers the aggregate action schemas before entries so entry type-refs validate', async () => {
+  it('registers the action schemas of the boot file before entries so entry type-refs validate', async () => {
     const screenDomainId = 'screen-domain';
     getDomain.mockImplementation((id: string) => (id === screenDomainId ? { id } : undefined));
 
-    const manifestEntity = { $id: 'manifest.demo', id: 'manifest.demo' };
     const entry = { id: 'entry.demo', actions: ['act.a'], domainActions: ['act.b'] };
     const ext = { id: 'ext.demo', domain: screenDomainId };
     const schemaActionA = { $id: 'gts://act.a' };
@@ -493,7 +512,7 @@ describe('bootstrapMFE (host-app)', () => {
     serve(
         JSON.stringify([
           {
-            manifest: manifestEntity,
+            manifestUrl: 'mfe/demo/mfe-manifest.json',
             entries: [entry],
             extensions: [ext],
             schemas: [schemaActionA, schemaActionB, schemaUnrelated],
@@ -505,7 +524,7 @@ describe('bootstrapMFE (host-app)', () => {
     const { bootstrapMFE } = await loadBootstrap();
     await bootstrapMFE(app);
 
-    // The aggregate's `schemas` (the action schemas entries' type-refs
+    // The boot file's `schemas` (the action schemas entries' type-refs
     // name) must be on the type system BEFORE the entries register, or
     // entry validation fails with "Referenced entity not found". The MFE
     // still registers its own solution schemas at mount for dispatch.
@@ -517,8 +536,8 @@ describe('bootstrapMFE (host-app)', () => {
     expect(
       registerSchema.mock.invocationCallOrder[0],
     ).toBeLessThan(registerInstance.mock.invocationCallOrder[0]);
-    // The manifest is not registered at boot: the handler asks for it on demand.
-    expect(registerInstance).not.toHaveBeenCalledWith(manifestEntity);
+    // No manifest is registered at boot: the handler asks for it on demand.
+    expect(registerInstance.mock.calls.map(([instance]) => (instance as { id: string }).id)).toEqual(['entry.demo']);
     expect(registerInstance).toHaveBeenCalledWith(entry);
     expect(registerExtension).toHaveBeenCalledWith(ext);
   });
@@ -529,7 +548,7 @@ describe('bootstrapMFE (host-app)', () => {
     getDomain.mockImplementation((id: string) => (id === 'screen-domain' ? { id } : undefined));
     serve(
         JSON.stringify([
-          { manifest: { $id: 'manifest.demo', id: 'manifest.demo' }, entries: [], extensions: [extA, extB] },
+          { manifestUrl: 'mfe/demo/mfe-manifest.json', entries: [], extensions: [extA, extB] },
         ]),
         { status: 200 },
     );
@@ -556,8 +575,8 @@ describe('bootstrapMFE (host-app)', () => {
     const pingSchema = { $id: 'gts://act.ping' };
     serve(
         JSON.stringify([
-          { manifest: { id: 'manifest.widget' }, entries: [widgetEntry], extensions: [widget] },
-          { manifest: { id: 'manifest.host' }, domains: [widgetsDomain], entries: [hostEntry], schemas: [pingSchema] },
+          { manifestUrl: 'mfe/widget/mfe-manifest.json', entries: [widgetEntry], extensions: [widget] },
+          { manifestUrl: 'mfe/host/mfe-manifest.json', domains: [widgetsDomain], entries: [hostEntry], schemas: [pingSchema] },
         ]),
         { status: 200 },
     );
@@ -586,8 +605,8 @@ describe('bootstrapMFE (host-app)', () => {
     const brokenExt = { id: 'ext.broken', domain: 'screen-domain', entry: 'entry.broken' };
     serve(
       JSON.stringify([
-        { manifest: { id: 'manifest.broken' }, entries: [{ id: 'entry.broken' }], extensions: [brokenExt] },
-        { manifest: { id: 'manifest.good' }, entries: [{ id: 'entry.good' }], extensions: [goodExt] },
+        { manifestUrl: 'mfe/broken/mfe-manifest.json', entries: [{ id: 'entry.broken' }], extensions: [brokenExt] },
+        { manifestUrl: 'mfe/good/mfe-manifest.json', entries: [{ id: 'entry.good' }], extensions: [goodExt] },
       ]),
       { status: 200 },
     );
@@ -598,7 +617,7 @@ describe('bootstrapMFE (host-app)', () => {
 
     expect(registerExtension).toHaveBeenCalledWith(goodExt);
     expect(registerExtension).not.toHaveBeenCalledWith(brokenExt);
-    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('manifest.broken'), expect.any(Error));
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('mfe/broken/mfe-manifest.json'), expect.any(Error));
   });
 
   it.each([
@@ -611,8 +630,8 @@ describe('bootstrapMFE (host-app)', () => {
     const goodExt = { id: 'ext.good', domain: 'screen-domain', entry: 'entry.good' };
     serve(
       JSON.stringify([
-        { manifest: { id: 'manifest.malformed' }, extensions: [], ...malformed },
-        { manifest: { id: 'manifest.good' }, entries: [{ id: 'entry.good' }], extensions: [goodExt] },
+        { manifestUrl: 'mfe/malformed/mfe-manifest.json', extensions: [], ...malformed },
+        { manifestUrl: 'mfe/good/mfe-manifest.json', entries: [{ id: 'entry.good' }], extensions: [goodExt] },
       ]),
       { status: 200 },
     );
@@ -633,8 +652,8 @@ describe('bootstrapMFE (host-app)', () => {
     const brokenExt = { id: 'ext.broken', domain: 'screen-domain' };
     serve(
       JSON.stringify([
-        { manifest: { id: 'manifest.broken' }, entries: [{ id: 'entry.broken' }], extensions: [brokenExt] },
-        { manifest: { id: 'manifest.good' }, entries: [], extensions: [goodExt] },
+        { manifestUrl: 'mfe/broken/mfe-manifest.json', entries: [{ id: 'entry.broken' }], extensions: [brokenExt] },
+        { manifestUrl: 'mfe/good/mfe-manifest.json', entries: [], extensions: [goodExt] },
       ]),
       { status: 200 },
     );
@@ -654,7 +673,7 @@ describe('bootstrapMFE (host-app)', () => {
     registerExtension.mockImplementation(async (extension: { id: string }) => {
       if (extension.id === 'ext.bad') throw new Error('rejected extension');
     });
-    serve(JSON.stringify([{ manifest: { id: 'manifest.demo' }, entries: [], extensions: [bad, good] }]), { status: 200 });
+    serve(JSON.stringify([{ manifestUrl: 'mfe/demo/mfe-manifest.json', entries: [], extensions: [bad, good] }]), { status: 200 });
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const { bootstrapMFE } = await loadBootstrap();
@@ -671,7 +690,7 @@ describe('bootstrapMFE (host-app)', () => {
     serve(
       JSON.stringify([
         {
-          manifest: { id: 'manifest.demo' },
+          manifestUrl: 'mfe/demo/mfe-manifest.json',
           entries: [],
           extensions: [{ id: 'ext.fine', domain: 'screen-domain' }, { id: 'ext.lost', domain: 'domain.nobody' }],
         },
@@ -695,7 +714,7 @@ describe('bootstrapMFE (host-app)', () => {
     serve(
       JSON.stringify([
         {
-          manifest: { id: 'manifest.demo' },
+          manifestUrl: 'mfe/demo/mfe-manifest.json',
           domains: [{ id: 'domain.foreign' }],
           entries: [],
           extensions: [{ id: 'ext.bad', domain: 'domain.foreign' }, good],
@@ -721,9 +740,9 @@ describe('bootstrapMFE (host-app)', () => {
     });
     serve(
       JSON.stringify([
-        { manifest: { id: 'manifest.broken' }, entries: [{ id: 'entry.broken' }], extensions: [] },
+        { manifestUrl: 'mfe/broken/mfe-manifest.json', entries: [{ id: 'entry.broken' }], extensions: [] },
         {
-          manifest: { id: 'manifest.good' },
+          manifestUrl: 'mfe/good/mfe-manifest.json',
           entries: [],
           extensions: [{ id: 'ext.bad', domain: 'screen-domain' }, { id: 'ext.good', domain: 'screen-domain' }],
         },
@@ -735,12 +754,12 @@ describe('bootstrapMFE (host-app)', () => {
 
     const { bootstrapMFE } = await loadBootstrap();
     await expect(bootstrapMFE(app)).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalledWith('[MFE Bootstrap] Disabled 2: manifest.broken, ext.bad');
+    expect(warn).toHaveBeenCalledWith('[MFE Bootstrap] Disabled 2: mfe/broken/mfe-manifest.json, ext.bad');
   });
 
   it.each([
-    ['entry', { id: 'ext.user', domain: 'screen-domain', entry: 'entry.broken' }, /entry 'entry\.broken'.*manifest\.broken/],
-    ['domain', { id: 'ext.user', domain: 'domain.broken', entry: 'entry.fine' }, /domain 'domain\.broken'.*manifest\.broken/],
+    ['entry', { id: 'ext.user', domain: 'screen-domain', entry: 'entry.broken' }, /entry 'entry\.broken'.*mfe\/broken\/mfe-manifest\.json/],
+    ['domain', { id: 'ext.user', domain: 'domain.broken', entry: 'entry.fine' }, /domain 'domain\.broken'.*mfe\/broken\/mfe-manifest\.json/],
   ])('rejects a later extension whose %s belongs to a disabled package, with a clear message', async (_kind, user, message) => {
     getDomain.mockImplementation((id: string) => (id === 'screen-domain' ? { id } : undefined));
     registerInstance.mockImplementation((instance: { id: string }) => {
@@ -750,12 +769,12 @@ describe('bootstrapMFE (host-app)', () => {
     serve(
       JSON.stringify([
         {
-          manifest: { id: 'manifest.broken' },
+          manifestUrl: 'mfe/broken/mfe-manifest.json',
           domains: [{ id: 'domain.broken' }],
           entries: [{ id: 'entry.broken' }],
           extensions: [],
         },
-        { manifest: { id: 'manifest.good' }, entries: [{ id: 'entry.fine' }], extensions: [user, fine] },
+        { manifestUrl: 'mfe/good/mfe-manifest.json', entries: [{ id: 'entry.fine' }], extensions: [user, fine] },
       ]),
       { status: 200 },
     );
@@ -781,9 +800,9 @@ describe('bootstrapMFE (host-app)', () => {
     const shared = { id: 'ext.shared', domain: 'screen-domain', entry: 'entry.shared' };
     serve(
       JSON.stringify([
-        { manifest: { id: 'manifest.good' }, entries: [{ id: 'entry.shared' }], extensions: [shared] },
+        { manifestUrl: 'mfe/good/mfe-manifest.json', entries: [{ id: 'entry.shared' }], extensions: [shared] },
         {
-          manifest: { id: 'manifest.broken' },
+          manifestUrl: 'mfe/broken/mfe-manifest.json',
           domains: [{ id: 'screen-domain' }],
           entries: [{ id: 'entry.shared' }, { id: 'entry.broken' }],
           extensions: [],
@@ -809,11 +828,11 @@ describe('bootstrapMFE (host-app)', () => {
     serve(
       JSON.stringify([
         {
-          manifest: { id: 'manifest.broken' },
+          manifestUrl: 'mfe/broken/mfe-manifest.json',
           entries: [{ id: 'entry.broken' }, { id: 'entry.shared' }],
           extensions: [],
         },
-        { manifest: { id: 'manifest.good' }, entries: [{ id: 'entry.shared' }], extensions: [shared] },
+        { manifestUrl: 'mfe/good/mfe-manifest.json', entries: [{ id: 'entry.shared' }], extensions: [shared] },
       ]),
       { status: 200 },
     );
@@ -833,9 +852,9 @@ describe('bootstrapMFE (host-app)', () => {
     });
     serve(
       JSON.stringify([
-        { manifest: { id: 'manifest.broken' }, entries: [{ id: 'entry.broken' }], extensions: [], labelDictionaries: [{ id: 'labels.broken' }] },
+        { manifestUrl: 'mfe/broken/mfe-manifest.json', entries: [{ id: 'entry.broken' }], extensions: [], labelDictionaries: [{ id: 'labels.broken' }] },
         {
-          manifest: { id: 'manifest.good' },
+          manifestUrl: 'mfe/good/mfe-manifest.json',
           entries: [],
           extensions: [{ id: 'ext.good', domain: 'screen-domain' }],
           labelDictionaries: [{ id: 'labels.good' }],
@@ -852,7 +871,7 @@ describe('bootstrapMFE (host-app)', () => {
     await expect(bootstrapMFE(app)).resolves.toBeUndefined();
 
     const handed = configure.mock.calls[0]![0];
-    expect(handed.map((config) => Reflect.get(config.manifest, 'id'))).toEqual(['manifest.good']);
+    expect(handed.map((config) => (config as { manifestUrl?: string }).manifestUrl)).toEqual(['mfe/good/mfe-manifest.json']);
   });
 
   it('skips extension registration when host does not own the target domain', async () => {
@@ -860,7 +879,7 @@ describe('bootstrapMFE (host-app)', () => {
     serve(
         JSON.stringify([
           {
-            manifest: { $id: 'manifest.foreign', id: 'manifest.foreign' },
+            manifestUrl: 'mfe/foreign/mfe-manifest.json',
             entries: [],
             extensions: [{ id: 'ext.foreign', domain: 'foreign-domain' }],
           },
@@ -1167,28 +1186,28 @@ describe('bootstrapMFE (host-app)', () => {
     });
   });
 
-  describe('manifestsUrl', () => {
-    it('reads the aggregate next to the shell at the root of a domain', async () => {
-      const { manifestsUrl } = await import('./bootstrap');
+  describe('bootFileUrl', () => {
+    it('reads the boot file next to the shell at the root of a domain', async () => {
+      const { bootFileUrl } = await import('./bootstrap');
 
-      expect(manifestsUrl('./', 'https://example.com/assets/index-a1b2c3.js')).toBe(
-        'https://example.com/generated-mfe-manifests.json',
+      expect(bootFileUrl('./', 'https://example.com/assets/index-a1b2c3.js')).toBe(
+        'https://example.com/generated-packages.json',
       );
     });
 
-    it('reads the aggregate next to the shell under a sub-path', async () => {
-      const { manifestsUrl } = await import('./bootstrap');
+    it('reads the boot file next to the shell under a sub-path', async () => {
+      const { bootFileUrl } = await import('./bootstrap');
 
-      expect(manifestsUrl('./', 'https://example.com/apps/console/assets/index-a1b2c3.js')).toBe(
-        'https://example.com/apps/console/generated-mfe-manifests.json',
+      expect(bootFileUrl('./', 'https://example.com/apps/console/assets/index-a1b2c3.js')).toBe(
+        'https://example.com/apps/console/generated-packages.json',
       );
     });
 
     it('uses an absolute base (the dev server) as it is', async () => {
-      const { manifestsUrl } = await import('./bootstrap');
+      const { bootFileUrl } = await import('./bootstrap');
 
-      expect(manifestsUrl('/', 'http://localhost:5173/src-app/app/mfe/bootstrap.ts')).toBe(
-        'http://localhost:5173/generated-mfe-manifests.json',
+      expect(bootFileUrl('/', 'http://localhost:5173/src-app/app/mfe/bootstrap.ts')).toBe(
+        'http://localhost:5173/generated-packages.json',
       );
     });
   });
