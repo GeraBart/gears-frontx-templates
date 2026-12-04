@@ -18,10 +18,27 @@
  * Fixture origins add `Access-Control-Allow-Origin: *` — the shell fetches
  * manifests, remote entries and unit text cross-origin.
  *
- * The shell's `generated-mfe-manifests.json` is served from the fixture
- * dists on disk (built from each `dist/mfe-manifest.json` at server start,
- * publicPath resolved to the fixture origin), overriding the `[]` the
- * checked-in build ships.
+ * Both shapes of the shell's boot file are served from the fixture dists on
+ * disk (built from each `dist/mfe-manifest.json` at server start, publicPath
+ * resolved to the fixture origin), on every shell origin, and the page asks for
+ * the one it knows:
+ *
+ *   `/generated-packages.json`            the package list of the tree under
+ *     test: one record per package, no manifest, `manifestUrl` =
+ *     `mfe/<package>/mfe-manifest.json`, and `labelDictionaries`
+ *     as `[{ language, url }]` with the absolute address on the fixture origin
+ *   `/mfe/<package>/mfe-manifest.json`    the package's bare manifest
+ *     (`id`, `metaData`, `exposes`, `units`, `lists`), never wrapped
+ *   `/generated-mfe-manifests.json`       the merge base's aggregate: each
+ *     package's manifest inline, for the base tree the load gates measure
+ *
+ * The shape is never chosen by a path or a package name. The package list and
+ * the bare manifests are answered when every fixture's `mfe-manifest.json`
+ * carries the current producer's `exposes` table (they are made of it); the
+ * merge base's fixtures were built by the producer of its own time, whose
+ * manifests have none, so a base tree answers its aggregate alone and
+ * `/generated-packages.json` falls through to the shell dist like any
+ * unknown path.
  */
 
 import { createHash } from 'node:crypto';
@@ -31,7 +48,7 @@ import { execFileSync } from 'node:child_process';
 import { gzipSync, brotliCompressSync } from 'node:zlib';
 import { readFileSync, existsSync, statSync, readdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, normalize, resolve } from 'node:path';
+import { basename, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { SHELL_PORT, SHELL_PORT_CSP_BLOB, SHELL_PORT_CSP_STRICT } from './ports.mjs';
@@ -225,6 +242,56 @@ function buildAggregate(fixtures) {
   return JSON.stringify(packages);
 }
 
+/** The package's folder name: the segment of `mfe/<package>/mfe-manifest.json`. */
+function packageNameOf(dist) {
+  return basename(join(dist, '..'));
+}
+
+/** The address a package's bare manifest is served at, relative to the boot file. */
+function manifestUrlOf(packageName) {
+  return `mfe/${packageName}/mfe-manifest.json`;
+}
+
+/**
+ * The package list `generated-packages.json`: one record per fixture, without
+ * its manifest and with the address that serves it. Each label dictionary the
+ * fixture declares as `{ language, file }` is recorded as `{ language, url }`,
+ * `url` being the absolute address on the fixture origin where the file is
+ * served (the file resolved against the fixture's own public path).
+ */
+export function buildPackageList(fixtures) {
+  const records = fixtures.map(({ dist, manifest, port }) => ({
+    ...(manifest.domains !== undefined && { domains: manifest.domains }),
+    entries: manifest.entries ?? [],
+    extensions: manifest.extensions ?? [],
+    ...(manifest.schemas !== undefined && { schemas: manifest.schemas }),
+    ...(manifest.labelDictionaries !== undefined && {
+      labelDictionaries: manifest.labelDictionaries.map(({ language, file }) => ({
+        language,
+        url: new URL(file, `${fixtureOrigin(port)}/`).href,
+      })),
+    }),
+    manifestUrl: manifestUrlOf(packageNameOf(dist)),
+  }));
+  return JSON.stringify(records);
+}
+
+/**
+ * The bare manifest a package serves at its `manifestUrl`: the manifest of the
+ * fixture's `mfe-manifest.json` with `metaData.publicPath` set to the fixture's
+ * absolute origin (the fixtures run on their own origins), unwrapped.
+ */
+export function buildBareManifest({ manifest, port }) {
+  const { id, metaData, exposes, units, lists } = manifest.manifest;
+  return JSON.stringify({
+    id,
+    metaData: { ...metaData, publicPath: `${fixtureOrigin(port)}/` },
+    exposes,
+    units,
+    lists,
+  });
+}
+
 function send(res, status, body, headers = {}) {
   res.writeHead(status, headers);
   res.end(body);
@@ -414,6 +481,8 @@ export function startServers() {
     manifest: JSON.parse(readFileSync(join(dist, 'mfe-manifest.json'), 'utf-8')),
   }));
   const aggregate = buildAggregate(fixtures);
+  const emitsBareManifests = fixtures.every((f) => f.manifest.manifest?.exposes !== undefined);
+  const packageList = emitsBareManifests ? buildPackageList(fixtures) : undefined;
   const creds = PROTOCOL === 'h2' ? h2Credentials() : undefined;
   const servers = [];
 
@@ -421,6 +490,17 @@ export function startServers() {
   // start (compression_matrix) — no compression time is measured per
   // request. Both are reused for every run in the matrix cell.
   const aggregateBodies = precompress('aggregate', Buffer.from(aggregate, 'utf-8'));
+  const packageListBodies =
+    packageList === undefined ? undefined : precompress('package-list', Buffer.from(packageList, 'utf-8'));
+  /** Bare manifest bodies by the path each is served at on a shell origin. */
+  const manifestBodies = new Map(
+    packageList === undefined
+      ? []
+      : fixtures.map((f) => [
+          `/${manifestUrlOf(packageNameOf(f.dist))}`,
+          precompress(`manifest:${f.dist}`, Buffer.from(buildBareManifest(f), 'utf-8')),
+        ]),
+  );
   const probeBodies = precompress('probe.html', readFileSync(PROBE_PAGE));
 
   const requestCountsEndpoint = (req, res) => {
@@ -454,8 +534,14 @@ export function startServers() {
         ...(csp ? { 'content-security-policy': csp } : {}),
       });
     }
-    if (path === '/generated-mfe-manifests.json') {
-      return serveCompressed(res, aggregateBodies, acceptEncoding, {
+    const jsonBodies =
+      path === '/generated-mfe-manifests.json'
+        ? aggregateBodies
+        : path === '/generated-packages.json'
+          ? packageListBodies
+          : manifestBodies.get(path);
+    if (jsonBodies !== undefined) {
+      return serveCompressed(res, jsonBodies, acceptEncoding, {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': 'no-cache',
         ...(csp ? { 'content-security-policy': csp } : {}),

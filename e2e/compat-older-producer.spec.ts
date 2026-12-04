@@ -15,11 +15,11 @@ import { waitForMountedScreen } from './mountedScreen';
  * `lists`. It is served from its own origin next to the current shell. The
  * shell registers entities eagerly and asks `provideManifest` for the manifest
  * that serves an entry the first time that entry loads, so the older build
- * reaches the shell the way every manifest does: the aggregate
- * `generated-mfe-manifests.json` is rewritten so the older manifest is the one
- * that serves the blank MFE's entry. The type system rejects that manifest when
+ * reaches the shell the way every manifest does: through the `manifestUrl` of
+ * the blank package's record in `generated-packages.json`, whose answer is
+ * replaced by the older manifest. The type system rejects that manifest when
  * the handler registers it, the load of the blank MFE fails, and every other
- * microfrontend of the aggregate loads.
+ * microfrontend of the package list loads.
  *
  * The generator's refusal of a build without `exposes` is covered by
  * `template-shell/__tests__/mfe-manifest-older-producer.test.ts`.
@@ -44,10 +44,9 @@ interface Manifest {
   shared?: unknown[];
   exposes?: Record<string, unknown>;
 }
-interface PackageConfig {
-  manifest: Manifest;
-  entries: Array<{ id: string }>;
+interface PackageRecord {
   extensions?: Array<{ id: string; entry: string }>;
+  manifestUrl: string;
 }
 
 /** The older build's own manifest, as the older producer wrote it. */
@@ -88,42 +87,35 @@ test.afterAll(async () => {
   await new Promise((done) => server.close(done));
 });
 
-/** Serves the shell an aggregate built from the server's own, as `change` rewrites it. */
-async function serveAggregate(page: Page, change: (served: PackageConfig[]) => PackageConfig[]): Promise<void> {
-  await page.route('**/generated-mfe-manifests.json', async (route) => {
-    const served = (await (await route.fetch()).json()) as PackageConfig[];
+/** True for the package the older build replaces: the current blank microfrontend. */
+const isBlank = (record: PackageRecord): boolean =>
+  record.extensions?.some((extension) => extension.id === BLANK_HOME_EXTENSION_ID) === true;
+
+/**
+ * Answers the `manifestUrl` of the blank package's record with the older
+ * manifest: the older build's own manifest, its `publicPath` resolved to the
+ * origin that serves it, carries the `exposes` naming the entry (the older
+ * producer wrote none, so the current served manifest is what binds the entry
+ * to it). Every other package's manifest is served untouched.
+ */
+async function serveOlderManifestForBlank(page: Page): Promise<void> {
+  const records = (await (await page.request.get(`${SHELL}/generated-packages.json`)).json()) as PackageRecord[];
+  const blank = records.find(isBlank);
+  if (blank === undefined) throw new Error('the package list names no record for the blank microfrontend');
+  await page.route(`**/${blank.manifestUrl}`, async (route) => {
+    const served = (await (await route.fetch()).json()) as Manifest;
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       headers: { 'cache-control': 'no-cache' },
-      body: JSON.stringify(change(served)),
+      body: JSON.stringify({
+        ...emitted.manifest,
+        metaData: { ...emitted.manifest.metaData, publicPath: `${OLD_ORIGIN}/` },
+        exposes: served.exposes,
+      }),
     });
   });
 }
-
-/** True for the package the older build replaces: the current blank microfrontend. */
-const isBlank = (config: PackageConfig): boolean =>
-  config.extensions?.some((extension) => extension.id === BLANK_HOME_EXTENSION_ID) === true;
-
-/**
- * The older manifest serves the blank MFE's entry: the older build's own
- * manifest, its `publicPath` resolved to the origin that serves it, carries the
- * `exposes` naming the entry (the older producer wrote none, so the aggregate
- * is what binds the entry to it).
- */
-const olderManifestServesBlank = (served: PackageConfig[]): PackageConfig[] =>
-  served.map((config) =>
-    isBlank(config)
-      ? {
-          ...config,
-          manifest: {
-            ...emitted.manifest,
-            metaData: { ...emitted.manifest.metaData, publicPath: `${OLD_ORIGIN}/` },
-            exposes: config.manifest.exposes,
-          },
-        }
-      : config,
-  );
 
 test('the manifest the older build wrote carries shared[] and no exposes or unit table', () => {
   expect(emitted.manifest.metaData.publicPath).toBe('auto');
@@ -134,7 +126,7 @@ test('the manifest the older build wrote carries shared[] and no exposes or unit
 });
 
 test('the older manifest is rejected: only the blank MFE fails to load and every other MFE loads', async ({ page }) => {
-  await serveAggregate(page, olderManifestServesBlank);
+  await serveOlderManifestForBlank(page);
   const oldRequests: string[] = [];
   page.on('request', (r) => {
     if (r.url().startsWith(OLD_ORIGIN)) oldRequests.push(new URL(r.url()).pathname);
@@ -144,7 +136,7 @@ test('the older manifest is rejected: only the blank MFE fails to load and every
   await page.goto(`${SHELL}/`);
   await expect(page.locator('#root')).not.toBeEmpty({ timeout: 60_000 });
 
-  // Another microfrontend of the aggregate loads and mounts.
+  // Another microfrontend of the package list loads and mounts.
   await page.getByTestId(menuItemTestId(HELLO_WORLD_EXTENSION_ID)).click();
   await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, 60_000);
 

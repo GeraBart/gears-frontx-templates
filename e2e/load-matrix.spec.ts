@@ -266,9 +266,15 @@ async function measureSession(
     // finds no root attached, and an exclusive domain admits at most two
     // queued mounts, so the dispatch is a load, which no domain gates.) The
     // session completes when the five entry modules have finished loading.
+    //
+    // The entry addresses are resolved from Node (the boot file and each
+    // package manifest, `startupDispatch.ts`) before the measured window
+    // opens: those requests are not part of the measurement and never appear
+    // in the page's network log, and the page itself requests no manifest
+    // before the dispatch.
+    const startup = await resolveStartupEntries(page, PARALLEL_STARTUP_ROUTES);
     const t0 = Date.now();
     sessionStart = net.length;
-    const startup = await resolveStartupEntries(page, PARALLEL_STARTUP_ROUTES);
     entryUrls = startup.map((entry) => entry.url);
     await dispatchStartupLoads(page, startup);
     await expect

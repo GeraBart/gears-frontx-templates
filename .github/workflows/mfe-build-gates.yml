@@ -161,9 +161,11 @@ jobs:
             (cd "$dir" && npx vite build)
           fi
         done
-        # The shell dist is a list-completeness input (boot chunk + its units).
-        # The shell fetches public/generated-menu-icons.json at run time and
-        # only this generator writes it; a bare `vite build` does not run it.
+        # The shell dist is a list-completeness input (boot chunk + its units);
+        # the gate reads no package list, so no publish step runs here. The shell
+        # fetches public/generated-menu-icons.json at run time and only this
+        # generator writes it, before vite build; a bare `vite build` does not
+        # run it.
         npx tsx scripts/generate-menu-icons.ts
         echo "==> vite build (shell)"
         npx vite build
@@ -181,8 +183,9 @@ jobs:
     # The two-release suite (e2e/stale-release.spec.ts) runs here, not in the
     # browser job: it needs the composed one-origin dist with the example
     # screens, which only this job builds. The browser job's tree
-    # (scripts/build-tree.mjs) has no screen list file and no mfe/ folder in
-    # the shell dist, so the spec could not find release A there.
+    # (scripts/build-tree.mjs) has no generated-packages.json and no mfe/ folder
+    # in the shell dist (`npm run build` writes both through packages:publish),
+    # so the spec could not find release A there.
     - name: Build the one-origin dist for the two-release suite
       env:
         FRONTX_INCLUDE_TEMPLATE_EXAMPLES: '1'
@@ -190,7 +193,7 @@ jobs:
         set -euo pipefail
         cd "$COMPOSED_DIR"
         npm run build
-        [ -f dist/generated-mfe-manifests.json ] || { echo "::error::dist/generated-mfe-manifests.json is missing after npm run build"; exit 1; }
+        [ -f dist/generated-packages.json ] || { echo "::error::dist/generated-packages.json is missing after npm run build"; exit 1; }
         [ -d dist/mfe ] || { echo "::error::dist/mfe is missing after npm run build"; exit 1; }
 
     - name: Install e2e dependencies
