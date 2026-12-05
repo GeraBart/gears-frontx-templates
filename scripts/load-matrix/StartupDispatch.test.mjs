@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveStartupEntries } from '../../e2e/startupDispatch.ts';
+import { MERGE_BASE_AGGREGATE_FILE, resolveStartupEntries } from '../../e2e/startupDispatch.ts';
 
 const PAGE_URL = 'https://localhost:4173/';
 
@@ -54,7 +54,7 @@ const BASE_RESULT = [
   { id: 'x.hello', domain: 'screen', url: 'https://localhost:3001/assets/hello.js' },
 ];
 
-const AGGREGATE_URL = `${PAGE_URL}generated-mfe-manifests.json`;
+const AGGREGATE_URL = `${PAGE_URL}${MERGE_BASE_AGGREGATE_FILE}`;
 const PACKAGES_URL = `${PAGE_URL}generated-packages.json`;
 
 describe('resolveStartupEntries', () => {
