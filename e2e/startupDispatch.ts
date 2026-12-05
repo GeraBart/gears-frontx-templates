@@ -39,6 +39,9 @@ async function readJson(page: Page, url: string): Promise<unknown | undefined> {
   return response.json();
 }
 
+/** The merge base's boot file: every package manifest inline. */
+export const MERGE_BASE_AGGREGATE_FILE = 'generated-mfe-manifests.json';
+
 /**
  * Resolves the startup extensions on the given routes, and each one's entry
  * module (the `module` of the `exposes` record of its manifest that names its
@@ -64,7 +67,7 @@ export async function resolveStartupEntries(page: Page, routes: readonly string[
   const records = await readJson(page, bootFileUrl);
   if (records !== undefined) return resolveFromRecords(page, routes, bootFileUrl, records as HeadRecord[]);
 
-  const aggregate = await readJson(page, new URL('generated-mfe-manifests.json', base).href);
+  const aggregate = await readJson(page, new URL(MERGE_BASE_AGGREGATE_FILE, base).href);
   if (aggregate === undefined) {
     throw new Error(`neither generated-packages.json nor generated-mfe-manifests.json is served under ${base.href}`);
   }
