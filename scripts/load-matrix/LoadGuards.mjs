@@ -11,8 +11,17 @@
  *   - shell boot (first render = `#root` ≥ 1 child via `measureBoot`)
  *   - shell + startup extensions
  *   - session shell+1, shell+5-sequential, shell+5-parallel-startup
- *   - MFE load-to-mount
+ *   - MFE load-to-mount, judged as boot + first screen (the median boot plus
+ *     the median menu-click-to-mount of the same tree), because a package's
+ *     first load fetches its manifest before its files
  * and HTTP/1.1 shell boot on the office-LAN and Fast 4G profiles.
+ *
+ * The parallel-startup session and shell + startup extensions judge the
+ * startup entries whose package had already loaded before the session began
+ * (`StartupGuardSet.mjs`); a package's first load in the window is reported
+ * and never judged, because shell+1 (boot + step) and the MFE load-to-mount
+ * guard (boot + first screen) judge that cost. The judge receives the
+ * resulting number and an optional `detail` the finding repeats.
  *
  * A median that is not a positive finite number — the base's or the
  * head's — is a missing measurement: the judge throws, so no guard passes
@@ -45,6 +54,7 @@
  * @property {number} allowed
  * @property {number} ratio headMs / baseMs
  * @property {string} [finding]
+ * @property {string} [detail] what the number is made of, repeated in the finding
  * @property {GuardCell} cell
  * @property {string} guard
  */
@@ -82,16 +92,17 @@ export class LoadGuards {
    * @returns {GuardResult}
    * @private
    */
-  #judge({ headMs, baseMs, guard, cell }) {
+  #judge({ headMs, baseMs, guard, cell, detail }) {
     LoadGuards.#requireMeasurement(guard, 'base', baseMs);
     LoadGuards.#requireMeasurement(guard, 'head', headMs);
     const allowed = Math.ceil(baseMs * (1 + this.#noiseMargin));
     const pass = headMs <= allowed;
     /** @type {GuardResult} */
     const result = { pass, headMs, baseMs, allowed, ratio: headMs / baseMs, cell, guard };
+    if (detail !== undefined) result.detail = detail;
     if (!pass) {
       result.finding =
-        `${guard}: head ${headMs}ms vs merge base ${baseMs}ms (allowed ${allowed}ms ` +
+        `${guard}: head ${headMs}ms vs merge base ${baseMs}ms${detail === undefined ? '' : ` [${detail}]`} (allowed ${allowed}ms ` +
         `at the ${Math.round(this.#noiseMargin * 100)}% noise margin) — ${guard} regressed in cell ${JSON.stringify(cell)}`;
     }
     return result;
@@ -105,11 +116,12 @@ export class LoadGuards {
    * @param {Profile} p.profile
    * @param {Protocol} p.protocol
    * @param {Compression} p.compression
+   * @param {string} [p.detail]
    * @returns {GuardResult}
    * @private
    */
-  #judgeCold(guard, { headMs, baseMs, profile, protocol, compression }) {
-    return this.#judge({ headMs, baseMs, guard, cell: { protocol, profile, compression, cacheState: 'cold' } });
+  #judgeCold(guard, { headMs, baseMs, profile, protocol, compression, detail }) {
+    return this.#judge({ headMs, baseMs, guard, detail, cell: { protocol, profile, compression, cacheState: 'cold' } });
   }
 
   /**
@@ -144,14 +156,27 @@ export class LoadGuards {
   }
 
   /**
-   * MFE load-to-mount guard: menu click to the MFE mounted in the screen
-   * container.
+   * MFE load-to-mount guard, boot + first screen: the median shell boot plus
+   * the median menu click to the MFE mounted in the screen container, both of
+   * the same tree. Each part must be a positive finite number in each tree.
+   * The verdict's `headMs` and `baseMs` are the sums; its `detail` (and the
+   * finding) names the parts.
    *
-   * @param {{ headMs: number, baseMs: number, profile: Profile, protocol: Protocol, compression: Compression }} opts
+   * @param {{ headBootMs: number, headMfeMs: number, baseBootMs: number, baseMfeMs: number, profile: Profile, protocol: Protocol, compression: Compression }} opts
    * @returns {GuardResult}
    */
-  judgeMfeLoadToMount(opts) {
-    return this.#judgeCold('MFE load-to-mount', opts);
+  judgeMfeLoadToMount({ headBootMs, headMfeMs, baseBootMs, baseMfeMs, ...opts }) {
+    const guard = 'MFE load-to-mount';
+    const base = LoadGuards.#requireMeasurement(`${guard} boot`, 'base', baseBootMs) +
+      LoadGuards.#requireMeasurement(guard, 'base', baseMfeMs);
+    const head = LoadGuards.#requireMeasurement(`${guard} boot`, 'head', headBootMs) +
+      LoadGuards.#requireMeasurement(guard, 'head', headMfeMs);
+    return this.#judgeCold(guard, {
+      ...opts,
+      headMs: head,
+      baseMs: base,
+      detail: `boot + first screen: head ${headBootMs}+${headMfeMs}ms, merge base ${baseBootMs}+${baseMfeMs}ms`,
+    });
   }
 
   /**
