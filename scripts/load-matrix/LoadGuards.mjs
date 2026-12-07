@@ -88,6 +88,17 @@ export class LoadGuards {
   }
 
   /**
+   * The comparison every verdict line opens with, the failing finding and the
+   * runner's passing one alike: the guard, both numbers and the detail.
+   *
+   * @param {{ guard: string, headMs: number, baseMs: number, detail?: string }} p
+   * @returns {string}
+   */
+  static describeComparison({ guard, headMs, baseMs, detail }) {
+    return `${guard}: head ${headMs}ms vs merge base ${baseMs}ms${detail === undefined ? '' : ` [${detail}]`}`;
+  }
+
+  /**
    * @param {Object} p
    * @returns {GuardResult}
    * @private
@@ -102,7 +113,7 @@ export class LoadGuards {
     if (detail !== undefined) result.detail = detail;
     if (!pass) {
       result.finding =
-        `${guard}: head ${headMs}ms vs merge base ${baseMs}ms${detail === undefined ? '' : ` [${detail}]`} (allowed ${allowed}ms ` +
+        `${LoadGuards.describeComparison({ guard, headMs, baseMs, detail })} (allowed ${allowed}ms ` +
         `at the ${Math.round(this.#noiseMargin * 100)}% noise margin) — ${guard} regressed in cell ${JSON.stringify(cell)}`;
     }
     return result;
@@ -135,8 +146,9 @@ export class LoadGuards {
   }
 
   /**
-   * Shell + startup extensions guard: navigation until the startup
-   * extensions have loaded.
+   * Shell + startup extensions guard: navigation until the guarded startup
+   * entries have loaded (the entries whose package had loaded before the
+   * session).
    *
    * @param {{ headMs: number, baseMs: number, profile: Profile, protocol: Protocol, compression: Compression }} opts
    * @returns {GuardResult}
@@ -160,7 +172,10 @@ export class LoadGuards {
    * the median menu click to the MFE mounted in the screen container, both of
    * the same tree. Each part must be a positive finite number in each tree.
    * The verdict's `headMs` and `baseMs` are the sums; its `detail` (and the
-   * finding) names the parts.
+   * finding) names the parts and states the first screen's head/base ratio and
+   * delta as report-only text: the sum is judged, so this guard does not bound
+   * first-screen growth on its own (the h2 shell+1 cell, whose boot is about
+   * 1.5 s, bounds large first-screen regressions).
    *
    * @param {{ headBootMs: number, headMfeMs: number, baseBootMs: number, baseMfeMs: number, profile: Profile, protocol: Protocol, compression: Compression }} opts
    * @returns {GuardResult}
@@ -168,14 +183,17 @@ export class LoadGuards {
   judgeMfeLoadToMount({ headBootMs, headMfeMs, baseBootMs, baseMfeMs, ...opts }) {
     const guard = 'MFE load-to-mount';
     const base = LoadGuards.#requireMeasurement(`${guard} boot`, 'base', baseBootMs) +
-      LoadGuards.#requireMeasurement(guard, 'base', baseMfeMs);
+      LoadGuards.#requireMeasurement(`${guard} first screen`, 'base', baseMfeMs);
     const head = LoadGuards.#requireMeasurement(`${guard} boot`, 'head', headBootMs) +
-      LoadGuards.#requireMeasurement(guard, 'head', headMfeMs);
+      LoadGuards.#requireMeasurement(`${guard} first screen`, 'head', headMfeMs);
+    const screenRatio = Math.round((headMfeMs / baseMfeMs) * 100) / 100;
     return this.#judgeCold(guard, {
       ...opts,
       headMs: head,
       baseMs: base,
-      detail: `boot + first screen: head ${headBootMs}+${headMfeMs}ms, merge base ${baseBootMs}+${baseMfeMs}ms`,
+      detail:
+        `boot + first screen: head ${headBootMs}+${headMfeMs}ms, merge base ${baseBootMs}+${baseMfeMs}ms; ` +
+        `first screen alone, report only: ratio ${screenRatio}, delta ${headMfeMs - baseMfeMs}ms`,
     });
   }
 

@@ -27,7 +27,11 @@ import { applyEnvCpuThrottle } from './cpuThrottle';
  * Mbps up, 150 ms RTT — plus 4x CPU slowdown. MFE load is timed from the
  * mount action (menu click, issued after the default screen has mounted) to
  * the MFE mounted/rendered in the screen container, not to the first
- * remote-entry response.
+ * remote-entry response. That part, menu click to mount, is the first screen of the
+ * guard: the load-to-mount guard judges `medianBoot` plus `medianMfe` (boot
+ * plus first screen) against the merge base, because a package's first load
+ * fetches its manifest before its files, and prints the first screen's
+ * head/base ratio as report-only text.
  */
 
 const SHELL = `${scheme}://localhost:${SHELL_PORT}`;
