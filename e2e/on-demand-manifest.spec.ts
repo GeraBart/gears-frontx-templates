@@ -123,7 +123,7 @@ function loadExtensions(page: Page, records: readonly PackageRecord[], extension
     page,
     extensionIds.map((id) => {
       const domain = recordOf(records, id).extensions!.find((e) => e.id === id)!.domain;
-      return { id, domain, url: '' };
+      return { id, domain };
     }),
   );
 }

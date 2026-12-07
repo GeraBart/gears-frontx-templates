@@ -267,7 +267,10 @@ function resolveFromAggregate(
  * attached, and an exclusive domain admits at most two queued mounts, so
  * the dispatch is a load, which no domain gates.)
  */
-export async function dispatchStartupLoads(page: Page, startup: readonly StartupEntry[]): Promise<void> {
+export async function dispatchStartupLoads(
+  page: Page,
+  startup: readonly Pick<StartupEntry, 'id' | 'domain'>[],
+): Promise<void> {
   await page.evaluate(async (startup) => {
     const LOAD_EXT = 'gts.frontx.mfes.comm.action.v1~frontx.mfes.ext.load_ext.v1~';
     // The shell's registry, read from the React tree the way a component reads it.

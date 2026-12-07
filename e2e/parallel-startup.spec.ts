@@ -35,7 +35,7 @@ test('parallel startup: the five entry requests are all in flight before any res
   await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, 120_000);
   await fill.settled(60_000);
 
-  const startup = await resolveStartupEntries(page, PARALLEL_STARTUP_ROUTES);
+  const { entries: startup } = await resolveStartupEntries(page, PARALLEL_STARTUP_ROUTES);
   const entryUrls = startup.map((entry) => entry.url);
   expect(entryUrls, 'every startup extension declares its own entry module').toHaveLength(
     new Set(entryUrls).size,
