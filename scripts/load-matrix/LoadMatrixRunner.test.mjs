@@ -154,7 +154,21 @@ describe('LoadMatrixRunner — JSON step records', () => {
         repoRoot: '/repo',
         now: () => fixedDate,
         writeFile,
-        readFile: () => JSON.stringify({ medianBoot: 100, sessionMedians: [100], medianMfe: 100 }),
+        readFile: () =>
+          JSON.stringify({
+            medianBoot: 100,
+            sessionMedians: [100],
+            medianMfe: 100,
+            startupSummary: {
+              totalEntries: 2,
+              guardedEntries: 1,
+              firstLoadEntries: 1,
+              guardedEntryIds: ['x.a'],
+              fallbackToFullStep: false,
+              medianGuardedStepMs: 100,
+              medianFullStepMs: 150,
+            },
+          }),
       });
       const out = await r.run({ trees: TREES });
       const cells = r.cells();
@@ -232,7 +246,21 @@ describe('LoadMatrixRunner — JSON step records', () => {
         repoRoot: '/repo',
         now: () => new Date('2026-11-12T05:03:00.000Z'),
         writeFile: vi.fn(),
-        readFile: () => JSON.stringify({ medianBoot: 100, sessionMedians: [100], medianMfe: 100 }),
+        readFile: () =>
+          JSON.stringify({
+            medianBoot: 100,
+            sessionMedians: [100],
+            medianMfe: 100,
+            startupSummary: {
+              totalEntries: 2,
+              guardedEntries: 1,
+              firstLoadEntries: 1,
+              guardedEntryIds: ['x.a'],
+              fallbackToFullStep: false,
+              medianGuardedStepMs: 100,
+              medianFullStepMs: 150,
+            },
+          }),
       });
       await r.run({ trees: TREES });
       for (const desc of sr.calls()) {
@@ -444,6 +472,10 @@ describe('LoadMatrixRunner — dry-run planned list', () => {
       expect(mdArg[1]).toMatch(/## Guards judged against the merge base/);
       expect(mdArg[1]).toMatch(/shell \+ startup extensions/);
       expect(mdArg[1]).toMatch(/MFE load-to-mount/);
+      expect(mdArg[1]).toMatch(/- fast-4g HTTP\/1\.1 cold: MFE load-to-mount \(boot \+ first screen\)/);
+      expect(mdArg[1]).toMatch(
+        /- fast-4g HTTP\/2 gzip cold shell\+5-parallel-startup: shell boot, session shell\+5-parallel-startup \(startup entries of already loaded packages; the full step when none is guarded\), shell \+ startup extensions \(same entries\)/,
+      );
       expect(mdArg[1]).not.toMatch(/variant|stored/i);
     } finally {
       rmSync(resultsDir, { recursive: true, force: true });
@@ -553,6 +585,7 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
     totalEntries: 5,
     guardedEntries: 3,
     firstLoadEntries: 2,
+    guardedEntryIds: ['x.a', 'x.b', 'x.c'],
     fallbackToFullStep: false,
     medianGuardedStepMs: 2000,
     medianFullStepMs: 3500,
@@ -659,13 +692,23 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
     expect(v.baseMs).toBe(9713);
     expect(v.headMs).toBe(10225);
     expect(v.ratio).toBe(1.053);
-    expect(v.finding).toMatch(/head 10225ms vs merge base 9713ms \[boot \+ first screen: head 9467\+758ms, merge base 9234\+479ms\]/);
+    expect(v.finding).toMatch(/head 10225ms vs merge base 9713ms \[boot \+ first screen: head 9467\+758ms, merge base 9234\+479ms; first screen alone, report only: ratio 1\.58, delta 279ms\]/);
     // Each part counts: the sum beyond the margin fails, with both parts in the finding.
     const beyond = await run({ ...measured, head: { [MFE]: { medianBoot: 9467, medianMfe: 1800 } } });
     const failed = verdict(beyond.json, MFE_STEP, 'MFE load-to-mount');
     expect(failed.pass).toBe(false);
     expect(failed.finding).toMatch(/head 11267ms vs merge base 9713ms \[boot \+ first screen: head 9467\+1800ms/);
     expect(beyond.status).toBe('fail');
+  });
+
+  it('reports the first screen ratio of the MFE load-to-mount without judging it (base 9000+500, head 9000+1900 passes)', async () => {
+    const { json } = await run({
+      base: { [MFE]: { medianBoot: 9000, medianMfe: 500 } },
+      head: { [MFE]: { medianBoot: 9000, medianMfe: 1900 } },
+    });
+    const v = verdict(json, MFE_STEP, 'MFE load-to-mount');
+    expect(v.pass).toBe(true);
+    expect(v.finding).toMatch(/first screen alone, report only: ratio 3\.8, delta 1400ms/);
   });
 
   it('fails closed when either part of the MFE load-to-mount is missing in either tree', async () => {
@@ -691,7 +734,7 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
     expect(verdict(json, H2('shell+1'), 'session shell+1').finding).not.toMatch(/guarded/);
   });
 
-  it('parallel startup: a slow first-load entry cannot fail the gate, because only the guarded step is the session value', async () => {
+  it('parallel startup: a long full window with an unchanged guarded step passes, because only the guarded step is the session value', async () => {
     const slowFullWindow = { ...STARTUP_SUMMARY, medianFullStepMs: 9000 };
     const out = await run({
       head: { [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2000], startupSummary: slowFullWindow } },
@@ -700,18 +743,81 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
     expect(verdict(out.json, H2('shell+5-parallel-startup'), 'shell + startup extensions').finding).toMatch(/full window 9000ms/);
   });
 
-  it('parallel startup: no guarded entry judges the full step and says so; a missing summary is stated', async () => {
-    const empty = { ...STARTUP_SUMMARY, guardedEntries: 0, firstLoadEntries: 5, fallbackToFullStep: true, medianGuardedStepMs: 3500 };
+  it('parallel startup: no guarded entry in either tree judges the full step and says so', async () => {
+    const empty = {
+      ...STARTUP_SUMMARY,
+      guardedEntries: 0,
+      firstLoadEntries: 5,
+      guardedEntryIds: [],
+      fallbackToFullStep: true,
+      medianGuardedStepMs: 3500,
+    };
+    const cellName = H2('shell+5-parallel-startup');
     const out = await run({
-      head: { [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [3500], startupSummary: empty } },
+      head: { [cellName]: { medianBoot: 2000, sessionMedians: [3500], startupSummary: empty } },
+      base: { [cellName]: { medianBoot: 2000, sessionMedians: [2000], startupSummary: empty } },
     });
-    const v = verdict(out.json, H2('shell+5-parallel-startup'), 'session shell+5-parallel-startup');
+    const v = verdict(out.json, cellName, 'session shell+5-parallel-startup');
     expect(v.finding).toMatch(/head: no startup entry's package had loaded before the session, so the full step 3500ms is judged/);
     expect(v.pass).toBe(false);
-    const noSummary = await run({ base: { [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2000] } } });
-    expect(verdict(noSummary.json, H2('shell+5-parallel-startup'), 'session shell+5-parallel-startup').finding).toMatch(
-      /merge base: no startup summary recorded/,
-    );
+  });
+
+  describe('parallel startup: the two trees must measure the same guarded set', () => {
+    const cellName = H2('shell+5-parallel-startup');
+    const withSummary = (startupSummary) => ({ [cellName]: { medianBoot: 2000, sessionMedians: [2000], startupSummary } });
+    const failures = (out) => out.json.verdicts.filter((v) => !v.pass).map((v) => v.guard);
+    const bothFail = ['session shell+5-parallel-startup', 'shell + startup extensions'];
+
+    it('head guarded 4 entries against a base that fell back to the full step fails', async () => {
+      const fallback = {
+        ...STARTUP_SUMMARY,
+        guardedEntries: 0,
+        firstLoadEntries: 5,
+        guardedEntryIds: [],
+        fallbackToFullStep: true,
+        medianGuardedStepMs: 3500,
+      };
+      const four = { ...STARTUP_SUMMARY, guardedEntries: 4, firstLoadEntries: 1, guardedEntryIds: ['x.a', 'x.b', 'x.c', 'x.d'] };
+      const out = await run({ head: withSummary(four), base: withSummary(fallback) });
+      expect(failures(out)).toEqual(bothFail);
+      expect(verdict(out.json, cellName, bothFail[0]).finding).toMatch(/do not measure the same entries.*fails closed/);
+      expect(out.status).toBe('fail');
+    });
+
+    it('the same count over different entries fails, and differing fallback flags fail', async () => {
+      const other = { ...STARTUP_SUMMARY, guardedEntryIds: ['x.a', 'x.b', 'x.z'] };
+      expect(failures(await run({ head: withSummary(other) }))).toEqual(bothFail);
+      const flagged = { ...STARTUP_SUMMARY, fallbackToFullStep: true };
+      const out = await run({ head: withSummary(flagged) });
+      expect(failures(out)).toEqual(bothFail);
+    });
+
+    it('a summary missing in either tree fails closed', async () => {
+      for (const side of ['head', 'base']) {
+        const out = await run({ [side]: { [cellName]: { medianBoot: 2000, sessionMedians: [2000] } } });
+        expect(failures(out)).toEqual(bothFail);
+        expect(verdict(out.json, cellName, bothFail[0]).finding).toMatch(
+          new RegExp(`${side === 'base' ? 'merge base' : 'head'}: no startup summary recorded.*fails closed`),
+        );
+        expect(out.status).toBe('fail');
+      }
+    });
+
+    it.each([
+      ['a non-finite step', { medianGuardedStepMs: Number.NaN }],
+      ['a zero full step', { medianFullStepMs: 0 }],
+      ['a string count', { guardedEntries: '3' }],
+      ['counts that do not add up', { totalEntries: 9 }],
+      ['ids that do not match the count', { guardedEntryIds: ['x.a'] }],
+      ['a non-boolean fallback flag', { fallbackToFullStep: 'no' }],
+      ['no ids', { guardedEntryIds: undefined }],
+    ])('a malformed summary fails closed: %s', async (_name, patch) => {
+      for (const side of ['head', 'base']) {
+        const out = await run({ [side]: withSummary({ ...STARTUP_SUMMARY, ...patch }) });
+        expect(failures(out)).toEqual(bothFail);
+        expect(verdict(out.json, cellName, bothFail[0]).finding).toMatch(/startup summary is malformed.*fails closed/);
+      }
+    });
   });
 
   it('fails closed when the base has no readable measurement for a guard, and when head has none', async () => {
@@ -747,7 +853,21 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
       stepRunner: sr,
       resultsDir: makeTmpResultsDir(),
       writeFile: vi.fn(),
-      readFile: () => JSON.stringify({ medianBoot: 100, sessionMedians: [100], medianMfe: 100 }),
+      readFile: () =>
+          JSON.stringify({
+            medianBoot: 100,
+            sessionMedians: [100],
+            medianMfe: 100,
+            startupSummary: {
+              totalEntries: 2,
+              guardedEntries: 1,
+              firstLoadEntries: 1,
+              guardedEntryIds: ['x.a'],
+              fallbackToFullStep: false,
+              medianGuardedStepMs: 100,
+              medianFullStepMs: 150,
+            },
+          }),
     });
     expect((await r.run({ runs: 1, trees: TREES, reportOnly: true })).status).toBe('fail');
   });
@@ -759,7 +879,21 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
       stepRunner: sr,
       resultsDir: makeTmpResultsDir(),
       writeFile: vi.fn(),
-      readFile: () => JSON.stringify({ medianBoot: 100, sessionMedians: [100], medianMfe: 100 }),
+      readFile: () =>
+          JSON.stringify({
+            medianBoot: 100,
+            sessionMedians: [100],
+            medianMfe: 100,
+            startupSummary: {
+              totalEntries: 2,
+              guardedEntries: 1,
+              firstLoadEntries: 1,
+              guardedEntryIds: ['x.a'],
+              fallbackToFullStep: false,
+              medianGuardedStepMs: 100,
+              medianFullStepMs: 150,
+            },
+          }),
     }).run({ runs: 1, trees: [{ label: 'head', root: '/head' }], reportOnly: true });
     expect(sr.calls().every((c) => c.step.startsWith('head-'))).toBe(true);
     expect(out.json.comparison).toBe('head-only');
@@ -788,7 +922,21 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
       resultsDir: dir,
       writeFile: vi.fn(),
       removeFile: (file) => removed.push(path.relative(dir, file)),
-      readFile: () => JSON.stringify({ medianBoot: 100, sessionMedians: [100], medianMfe: 100 }),
+      readFile: () =>
+          JSON.stringify({
+            medianBoot: 100,
+            sessionMedians: [100],
+            medianMfe: 100,
+            startupSummary: {
+              totalEntries: 2,
+              guardedEntries: 1,
+              firstLoadEntries: 1,
+              guardedEntryIds: ['x.a'],
+              fallbackToFullStep: false,
+              medianGuardedStepMs: 100,
+              medianFullStepMs: 150,
+            },
+          }),
     });
     await r.run({ runs: 1, trees: TREES });
     expect(removed).toContain(path.join('base', 'h2-fast-4g-gzip-cold-shell+1-measurements.json'));

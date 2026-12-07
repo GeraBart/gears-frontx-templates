@@ -465,9 +465,45 @@ export class LoadMatrixRunner {
   }
 
   /**
+   * A tree's startup summary, checked to be well formed: the counts are
+   * non-negative integers adding up, the guarded ids match the guarded count,
+   * the fallback flag is a boolean true exactly when nothing is guarded, and
+   * both steps are positive finite numbers. Anything else fails closed.
+   *
+   * @param {string} label
+   * @param {any} st
+   * @returns {{ totalEntries: number, guardedEntries: number, firstLoadEntries: number, guardedEntryIds: string[], fallbackToFullStep: boolean, medianGuardedStepMs: number, medianFullStepMs: number }}
+   * @private
+   */
+  static #validStartupSummary(label, st) {
+    if (st === undefined || st === null || typeof st !== 'object') {
+      throw new Error(`${label}: no startup summary recorded; the guard fails closed`);
+    }
+    const count = (v) => Number.isInteger(v) && v >= 0;
+    const step = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+    const ids = st.guardedEntryIds;
+    const ok =
+      count(st.totalEntries) &&
+      count(st.guardedEntries) &&
+      count(st.firstLoadEntries) &&
+      st.guardedEntries + st.firstLoadEntries === st.totalEntries &&
+      Array.isArray(ids) &&
+      ids.every((id) => typeof id === 'string' && id !== '') &&
+      ids.length === st.guardedEntries &&
+      typeof st.fallbackToFullStep === 'boolean' &&
+      st.fallbackToFullStep === (st.guardedEntries === 0) &&
+      step(st.medianGuardedStepMs) &&
+      step(st.medianFullStepMs);
+    if (!ok) throw new Error(`${label}: the startup summary is malformed (${JSON.stringify(st)}); the guard fails closed`);
+    return st;
+  }
+
+  /**
    * What the parallel-startup guards judged in each tree, for the finding:
    * the guarded entries and step, the full window and the first-load entries
-   * (both report only), and the fallback when no entry was guarded.
+   * (both report only), and the fallback when no entry was guarded. Fails
+   * closed (throws) when a summary is missing or malformed, or when the two
+   * trees did not guard the same entries or differ in the full-step fallback.
    *
    * @param {{ startup?: any }} head
    * @param {{ startup?: any }} base
@@ -475,15 +511,29 @@ export class LoadMatrixRunner {
    * @private
    */
   static #startupDetail(head, base) {
+    const h = LoadMatrixRunner.#validStartupSummary('head', head.startup);
+    const b = LoadMatrixRunner.#validStartupSummary('merge base', base.startup);
+    const same = h.guardedEntryIds.length === b.guardedEntryIds.length && h.guardedEntryIds.every((id, i) => id === b.guardedEntryIds[i]);
+    if (!same) {
+      throw new Error(
+        `the head guarded [${h.guardedEntryIds.join(', ')}] and the merge base guarded [${b.guardedEntryIds.join(', ')}], ` +
+          'so the two steps do not measure the same entries; the guard fails closed',
+      );
+    }
+    if (h.fallbackToFullStep !== b.fallbackToFullStep) {
+      throw new Error(
+        `the head ${h.fallbackToFullStep ? 'judges' : 'does not judge'} the full step and the merge base ` +
+          `${b.fallbackToFullStep ? 'does' : 'does not'}; the guard fails closed`,
+      );
+    }
     const one = (label, st) => {
-      if (st === undefined) return `${label}: no startup summary recorded`;
       const judged =
         st.fallbackToFullStep === true
           ? `no startup entry's package had loaded before the session, so the full step ${st.medianFullStepMs}ms is judged`
           : `guarded ${st.guardedEntries}/${st.totalEntries} entries, guarded step ${st.medianGuardedStepMs}ms`;
       return `${label}: ${judged}; full window ${st.medianFullStepMs}ms and ${st.firstLoadEntries} first-load entries are report only`;
     };
-    return `${one('head', head.startup)}; ${one('merge base', base.startup)}`;
+    return `${one('head', h)}; ${one('merge base', b)}`;
   }
 
   /** @returns {LoadGuards} the guards at the noise margin. */
@@ -497,7 +547,8 @@ export class LoadMatrixRunner {
    *  - on the HTTP/2 + gzip, Fast 4G + 4x CPU, cold cells: the shell boot,
    *    the session (boot plus the session's extension loads), and on the
    *    parallel-startup cell shell + startup extensions (navigation until
-   *    the five startup extensions have loaded);
+   *    the guarded startup entries have loaded: the entries whose package
+   *    had loaded before the session);
    *  - MFE load-to-mount, judged as boot + first screen (both medians of the
    *    same tree; the finding reports the sum and both parts).
    * On the parallel-startup cell the session's loads are the guarded startup
@@ -545,17 +596,17 @@ export class LoadMatrixRunner {
         cell.cacheState === 'cold'
       ) {
         const parallel = cell.session === 'shell+5-parallel-startup';
-        const detail = parallel ? LoadMatrixRunner.#startupDetail(head, base) : undefined;
+        const detail = () => (parallel ? LoadMatrixRunner.#startupDetail(head, base) : undefined);
         judgments.push(['shell boot', () => guards.judgeBoot({ ...common, headMs: head.boot, baseMs: base.boot })]);
         judgments.push([
           `session ${cell.session}`,
           () =>
-            guards.judgeSession({ ...common, sessionKind: cell.session, headMs: head.session, baseMs: base.session, detail }),
+            guards.judgeSession({ ...common, sessionKind: cell.session, headMs: head.session, baseMs: base.session, detail: detail() }),
         ]);
         if (parallel) {
           judgments.push([
             'shell + startup extensions',
-            () => guards.judgeStartupExtensions({ ...common, headMs: head.session, baseMs: base.session, detail }),
+            () => guards.judgeStartupExtensions({ ...common, headMs: head.session, baseMs: base.session, detail: detail() }),
           ]);
         }
       }
@@ -571,7 +622,7 @@ export class LoadMatrixRunner {
             ratio: Math.round(v.ratio * 1000) / 1000,
             finding:
               v.finding ??
-              `${guard}: head ${v.headMs}ms vs merge base ${v.baseMs}ms${v.detail === undefined ? '' : ` [${v.detail}]`} (ratio ${v.ratio.toFixed(3)}, allowed ${v.allowed}ms)`,
+              `${LoadGuards.describeComparison({ guard, headMs: v.headMs, baseMs: v.baseMs, detail: v.detail })} (ratio ${v.ratio.toFixed(3)}, allowed ${v.allowed}ms)`,
           });
         } catch (error) {
           verdicts.push({
@@ -649,7 +700,7 @@ export class LoadMatrixRunner {
       } else if (c.protocol === 'h2' && c.profile === 'fast-4g' && c.compression === 'gzip' && c.cacheState === 'cold') {
         const guards = ['shell boot', `session ${c.session}`];
         if (c.session === 'shell+5-parallel-startup') {
-          guards[1] = `session ${c.session} (startup entries of already loaded packages)`;
+          guards[1] = `session ${c.session} (startup entries of already loaded packages; the full step when none is guarded)`;
           guards.push('shell + startup extensions (same entries)');
         }
         lines.push(`- fast-4g HTTP/2 gzip cold ${c.session}: ${guards.join(', ')}`);
