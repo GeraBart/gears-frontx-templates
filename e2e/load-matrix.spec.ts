@@ -8,6 +8,7 @@ import { summarizeEvaluatedBytes } from '../scripts/load-matrix/EvaluatedBytes.m
 import { CacheStateDriver } from '../scripts/load-matrix/CacheStateDriver.mjs';
 import { ParallelCaseChecks } from '../scripts/load-matrix/ParallelCaseChecks.mjs';
 import { FillRequestWatcher } from '../scripts/load-matrix/FillRequestWatcher.mjs';
+import { StartupGuardSet } from '../scripts/load-matrix/StartupGuardSet.mjs';
 import { HELLO_WORLD_EXTENSION_ID, menuItemTestId } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
 import { waitForMountedScreen } from './mountedScreen';
@@ -43,6 +44,20 @@ const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
  * contract being
  * `cpt-frontx-workspace-templates-constraint-merge-base-gates`
  * (architecture/workspace-templates/DESIGN.md).
+ *
+ * The parallel-startup session judges only the startup entries whose package
+ * had already loaded before the session began; a package's first load in the
+ * window fetches its manifest before its files, a cost the shell+1 session
+ * and the MFE load-to-mount guard judge. The rule is
+ * `scripts/load-matrix/StartupGuardSet.mjs`, applied from run-time data alone
+ * (the entry module and package address resolved from the boot file, the
+ * packages already requested read from the page's network log), the same in
+ * every tree shape. The session value is the step from the session start to
+ * the last guarded entry module's `loadingFinished`; all the entry modules
+ * must still finish, and the full step (session start to the last of all of
+ * them) and each entry's first-load flag are recorded as `startupRuns` and
+ * `startupSummary` in the measurements file, reported and never judged. With
+ * no guarded entry the full step is judged and the summary says so.
  */
 
 const SHELL = `${scheme}://localhost:${SHELL_PORT}`;
@@ -230,12 +245,19 @@ async function measureBoot(page: Page): Promise<number> {
   return Date.now() - t0;
 }
 
+interface StartupRun {
+  entries: Array<{ id: string; url: string; packageRoot: string; firstLoad: boolean }>;
+  guardedStepMs: number;
+  fullStepMs: number;
+}
+
 async function measureSession(
   page: Page,
   session: string,
   net: NetRequest[],
-): Promise<{ mounts: number[]; sessionStart: number; entryUrls: string[] }> {
+): Promise<{ mounts: number[]; sessionStart: number; entryUrls: string[]; startupRun?: StartupRun }> {
   const mounts: number[] = [];
+  let startupRun: StartupRun | undefined;
   let entryUrls: string[] = [];
   let sessionStart = net.length;
   if (session === 'shell+1' || session === 'shell+5-sequential' || session === 'shell+5-parallel-startup') {
@@ -265,7 +287,12 @@ async function measureSession(
     // at once, none waiting for another. (A mount requested at registration
     // finds no root attached, and an exclusive domain admits at most two
     // queued mounts, so the dispatch is a load, which no domain gates.) The
-    // session completes when the five entry modules have finished loading.
+    // five entry modules must all finish loading. The session's value is the
+    // step to the last entry of a package that had already loaded before the
+    // session began (`StartupGuardSet`); the first load of a package fetches
+    // its manifest first, a cost judged elsewhere, so that entry's time is
+    // recorded as part of the full step and never judged. With no such entry
+    // the full step is the session's value.
     //
     // The entry addresses are resolved from Node (the boot file and each
     // package manifest, `startupDispatch.ts`) before the measured window
@@ -273,19 +300,29 @@ async function measureSession(
     // in the page's network log, and the page itself requests no manifest
     // before the dispatch.
     const startup = await resolveStartupEntries(page, PARALLEL_STARTUP_ROUTES);
-    const t0 = Date.now();
     sessionStart = net.length;
+    const classified = StartupGuardSet.classify(net, sessionStart, startup);
+    const guardedUrls: string[] = StartupGuardSet.guardedUrls(classified);
     entryUrls = startup.map((entry) => entry.url);
+    const finished = (urls: readonly string[]) =>
+      entryModules(net, sessionStart, urls).filter((r) => r.end !== undefined).length;
+    const t0 = Date.now();
     await dispatchStartupLoads(page, startup);
+    let guardedStepMs: number | undefined;
+    if (guardedUrls.length > 0) {
+      await expect
+        .poll(() => finished(guardedUrls), { timeout: 120_000, intervals: [50] })
+        .toBe(guardedUrls.length);
+      guardedStepMs = Date.now() - t0;
+    }
     await expect
-      .poll(
-        () => entryModules(net, sessionStart, entryUrls).filter((r) => r.end !== undefined).length,
-        { timeout: 120_000, intervals: [50] },
-      )
+      .poll(() => finished(entryUrls), { timeout: 120_000, intervals: [50] })
       .toBe(PARALLEL_STARTUP_ROUTES.length);
-    mounts.push(Date.now() - t0);
+    const fullStepMs = Date.now() - t0;
+    startupRun = { entries: classified, guardedStepMs: guardedStepMs ?? fullStepMs, fullStepMs };
+    mounts.push(startupRun.guardedStepMs);
   }
-  return { mounts, sessionStart, entryUrls };
+  return { mounts, sessionStart, entryUrls, startupRun };
 }
 
 function median(values: number[]): number {
@@ -309,6 +346,7 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
   const requestSummaries: any[] = [];
   const evaluatedBytesSamples: number[] = [];
   const parallelChecks: ReturnType<typeof checkParallelStartup>[] = [];
+  const startupRuns: StartupRun[] = [];
 
   // Warm/upgrade reuse the same context across runs so the HTTP
   // cache persists (repeat visit, same build; or warm cache from the
@@ -338,6 +376,7 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
     if (SESSION === 'shell+5-parallel-startup') {
       parallelChecks.push(checkParallelStartup(net, sessionResult.sessionStart, sessionResult.entryUrls));
     }
+    if (sessionResult.startupRun) startupRuns.push(sessionResult.startupRun);
     sessionSamples.push(sessionResult.mounts);
 
     // Classify requests into network / blob / data / cacheServed.
@@ -413,6 +452,11 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
     cachePolicy: CACHE_POLICY,
     evaluatedBytesSamples,
     parallelChecks,
+    // Parallel-startup only: each run's entries with their first-load flag and
+    // the guarded and full steps; the summary is what the runner reports. The
+    // full step and the flags are reported, never judged.
+    startupRuns,
+    startupSummary: startupRuns.length > 0 ? StartupGuardSet.summarize(startupRuns) : null,
     measuredAt: new Date().toISOString(),
   };
 
@@ -427,7 +471,14 @@ test(`load-matrix cell: ${CELL_NAME}`, async ({ browser }) => {
     expect(checks.duplicateCount, `duplicate shared downloads: ${checks.duplicatePaths.join(', ')}`).toBe(0);
   }
   console.log(
-    `[${CELL_NAME}] median boot=${result.medianBoot}ms ` +
+    `[${CELL_NAME}] ` +
+      (result.startupSummary
+        ? `startup guarded ${result.startupSummary.guardedEntries}/${result.startupSummary.totalEntries} entries ` +
+          `(${result.startupSummary.firstLoadEntries} first load, report only) ` +
+          `guarded step=${result.startupSummary.medianGuardedStepMs}ms full step=${result.startupSummary.medianFullStepMs}ms` +
+          `${result.startupSummary.fallbackToFullStep ? ' (no guarded entry: full step judged)' : ''}; `
+        : '') +
+      `median boot=${result.medianBoot}ms ` +
       `session medians=${JSON.stringify(sessionMedians)} ` +
       `boot spread=${result.bootSpread}ms ` +
       `network reqs=${medianNetworkReqs} (total ${medianTotalReqs}) ` +

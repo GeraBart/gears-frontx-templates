@@ -547,13 +547,23 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
   const HTTP1_LAN = 'http1-office-lan-none-cold-shell+1';
   const HTTP1_4G = 'http1-fast-4g-none-cold-shell+1';
   const MFE = 'mfe-load-to-mount';
+  const MFE_STEP = 'http1-fast-4g-mfe-load-to-mount';
+  // The guarded startup step is the session's load; the full window is report only.
+  const STARTUP_SUMMARY = {
+    totalEntries: 5,
+    guardedEntries: 3,
+    firstLoadEntries: 2,
+    fallbackToFullStep: false,
+    medianGuardedStepMs: 2000,
+    medianFullStepMs: 3500,
+  };
   // The base measurements: boot 2000, startup extensions 4000, sessions 2500 / 6000 / 4000, MFE 1000.
   const same = {
     [HTTP1_LAN]: { medianBoot: 160 },
     [HTTP1_4G]: { medianBoot: 9200 },
     [H2('shell+1')]: { medianBoot: 2000, sessionMedians: [500] },
     [H2('shell+5-sequential')]: { medianBoot: 2000, sessionMedians: [800, 800, 800, 800, 800] },
-    [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2000] },
+    [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2000], startupSummary: STARTUP_SUMMARY },
     [MFE]: { medianBoot: 9200, medianMfe: 1000 },
   };
   const nameOf = (file) => {
@@ -625,15 +635,83 @@ describe('LoadMatrixRunner — merge-base verdicts (head judged against base)', 
     const session = await run({ head: { [H2('shell+5-sequential')]: { medianBoot: 2000, sessionMedians: [1000, 1000, 1000, 1000, 1000] } } });
     expect(session.json.verdicts.filter((v) => !v.pass).map((v) => v.guard)).toEqual(['session shell+5-sequential']);
     expect(session.status).toBe('fail');
-    const startup = await run({ head: { [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2700] } } });
+    const startup = await run({
+      head: { [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2700], startupSummary: STARTUP_SUMMARY } },
+    });
     expect(verdict(startup.json, H2('shell+5-parallel-startup'), 'shell + startup extensions').pass).toBe(false);
     expect(startup.status).toBe('fail');
     const http1 = await run({ head: { [HTTP1_LAN]: { medianBoot: 400 } } });
     expect(http1.json.verdicts.filter((v) => !v.pass)[0].finding).toMatch(/HTTP\/1\.1 office-lan shell boot.*regressed/);
     expect(http1.status).toBe('fail');
-    const mfe = await run({ head: { [MFE]: { medianBoot: 9200, medianMfe: 1151 } } });
+    const mfe = await run({ head: { [MFE]: { medianBoot: 9200, medianMfe: 2600 } } });
     expect(mfe.json.verdicts.filter((v) => !v.pass).map((v) => v.guard)).toEqual(['MFE load-to-mount']);
     expect(mfe.status).toBe('fail');
+  });
+
+  it('judges the MFE load-to-mount as boot + first screen and reports the sum and both parts', async () => {
+    const measured = {
+      base: { [MFE]: { medianBoot: 9234, medianMfe: 479 } },
+      head: { [MFE]: { medianBoot: 9467, medianMfe: 758 } },
+    };
+    const { json } = await run(measured);
+    const v = verdict(json, MFE_STEP, 'MFE load-to-mount');
+    expect(v.pass).toBe(true);
+    expect(v.baseMs).toBe(9713);
+    expect(v.headMs).toBe(10225);
+    expect(v.ratio).toBe(1.053);
+    expect(v.finding).toMatch(/head 10225ms vs merge base 9713ms \[boot \+ first screen: head 9467\+758ms, merge base 9234\+479ms\]/);
+    // Each part counts: the sum beyond the margin fails, with both parts in the finding.
+    const beyond = await run({ ...measured, head: { [MFE]: { medianBoot: 9467, medianMfe: 1800 } } });
+    const failed = verdict(beyond.json, MFE_STEP, 'MFE load-to-mount');
+    expect(failed.pass).toBe(false);
+    expect(failed.finding).toMatch(/head 11267ms vs merge base 9713ms \[boot \+ first screen: head 9467\+1800ms/);
+    expect(beyond.status).toBe('fail');
+  });
+
+  it('fails closed when either part of the MFE load-to-mount is missing in either tree', async () => {
+    for (const side of ['head', 'base']) {
+      for (const part of [{ medianBoot: 9200 }, { medianMfe: 1000 }]) {
+        const out = await run({ [side]: { [MFE]: part } });
+        const v = verdict(out.json, MFE_STEP, 'MFE load-to-mount');
+        expect(v.pass).toBe(false);
+        expect(v.finding).toMatch(new RegExp(`${side} measurement.*fails closed`));
+        expect(out.status).toBe('fail');
+      }
+    }
+  });
+
+  it('parallel startup: the findings name the guarded set, and the full window and first loads as report only', async () => {
+    const { json } = await run();
+    for (const guard of ['session shell+5-parallel-startup', 'shell + startup extensions']) {
+      const v = verdict(json, H2('shell+5-parallel-startup'), guard);
+      expect(v.finding).toMatch(/head: guarded 3\/5 entries, guarded step 2000ms; full window 3500ms and 2 first-load entries are report only/);
+      expect(v.finding).toMatch(/merge base: guarded 3\/5 entries/);
+    }
+    // The shell+1 and sequential sessions carry no startup detail.
+    expect(verdict(json, H2('shell+1'), 'session shell+1').finding).not.toMatch(/guarded/);
+  });
+
+  it('parallel startup: a slow first-load entry cannot fail the gate, because only the guarded step is the session value', async () => {
+    const slowFullWindow = { ...STARTUP_SUMMARY, medianFullStepMs: 9000 };
+    const out = await run({
+      head: { [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2000], startupSummary: slowFullWindow } },
+    });
+    expect(out.json.verdicts.every((v) => v.pass)).toBe(true);
+    expect(verdict(out.json, H2('shell+5-parallel-startup'), 'shell + startup extensions').finding).toMatch(/full window 9000ms/);
+  });
+
+  it('parallel startup: no guarded entry judges the full step and says so; a missing summary is stated', async () => {
+    const empty = { ...STARTUP_SUMMARY, guardedEntries: 0, firstLoadEntries: 5, fallbackToFullStep: true, medianGuardedStepMs: 3500 };
+    const out = await run({
+      head: { [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [3500], startupSummary: empty } },
+    });
+    const v = verdict(out.json, H2('shell+5-parallel-startup'), 'session shell+5-parallel-startup');
+    expect(v.finding).toMatch(/head: no startup entry's package had loaded before the session, so the full step 3500ms is judged/);
+    expect(v.pass).toBe(false);
+    const noSummary = await run({ base: { [H2('shell+5-parallel-startup')]: { medianBoot: 2000, sessionMedians: [2000] } } });
+    expect(verdict(noSummary.json, H2('shell+5-parallel-startup'), 'session shell+5-parallel-startup').finding).toMatch(
+      /merge base: no startup summary recorded/,
+    );
   });
 
   it('fails closed when the base has no readable measurement for a guard, and when head has none', async () => {

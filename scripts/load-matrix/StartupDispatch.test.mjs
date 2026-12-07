@@ -50,8 +50,8 @@ const BASE_AGGREGATE = [
   },
 ];
 const BASE_RESULT = [
-  { id: 'x.blank', domain: 'screen', url: 'https://localhost:3099/assets/blank.js' },
-  { id: 'x.hello', domain: 'screen', url: 'https://localhost:3001/assets/hello.js' },
+  { id: 'x.blank', domain: 'screen', url: 'https://localhost:3099/assets/blank.js', packageRoot: 'https://localhost:3099/' },
+  { id: 'x.hello', domain: 'screen', url: 'https://localhost:3001/assets/hello.js', packageRoot: 'https://localhost:3001/' },
 ];
 
 const AGGREGATE_URL = `${PAGE_URL}${MERGE_BASE_AGGREGATE_FILE}`;
@@ -85,8 +85,8 @@ describe('resolveStartupEntries', () => {
       }),
     });
     expect(await resolveStartupEntries(page, ROUTES)).toEqual([
-      { id: 'x.blank', domain: 'screen', url: 'https://localhost:3099/assets/blank.js' },
-      { id: 'x.hello', domain: 'screen', url: `${PAGE_URL}mfe/hello/assets/hello.js` },
+      { id: 'x.blank', domain: 'screen', url: 'https://localhost:3099/assets/blank.js', packageRoot: 'https://localhost:3099/' },
+      { id: 'x.hello', domain: 'screen', url: `${PAGE_URL}mfe/hello/assets/hello.js`, packageRoot: `${PAGE_URL}mfe/hello/` },
     ]);
     expect(page.requested).not.toContain(AGGREGATE_URL);
   });

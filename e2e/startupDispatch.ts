@@ -1,10 +1,17 @@
 import type { Page } from '@playwright/test';
 
-/** A startup extension and the entry module its manifest declares. */
+/**
+ * A startup extension, the entry module its manifest declares and the address
+ * its package is served under (the manifest's `publicPath`, resolved). The
+ * package address is how the load gate tells whether the package had already
+ * loaded before the session (`scripts/load-matrix/StartupGuardSet.mjs`); it
+ * is derived the same way in both boot-file shapes.
+ */
 export interface StartupEntry {
   id: string;
   domain: string;
   url: string;
+  packageRoot: string;
 }
 
 /** The wrapper of a merge-base package entry: the manifest sits inside it. */
@@ -102,7 +109,12 @@ async function resolveFromRecords(
     const expose = Object.values(manifest.exposes ?? {}).find((e) => e.entries.includes(found.entry ?? ''));
     if (expose === undefined) throw new Error(`extension ${found.id} declares no entry module`);
     const publicPath = new URL(manifest.metaData.publicPath, bootFileUrl);
-    startup.push({ id: found.id, domain: found.domain, url: new URL(expose.module, publicPath).href });
+    startup.push({
+      id: found.id,
+      domain: found.domain,
+      url: new URL(expose.module, publicPath).href,
+      packageRoot: publicPath.href,
+    });
   }
   return startup;
 }
@@ -123,6 +135,7 @@ function resolveFromAggregate(routes: readonly string[], aggregate: readonly Bas
         id: found.id,
         domain: found.domain,
         url: new URL(file, config.manifest.metaData.publicPath).href,
+        packageRoot: new URL(config.manifest.metaData.publicPath).href,
       };
     }
     throw new Error(`no startup extension on route ${route}`);
