@@ -6,23 +6,20 @@
 # ecosystem edit. That's deliberate - it validates what a seeded project
 # actually installs - but it also means a `gears-frontx` change that breaks
 # the template surface produces nothing red here until the next
-# publish-and-pin-bump cycle. See CONTRIBUTING.md's "Why Template Drift CI
-# installs without a lockfile" for the two install departures this job takes
-# on purpose.
+# publish-and-pin-bump cycle.
 #
 # This job covers that gap without changing what template validation itself
 # validates: it checks out `gears-frontx`'s `main` branch into a sibling
-# path, builds its packages, points the template's pins at that checkout
-# (`scripts/pin-template-ecosystem-to-local.mjs`, sibling mode), installs
-# every template the link script links (template-shell, template-mfe and
-# template-dashboard), relinks (`dev:template:link`), and runs the shell's
-# build and type-check against it. Red here means the two repos have drifted - either side may have
+# path, builds its packages, installs template-shell, template-mfe and
+# template-dashboard from their committed lockfiles (`npm ci`), copies the
+# checkout's builds over the installed ecosystem packages
+# (`dev:template:link`), and runs the shell's build and type-check against
+# them. Red here means the two repos have drifted - either side may have
 # moved; the pins on either side are not consulted.
 #
-# Path filters can't see a change in a DIFFERENT repository, so - unlike the
-# old in-monorepo version of this job - this cannot be push/PR-scoped to "did
-# anything relevant change": a `gears-frontx` change that breaks this template
-# is invisible to any push or PR made here. The daily schedule is what
+# Path filters can't see a change in a DIFFERENT repository, so this cannot be
+# push/PR-scoped to "did anything relevant change": a `gears-frontx` change
+# that breaks this template is invisible to any push or PR made here. The daily schedule is what
 # actually catches that; push/PR here still runs it for template-side changes,
 # and workflow_dispatch covers an on-demand check.
 name: Template Drift
@@ -83,40 +80,26 @@ jobs:
         npm ci
         npm run build:packages
 
+    # Every template the link script links is installed from its committed
+    # lockfile, because the link refuses a template whose node_modules is
+    # absent and copies the ecosystem builds over the registry packages the
+    # lockfile installed (peers such as axios stay in the template's own tree).
+    - name: Install template-shell
+      working-directory: gears-frontx-templates/template-shell
+      run: npm ci --no-audit --no-fund
+
+    - name: Install template-mfe
+      working-directory: gears-frontx-templates/template-mfe
+      run: npm ci --no-audit --no-fund
+
+    - name: Install template-dashboard
+      working-directory: gears-frontx-templates/template-dashboard
+      run: npm ci --no-audit --no-fund
+
     # The link script refuses an unbuilt package: what the template resolves
     # through each link is the package's dist/, so the working-tree surface
-    # under test only exists after the build above.
-    - name: Point template ecosystem pins at the gears-frontx checkout
-      working-directory: gears-frontx-templates
-      env:
-        FRONTX_ECOSYSTEM_DIR: ${{ github.workspace }}/gears-frontx
-      run: node scripts/pin-template-ecosystem-to-local.mjs
-
-    # `npm install`, not `npm ci`: the rewrite above desyncs the lockfile.
-    # See CONTRIBUTING.md. Every template the link script links is installed,
-    # because the link refuses a template whose node_modules is absent.
-    - name: Install template with the gears-frontx checkout's ecosystem packages
-      working-directory: gears-frontx-templates/template-shell
-      run: npm install --no-audit --no-fund
-
-    - name: Install template-mfe with the gears-frontx checkout's ecosystem packages
-      working-directory: gears-frontx-templates/template-mfe
-      run: npm install --no-audit --no-fund
-
-    - name: Install template-dashboard with the gears-frontx checkout's ecosystem packages
-      working-directory: gears-frontx-templates/template-dashboard
-      run: npm install --no-audit --no-fund
-
-    # The rewrite is an install-time device and nothing more: the committed
-    # manifests come back before anything is built, so build and type-check
-    # read exactly the files a seeded project ships. Only tracked files are
-    # restored - the node_modules the install just produced is untracked and
-    # survives.
-    - name: Restore the committed template manifests
-      working-directory: gears-frontx-templates
-      run: git checkout -- template-shell template-mfe template-dashboard
-
-    - name: Relink template at the gears-frontx checkout
+    # under test only exists after the ecosystem build above.
+    - name: Link template at the gears-frontx checkout
       working-directory: gears-frontx-templates
       env:
         FRONTX_ECOSYSTEM_DIR: ${{ github.workspace }}/gears-frontx
@@ -136,8 +119,7 @@ jobs:
 
     # Sibling mode (main.yml's own pin-drift step runs registry mode instead,
     # since it has no gears-frontx checkout to point at): compares every
-    # exact ecosystem pin in the COMMITTED template manifests (already
-    # restored by the step above) against this checkout's actual packages/*
+    # exact ecosystem pin in the COMMITTED template manifests against this checkout's actual packages/*
     # versions. This runs LAST, after the build and type-check this workflow
     # exists for, and with continue-on-error: by the release order documented
     # in publish-packages.yml (bump the ecosystem, publish, THEN bump the

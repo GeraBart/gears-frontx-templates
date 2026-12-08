@@ -1533,7 +1533,6 @@ function readScreens(root) {
     try { data = JSON.parse(text); } catch (err) { skip(manifest, `not valid JSON (${err.message}): its screens are not listed`); continue; }
     const wrong = manifestShape(data);
     if (wrong) { skip(manifest, `${wrong}: its screens are not listed`); continue; }
-    const entries = new Map((data.entries ?? []).map((e) => [e.id, e]));
     const src = path.join(base, pkg, 'src');
     for (const ext of data.extensions ?? []) {
       if (!ext.route || !ext.domain.includes('layout.screen')) continue;
