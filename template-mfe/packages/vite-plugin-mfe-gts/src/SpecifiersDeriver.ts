@@ -370,50 +370,69 @@ export class SpecifiersDeriver {
     for (const [file, reached] of lazyClosures) nameTargets(file, reached, false);
     for (const [file, reached] of patternClosures) nameTargets(file, reached, true);
 
-    // What a list's parent chain has delivered by the time it loads. A
-    // parent already on the path being walked is skipped to cut the cycle;
-    // a result that depends on such a cut holds only for that path, so it
-    // is cached only when every cut leads to the list itself.
-    const delivered = new Map<string, Set<string>>();
-    let lowestCut = Number.POSITIVE_INFINITY;
-    const deliveredBy = (key: string, visiting: Map<string, number>): Set<string> => {
-      const held = delivered.get(key);
-      if (held !== undefined) return held;
-      if (exposeClosures.has(key)) return exposeClosures.get(key) as Set<string>;
-      const depth = visiting.size;
-      visiting.set(key, depth);
-      const outerCut = lowestCut;
-      lowestCut = Number.POSITIVE_INFINITY;
-      let chain: Set<string> | undefined;
-      const parents = parentsOf.get(key);
-      const inherit = (from: ReadonlySet<string>): void => {
-        if (chain === undefined) chain = new Set(from);
-        else for (const f of [...chain]) if (!from.has(f)) chain.delete(f);
-      };
-      if (lazyClosures.has(key)) {
-        inherit(everyExpose ?? new Set());
+    // What every route to a list has delivered by the time it loads: the
+    // chunks held after every parent, intersected over the parents. Each
+    // parent holds what it delivered plus its own closure. A list under a
+    // lazy import also has every expose's shared closure. The sets start
+    // at "everything" and only shrink until nothing changes, so a cycle
+    // among lists settles on what holds along every route.
+    const lists = new Set<string>([...patternFiles, ...lazyChunks]);
+    for (const key of parentsOf.keys()) if (!exposeClosures.has(key)) lists.add(key);
+    const reachable = new Set<string>(lazyChunks);
+    const route = [...exposeClosures.keys(), ...lazyChunks];
+    const childrenOf = new Map<string, string[]>();
+    for (const [child, parents] of parentsOf) {
+      for (const parent of parents) childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), child]);
+    }
+    for (let key = route.pop(); key !== undefined; key = route.pop()) {
+      for (const child of childrenOf.get(key) ?? []) {
+        if (reachable.has(child) || exposeClosures.has(child)) continue;
+        reachable.add(child);
+        route.push(child);
       }
-      for (const parent of parents ?? []) {
-        const onPath = visiting.get(parent);
-        if (onPath === undefined) inherit(deliveredBy(parent, visiting));
-        else lowestCut = Math.min(lowestCut, onPath);
-      }
-      visiting.delete(key);
-      const own = lazyClosures.get(key) ?? patternClosures.get(key) ?? new Set<string>();
-      const all = new Set([...(chain ?? []), ...own]);
-      const cacheable = lowestCut >= depth;
-      if (cacheable) delivered.set(key, all);
-      lowestCut = Math.min(outerCut, cacheable ? Number.POSITIVE_INFINITY : lowestCut);
-      return all;
+    }
+    const closureOf = (key: string): ReadonlySet<string> =>
+      lazyClosures.get(key) ?? patternClosures.get(key) ?? new Set<string>();
+    // undefined stands for "everything".
+    const delivered = new Map<string, Set<string> | undefined>();
+    for (const key of lists) delivered.set(key, reachable.has(key) ? undefined : new Set());
+    const held = (key: string): Set<string> | undefined => {
+      const expose = exposeClosures.get(key);
+      if (expose !== undefined) return expose;
+      const before = delivered.get(key);
+      if (before === undefined) return undefined;
+      return new Set([...before, ...closureOf(key)]);
     };
-    for (const file of Object.keys(targets)) {
-      let chain: Set<string> | undefined;
-      for (const parent of parentsOf.get(file) ?? []) {
-        const from = deliveredBy(parent, new Map([[file, 0]]));
+    const meet = (key: string): Set<string> | undefined => {
+      let chain: Set<string> | undefined = lazyClosures.has(key) ? new Set(everyExpose ?? []) : undefined;
+      let any = chain !== undefined;
+      for (const parent of parentsOf.get(key) ?? []) {
+        const from = held(parent);
+        any = true;
+        if (from === undefined) continue;
         if (chain === undefined) chain = new Set(from);
         else for (const f of [...chain]) if (!from.has(f)) chain.delete(f);
       }
-      const skip = chain ?? new Set<string>();
+      return any ? chain : new Set<string>();
+    };
+    const sameSet = (x: Set<string> | undefined, y: Set<string> | undefined): boolean =>
+      x === y || (x !== undefined && y !== undefined && x.size === y.size && [...x].every((f) => y.has(f)));
+    const work = [...lists].filter((key) => reachable.has(key));
+    const queued = new Set(work);
+    for (let key = work.pop(); key !== undefined; key = work.pop()) {
+      queued.delete(key);
+      const next = meet(key);
+      if (sameSet(next, delivered.get(key))) continue;
+      delivered.set(key, next);
+      for (const child of childrenOf.get(key) ?? []) {
+        if (!queued.has(child) && delivered.has(child) && reachable.has(child)) {
+          queued.add(child);
+          work.push(child);
+        }
+      }
+    }
+    for (const file of Object.keys(targets)) {
+      const skip = delivered.get(file) ?? new Set<string>();
       targets[file].ownChunks = SpecifiersDeriver.reachedOwnChunks(
         [file],
         file,

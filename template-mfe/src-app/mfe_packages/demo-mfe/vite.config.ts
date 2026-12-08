@@ -12,7 +12,7 @@ export default defineConfig({
     // at runtime by the handler), mf-manifest.json is always
     // emitted for expose chunk discovery, and target/modulePreload/
     // minify/cssCodeSplit are enforced. The MFE's own declarations are
-    // just the exposes map below (or `exposes` in mfe.json).
+    // just the exposes map below.
     vitePluginMfeGts({
       exposes: {
         './lifecycle-helloworld': './src/lifecycle-helloworld.tsx',

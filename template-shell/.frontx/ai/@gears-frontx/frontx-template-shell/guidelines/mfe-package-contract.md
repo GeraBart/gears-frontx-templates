@@ -78,8 +78,8 @@ three, on one shared predicate per rule rather than a copy each.
    (`target: 'esnext'`, `modulePreload: false`, `minify: true`,
    `cssCodeSplit: true`); adding `federation()` by hand is a build error and
    a conflicting build setting is warned about and ignored. The MFE declares
-   only its `exposes` map — passed to `vitePluginMfeGts({ exposes })` or
-   carried as `exposes` in `mfe.json`. Building without
+   only its `exposes` map — passed to `vitePluginMfeGts({ exposes })`.
+   Building without
    `vitePluginMfeGts()` fails the package build with an explicit error
    naming the missing plugin. The shared set is derived from the build
    graph — every bare package the code imports, whichever `package.json`

@@ -31,6 +31,15 @@ function graph(entries: CapturedChunk[]): Map<string, CapturedChunk> {
   return new Map(entries.map((c) => [c.fileName, c]));
 }
 
+function derive(chunks: Map<string, CapturedChunk>) {
+  return SpecifiersDeriver.ownPatternLists({
+    exposes,
+    chunks,
+    sharedDepNames: new Set<string>(),
+    onError: fail,
+  });
+}
+
 function compose(chunks: Map<string, CapturedChunk>) {
   const sharedDepNames = new Set<string>();
   const patterns = SpecifiersDeriver.ownPatternLists({ exposes, chunks, sharedDepNames, onError: fail });
@@ -137,6 +146,57 @@ describe('own-code pattern import lists', () => {
       'assets/pc/C.js': [],
       'assets/pc/D.js': ['assets/f.js'],
     });
+  });
+
+  it('keeps a list its own chunks when a self-matching pattern puts it among its own parents', () => {
+    const at = (name: string) => ({ prefix: `./${name}`, suffix: '.js' });
+    const patterns = derive(
+      graph([
+        chunk('assets/lifecycle-1.js', { patternCalls: [{ prefix: './p/PA', suffix: '.js' }] }),
+        chunk('assets/p/PA.js', {
+          imports: ['assets/h1.js', 'assets/h3.js', 'assets/h4.js'],
+          patternCalls: [at('PA'), at('PC')],
+        }),
+        chunk('assets/p/PB.js', {
+          imports: ['assets/h2.js', 'assets/h4.js'],
+          patternCalls: [at('PC')],
+        }),
+        chunk('assets/p/PC.js', { patternCalls: [at('PA'), at('PB'), at('PC')] }),
+        chunk('assets/h1.js'),
+        chunk('assets/h2.js'),
+        chunk('assets/h3.js'),
+        chunk('assets/h4.js'),
+      ])
+    );
+    const own = Object.fromEntries(
+      Object.entries(patterns.targets).map(([key, list]) => [key, list.ownChunks])
+    );
+    expect(patterns.targets['assets/p/PB.js'].ownChunks).toContain('assets/h2.js');
+    expect(own).toEqual({
+      'assets/p/PA.js': ['assets/h1.js', 'assets/h3.js', 'assets/h4.js'],
+      'assets/p/PB.js': ['assets/h2.js'],
+      'assets/p/PC.js': [],
+    });
+  });
+
+  it('derives the lists of many chunks that each call every sibling', () => {
+    const count = 16;
+    const at = { prefix: './P', suffix: '.js' };
+    const pages = Array.from({ length: count }, (_, i) =>
+      chunk(`assets/p/P${i}.js`, { imports: [`assets/h${i}.js`], patternCalls: [at] })
+    );
+    const helpers = Array.from({ length: count }, (_, i) => chunk(`assets/h${i}.js`));
+    const patterns = derive(
+      graph([
+        chunk('assets/lifecycle-1.js', { patternCalls: [{ prefix: './p/P0', suffix: '.js' }] }),
+        ...pages,
+        ...helpers,
+      ])
+    );
+    expect(Object.keys(patterns.targets)).toHaveLength(count);
+    for (let i = 0; i < count; i++) {
+      expect(patterns.targets[`assets/p/P${i}.js`].ownChunks).toEqual([`assets/h${i}.js`]);
+    }
   });
 
   it('fails the build for a pattern that names no emitted file', () => {
