@@ -50,7 +50,7 @@ cd template-shell && npm run dev
 
 `dev:template:link` ([`scripts/link-template-ecosystem.mjs`](scripts/link-template-ecosystem.mjs)) reads the template's own manifests to find out which registry-pinned packages to replace, in template-shell, template-mfe and template-dashboard, so a newly pinned package needs no change to the script. It never touches `package.json` or `package-lock.json` - only the installed directories under `node_modules`. Each package is copied rather than symlinked so it resolves `react` from the template's own tree, and a copy is a snapshot: re-run after rebuilding `packages/*`. What a copied package resolves through is its `dist/`, which is why the script refuses an unbuilt package.
 
-`FRONTX_ECOSYSTEM_DIR` controls where the ecosystem checkout is found, for both `dev:template:link` and `scripts/pin-template-ecosystem-to-local.mjs`: set it explicitly, or rely on the default `../gears-frontx` sibling shown above.
+`FRONTX_ECOSYSTEM_DIR` controls where the ecosystem checkout is found, for `dev:template:link` and `scripts/pin-template-ecosystem-to-local.mjs`: set it explicitly, or rely on the default `../gears-frontx` sibling shown above.
 
 > **Forgetting to relink is silent.** The template builds, type-checks, and tests green against the published pins on its own. Nothing warns you. Relink after every ecosystem change, and when a template-side result contradicts a change you just made in the sibling checkout, suspect the link first.
 
@@ -61,11 +61,9 @@ Two ways to lose the links without meaning to:
 - **any `npm install` inside the template** (say, while adding a dependency) reifies the tree from the lockfile and silently puts the registry tarballs back. Relink afterwards.
 - an ecosystem rebuild that removes `packages/*/dist` (`npm run clean:artifacts` in the `gears-frontx` checkout) leaves the links pointing at nothing. Rebuilding restores them; the link script refuses to run at all if the build is missing.
 
-### Why Template Drift CI uses `npm install`
+### How Template Drift CI installs
 
-[`template-drift.yml`](.github/workflows/template-drift.yml) checks out `gears-frontx`'s `main` branch into a sibling path, builds its packages, points the template's pins at that checkout (`scripts/pin-template-ecosystem-to-local.mjs`), then installs with `npm install` instead of `npm ci`.
-
-Rewriting the pins ahead of install desyncs the template's `package-lock.json` from its `package.json` by construction, and `npm ci` refuses to run against a desynced lockfile. `npm install` reconciles it instead. The unmodified `npm ci` against the committed lockfile is `main.yml`'s `template-validate` job; this job exists to detect drift between the ecosystem checkout and the template.
+[`template-drift.yml`](.github/workflows/template-drift.yml) checks out `gears-frontx`'s `main` branch into a sibling path, builds its packages, installs template-shell, template-mfe and template-dashboard with `npm ci` from their committed lockfiles, then runs `dev:template:link` to copy the checkout's builds over the installed ecosystem packages. The template's own tree keeps resolving the peers of those packages (for example `axios`), because the installed packages stay in the template's `node_modules`. This job exists to detect drift between the ecosystem checkout and the template.
 
 ## Validation
 

@@ -1,24 +1,18 @@
 /**
- * CI-runtime-only fix for a `npm ci` that cannot possibly succeed on a feature
- * branch: `template-shell` pins the FrontX ecosystem packages it consumes
- * (`@gears-frontx/mfes`, `@gears-frontx/gts-plugin`, ...) to exact registry
- * versions, and `policy:version-bump-on-change` requires that pin to move the
- * moment a package's `src/` changes substantively. Publishing, though, is
- * gated to protected branches (`publish-packages.yml` runs only on
- * `main`/`develop`/`release/*`), so on any other branch the version the
- * template now names is one the registry does not carry yet. `npm ci` exits
- * `ETARGET` before the tree it installs even exists.
+ * Install-time tool for a template whose exact `@gears-frontx/*` registry
+ * pins name a version the registry does not carry yet: `template-shell` pins
+ * the FrontX ecosystem packages it consumes (`@gears-frontx/mfes`,
+ * `@gears-frontx/gts-plugin`, ...) to exact registry versions, and
+ * `policy:version-bump-on-change` requires that pin to move the moment a
+ * package's `src/` changes substantively. Publishing is gated to protected
+ * branches (`publish-packages.yml` runs only on `main`/`develop`/`release/*`),
+ * so on any other branch `npm ci` can exit `ETARGET` before the tree exists.
  *
- * That failure is spurious for `template-drift.yml` specifically: that job's
- * entire point is to discard whatever `npm ci` installs and repoint it at the
- * working tree (`dev:template:link`), so the unpublished version was never
- * going to be tested regardless. This script exists to get an installable
- * tree in front of that relink step in the one case where the registry
- * cannot supply one - by rewriting the template's OWN pins to `file:` paths
- * into `packages/*` before `npm install` ever runs, in the runner's checkout
- * only. The workflow restores the committed manifests with `git checkout`
- * immediately afterward, so no build or type-check step ever sees a rewritten
- * manifest.
+ * This script rewrites the template's OWN pins to `file:` paths into the
+ * ecosystem checkout's `packages/*` before `npm install` runs, in the working
+ * copy only; the committed manifests are restored with `git checkout`
+ * afterwards. No workflow runs it: `template-drift.yml` installs each template
+ * from its committed lockfile and relinks with `dev:template:link`.
  *
  * WHICH pins get rewritten is derived, never declared: `scanTreePins` (the
  * same helper `dev:template:link` and the pin-drift guard use) finds every
