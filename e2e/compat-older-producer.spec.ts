@@ -10,7 +10,7 @@ import { waitForMountedScreen } from './mountedScreen';
  * Compatibility: a microfrontend built by an older producer is rejected, and
  * only that microfrontend fails to load.
  *
- * `fixtures/old-producer-blank-mfe` is a real older build: its manifest holds
+ * `template-shell/__tests__/fixtures/old-producer-blank-mfe` is a real older build: its manifest holds
  * `shared[]` and the older-producer fields and no `exposes`, `units` or
  * `lists`. It is served from its own origin next to the current shell. The
  * shell registers entities eagerly and asks `provideManifest` for the manifest
@@ -31,7 +31,14 @@ test.skip(process.env.E2E_PROTOCOL === 'h2', 'the older-producer origin is plain
 
 const SHELL = `http://localhost:${SHELL_PORT}`;
 const OLD_ORIGIN = 'http://localhost:3098';
-const FIXTURE = resolve(import.meta.dirname, 'fixtures', 'old-producer-blank-mfe');
+const FIXTURE = resolve(
+  import.meta.dirname,
+  '..',
+  'template-shell',
+  '__tests__',
+  'fixtures',
+  'old-producer-blank-mfe',
+);
 const MIME: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
