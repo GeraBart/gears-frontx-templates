@@ -121,8 +121,9 @@ const manifestsInFlight = new Map<string, Promise<MfManifest>>();
 
 /**
  * How long one manifest request may run. The MFE handler gives a load 30 s by
- * default and calls the provider again for the retry once that time is up;
- * the request is dropped a little before, so the retry finds no stalled one.
+ * default; a provider failure ends it as a plain load error that the handler
+ * does not retry. The request is dropped a little before, so the next `load`
+ * call (a user Retry) gets a fresh provider call and finds no stalled one.
  */
 export const MANIFEST_REQUEST_TIMEOUT_MS = 25_000;
 

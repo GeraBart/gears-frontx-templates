@@ -5,7 +5,7 @@
  * The factory returns the plugin array a MFE's `vite.config.ts` needs,
  * whole: the `@module-federation/vite` plugins configured by
  * `MfeFederationSetup` (name from `package.json`, `remoteEntry.js`,
- * exposes from the options or `mfe.json`, `shared: {}`, `manifest:
+ * exposes from the options, `shared: {}`, `manifest:
  * true`), then the `MfeGtsPlugin` itself. An MFE's config is just its
  * framework plugin plus `vitePluginMfeGts({ exposes })`.
  */

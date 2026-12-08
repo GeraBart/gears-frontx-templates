@@ -12,8 +12,7 @@ export default defineConfig({
     // imports, provided at runtime by the handler), and
     // mf-manifest.json is always emitted alongside remoteEntry.js so
     // MfeHandlerMF can discover expose chunk paths without regex-parsing
-    // the bundle. The MFE declares only its exposes map (here, or via
-    // `exposes` in mfe.json).
+    // the bundle. The MFE declares only its exposes map here.
     vitePluginMfeGts({
       exposes: {
         './lifecycle': './src/lifecycle.tsx',
