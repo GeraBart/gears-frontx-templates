@@ -14,7 +14,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const FIXTURE = resolve(__dirname, '..', '..', 'e2e', 'fixtures', 'old-producer-blank-mfe');
+const FIXTURE = resolve(__dirname, 'fixtures', 'old-producer-blank-mfe');
 const PUBLISH = resolve(__dirname, '..', 'scripts', 'publish-packages.ts');
 const TSX = resolve(__dirname, '..', 'node_modules', '.bin', 'tsx');
 
