@@ -52,10 +52,25 @@ export function targetFolder(argv: string[], cwd: string): { mode: 'dev' | 'dist
 
 const CORRECT_FORMS = '`--dist <dir>`, `--base-url <url>`, `--preview-port <package>=<port>`';
 
-/** Refuse `--flag=value` and any flag the command does not know, naming the accepted forms. */
+const VALUED_FLAGS = ['--dist', '--base-url', '--preview-port'];
+
+/**
+ * Refuse `--flag=value`, any flag the command does not know and any argument
+ * that is no flag and no flag's value, naming the accepted forms. A bare
+ * argument is what `npm run packages:publish --dist dist` hands the script
+ * when the `--` is left out: npm keeps `--dist` for itself.
+ */
 function assertKnownFlags(argv: string[]): void {
-  for (const arg of argv) {
-    if (!arg.startsWith('--')) continue;
+  for (const [i, arg] of argv.entries()) {
+    if (!arg.startsWith('--')) {
+      if (!VALUED_FLAGS.includes(argv[i - 1])) {
+        throw new Error(
+          `Unexpected argument "${arg}". Pass options after a \`--\`: ` +
+            `\`npm run packages:publish -- --dist <dir>\`. Accepted forms: ${CORRECT_FORMS}`
+        );
+      }
+      continue;
+    }
     if (arg.includes('=') && ['--dist', '--base-url', '--preview-port'].includes(arg.slice(0, arg.indexOf('=')))) {
       throw new Error(`${arg} is not accepted: pass the value as a separate argument. Accepted forms: ${CORRECT_FORMS}`);
     }
@@ -68,6 +83,10 @@ function assertKnownFlags(argv: string[]): void {
 /** The publish target the command line names; throws on a line it refuses. */
 export function parseTarget(argv: string[], cwd: string): DevTarget | DistTarget {
   assertKnownFlags(argv);
+  const baseUrl = valueOf(argv, '--base-url');
+  if (argv.includes('--base-url') && (baseUrl === undefined || baseUrl.startsWith('--'))) {
+    throw new Error('--base-url expects the address the packages are served at');
+  }
   const folder = targetFolder(argv, cwd);
   if (folder.mode === 'dist') {
     for (const flag of ['--base-url', '--preview-port']) {
@@ -80,7 +99,7 @@ export function parseTarget(argv: string[], cwd: string): DevTarget | DistTarget
   return {
     mode: 'dev',
     publicDir: folder.dir,
-    baseUrl: valueOf(argv, '--base-url') ?? null,
+    baseUrl: baseUrl ?? null,
     previewPorts: parsePreviewPorts(argv),
   };
 }

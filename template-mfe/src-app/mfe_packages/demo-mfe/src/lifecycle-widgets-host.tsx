@@ -113,9 +113,18 @@ function loadBootFile(): Promise<PackageRecord[]> {
  * The manifest fetches in flight, keyed by the record's `manifestUrl`: the
  * entries of one package share one request while it runs. A fetch is dropped
  * as soon as it settles, so no manifest is kept for a later call and a failed
- * fetch is tried again by the next call.
+ * fetch is tried again by the next call. A fetch that has not settled within
+ * {@link MANIFEST_REQUEST_TIMEOUT_MS} is aborted and dropped as well, so a
+ * retry sends a new request and does not join a stalled one.
  */
 const manifestsInFlight = new Map<string, Promise<MfManifest>>();
+
+/**
+ * How long one manifest request may run. The MFE handler gives a load 30 s by
+ * default and calls the provider again for the retry once that time is up;
+ * the request is dropped a little before, so the retry finds no stalled one.
+ */
+export const MANIFEST_REQUEST_TIMEOUT_MS = 25_000;
 
 /** The error a failed manifest fetch rejects with: the package and the address it was asked at. */
 function manifestFailure(manifestUrl: string, url: string, cause: unknown): Error {
@@ -130,7 +139,8 @@ function manifestFailure(manifestUrl: string, url: string, cause: unknown): Erro
  * record names. The package is the record among `records` whose `entries`
  * include the entry; an unknown entry rejects before any request. The record's
  * `manifestUrl`, resolved against `bootFileUrl`, is fetched at once (priority
- * `high`, revalidated, no retry and no timeout) and the parsed bare manifest
+ * `high`, revalidated, no retry, aborted after
+ * {@link MANIFEST_REQUEST_TIMEOUT_MS}) and the parsed bare manifest
  * is returned unchanged. Concurrent calls for entries of one package share one
  * request. A network error, a non-2xx answer or a body that is not JSON
  * rejects, naming the package and the address.
@@ -161,18 +171,27 @@ export function requestManifest(
   } catch (error) {
     return Promise.reject(manifestFailure(manifestUrl, manifestUrl, error));
   }
-  const pending = fetch(url, { priority: 'high', cache: 'no-cache' } as RequestInit)
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    if (manifestsInFlight.get(manifestUrl) === pending) manifestsInFlight.delete(manifestUrl);
+    controller.abort();
+  }, MANIFEST_REQUEST_TIMEOUT_MS);
+  const settle = (): void => {
+    clearTimeout(timer);
+    if (manifestsInFlight.get(manifestUrl) === pending) manifestsInFlight.delete(manifestUrl);
+  };
+  const pending = fetch(url, { priority: 'high', cache: 'no-cache', signal: controller.signal } as RequestInit)
     .then(async (response) => {
       if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
       return (await response.json()) as MfManifest;
     })
     .then(
       (manifest) => {
-        manifestsInFlight.delete(manifestUrl);
+        settle();
         return manifest;
       },
       (error: unknown) => {
-        manifestsInFlight.delete(manifestUrl);
+        settle();
         throw manifestFailure(manifestUrl, url, error);
       },
     );

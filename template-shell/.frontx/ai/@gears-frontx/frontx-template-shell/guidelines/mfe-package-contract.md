@@ -110,8 +110,11 @@ three, on one shared predicate per rule rather than a copy each.
   `mf-manifest.json` directly, and throws if it is missing or was not built by
   a `vitePluginMfeGts()`-configured pipeline.
 - `npm run packages:publish -- --dist <shell dist>` (also called by `npm run build`)
-  works on an already-built shell `dist/`, with no shell rebuild. It copies or
-  updates each package's `dist/` under the shell's `dist/mfe/<name>/`, leaving
+  works on an already-built shell `dist/`, with no shell rebuild. It replaces the
+  shell `dist/`'s `mfe/` and package list with the packages present and built in
+  this checkout (every package the `dist/` should serve must be present and
+  built; one absent from the checkout is removed from the `dist/`), copying each
+  package's `dist/` under the shell's `dist/mfe/<name>/`, leaving
   out `index.html`, `mf-stats.json`, every top-level `@mf-types` entry and
   `mfe-manifest.json`; writes the package's corrected bare manifest (the
   `mfe-manifest.json` content with `metaData.publicPath` = `mfe/<name>/`) to
@@ -309,8 +312,9 @@ font (system-ui) there, and zeroes margin and padding on every element.
   entries, and keeps no copy after handing it over. A network error, a non-2xx
   response or invalid JSON rejects with a message naming the package and the
   address and drops the in-flight fetch, so the next mount or `load_ext` fetches
-  again; the shell has no retry and no timeout (the runtime's per-load timeout
-  bounds it). The shell performs no manifest id check; bootstrap bookkeeping such as
+  again; the shell has no retry, and a request that has not settled within 25 s
+  (under the runtime's 30 s per-load timeout) is aborted and dropped, so the
+  retry sends a new request and does not join a stalled one. The shell performs no manifest id check; bootstrap bookkeeping such as
   disabled owners keys on `manifestUrl` or record position. The demo-mfe
   lifecycle-widgets-host keeps its own `provideManifest` with the same rules and
   no release recovery.

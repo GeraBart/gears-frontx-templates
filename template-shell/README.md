@@ -165,7 +165,7 @@ my-app/
 | `npm run build` | Production build: the shell and every screen in `dist/`, deployable as one folder (see [Deploying the build](#deploying-the-build)) |
 | `npm run build:packages` | Build the solution workspace packages |
 | `npm run build:mfes` | Build all microfrontend packages |
-| `npm run packages:publish -- --dist <shell dist>` | Add or update MFE packages in an already-built shell `dist/` with no shell rebuild (see [Deploying the build](#deploying-the-build)); without `--dist` it writes the dev package list; `build`, `dev` and `dev:all` run it |
+| `npm run packages:publish -- --dist <shell dist>` | Replace the MFE packages of an already-built shell `dist/` with the ones present and built in this checkout, with no shell rebuild (see [Deploying the build](#deploying-the-build)); without `--dist` it writes the dev package list; `build`, `dev` and `dev:all` run it |
 | `npm run generate:menu-icons` | Write the bundled menu icons (`public/generated-menu-icons.json`); `build`, `dev` and `dev:all` run it before `vite build` / `vite` |
 | `npm run publish:release` | Lay a new release over the published folder without deleting the earlier ones (see [Publishing a release](#publishing-a-release)) |
 | `npm run publish:prune` | Delete, by age, the files only superseded releases carry (see [Publishing a release](#publishing-a-release)) |
@@ -236,8 +236,9 @@ package has no registered manifest, on a mount or on `load_ext`; nothing about a
 downloaded or prepared before that. `provideManifest(entryId)` finds the record
 whose `entries` include the entry (an unknown entry rejects with no request),
 starts the fetch of `manifestUrl` inside the call with priority `high` and cache
-`no-cache`, shares one in-flight fetch per package among concurrent entries, and
-keeps no copy after handing the manifest over. There is no manifest id check.
+`no-cache`, shares one in-flight fetch per package among concurrent entries,
+aborts and drops a fetch that has not settled within 25 s so a retry sends a new
+request, and keeps no copy after handing the manifest over. There is no manifest id check.
 
 **Adding an MFE to a built shell.** Run the standalone command against the
 already-built shell `dist/`; no shell rebuild is required:
@@ -246,7 +247,10 @@ already-built shell `dist/`; no shell rebuild is required:
 npm run packages:publish -- --dist <shell dist>
 ```
 
-It copies or updates the MFE packages under `mfe/<package>/`, writes each
+It replaces `mfe/` and the package list with the MFE packages present and built
+in this checkout, so every package the `dist/` should serve must be present and
+built there: a package absent from the checkout is removed from the `dist/`. It
+copies each package under `mfe/<package>/`, writes each
 package's corrected bare manifest to `mfe/<package>/mfe-manifest.json` and writes
 `generated-packages.json` into that `dist/`. The shell build calls the same
 command. Without `--dist` it is the dev mode: it writes

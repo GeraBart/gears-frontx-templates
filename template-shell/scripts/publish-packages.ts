@@ -12,11 +12,13 @@
  *
  * Usage:
  *   npm run packages:publish -- --dist <shell dist>
- *       Runs on an already-built shell `dist/`: copies or updates each package
- *       under `mfe/<package>/`, writes its bare manifest with `publicPath`
- *       `mfe/<package>/`, and writes `generated-packages.json` into that
- *       `dist/`. No shell build is needed, so a package built later can be
- *       added to a built shell by running it again. `npm run build` runs it.
+ *       Runs on an already-built shell `dist/`: replaces its `mfe/` and package
+ *       list with the packages present and built in this checkout (every package
+ *       the `dist/` should serve must be present and built here), copying each
+ *       under `mfe/<package>/`, writing its bare manifest with `publicPath`
+ *       `mfe/<package>/`, and writing `generated-packages.json` into that
+ *       `dist/`. No shell build is needed, so a package built later is added to
+ *       a built shell by running it again. `npm run build` runs it.
  *   npm run packages:publish [-- --base-url <url>] [--preview-port <package>=<port> ...]
  *       Development mode: writes `public/generated-packages.json` and
  *       `public/mfe/<package>/mfe-manifest.json` with `publicPath` the
@@ -74,9 +76,11 @@ if (isProcessEntryPoint(import.meta.url)) {
         target: parseTarget(argv, process.cwd()),
       });
     } catch (err) {
-      // A refused command line fails the run like a refusal inside the run:
-      // the package list of an earlier run does not stay behind either.
-      discardPackageList(join(targetFolder(argv, process.cwd()).dir, BOOT_FILE));
+      // A refused command line fails the run like a refusal inside the run: a
+      // refused development run does not leave the package list of an earlier
+      // run behind, and a refused run on a shell `dist/` leaves it untouched.
+      const folder = targetFolder(argv, process.cwd());
+      if (folder.mode === 'dev') discardPackageList(join(folder.dir, BOOT_FILE));
       throw err;
     }
   } catch (err) {

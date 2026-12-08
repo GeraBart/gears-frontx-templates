@@ -67,7 +67,13 @@ each step names the concrete command or file template-mfe ships.
      `gts-id-patterns-reference`).
    - Label dictionaries under `public/labels/`, if the MFE translates its menu
      labels, use the same extension IDs.
-   - Update `remoteEntry` to `http://localhost:{port}/assets/remoteEntry.js`.
+   - Bind every entry to an exposed module in the top-level `exposes` build
+     config: each key is an exposed module name (the same name as in the
+     `exposes` map of `vite.config.ts`) and its value lists the IDs of the
+     entries that module serves, the IDs of `entries[]`. An entry bound by no
+     expose, or by two, fails the build.
+   - `mfe.json` carries no port; the port is set in the `dev` and `preview`
+     scripts of `package.json`.
 
 6. **Implement the screen**
    - Rename/replace `src/screens/home/HomeScreen.tsx` with the real screen.

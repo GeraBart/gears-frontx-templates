@@ -78,9 +78,12 @@ Then, inside `my-mfe/`:
 1. **`package.json`**: point the `dev` and `preview` scripts at a port no other
    package here already uses (the copy above already set `name`).
 2. **`mfe.json`** — declare your entries and extensions (screen, sidebar, popup,
-   or overlay) with GTS IDs following this template's ID conventions guideline.
+   or overlay) with GTS IDs following this template's ID conventions guideline,
+   and bind every entry to an exposed module in its top-level `exposes` build
+   config (`"./lifecycle": ["<entry id>"]`); an entry bound by no expose fails
+   the build.
 3. **`vite.config.ts`** — keep the `vitePluginMfeGts` build plugin wired, and add
-   your lifecycle modules to its `exposes` map (or `mfe.json`'s `exposes`) so
+   your lifecycle modules to its `exposes` map (module name to module path) so
    the shell can load them at runtime. Module Federation itself is the
    plugin's: the federation name derives from `package.json`'s `name`,
    `remoteEntry.js`, `shared: {}` and the manifest are fixed, and the

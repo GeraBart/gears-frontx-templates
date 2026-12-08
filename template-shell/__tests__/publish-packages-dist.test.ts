@@ -181,17 +181,19 @@ describe('packages:publish --dist on an already-built shell dist', () => {
     expect(existsSync(join(distDir, 'mfe'))).toBe(false);
   });
 
-  it('removes the package list of an earlier run when the run fails, so no list points at a failed layout', () => {
+  it('leaves the dist as it was when the run is refused, so its list and mfe/ still describe what it served', () => {
     builtPackage('orders-mfe');
     publish('--dist', 'dist');
-    expect(existsSync(join(distDir, 'generated-packages.json'))).toBe(true);
+    const list = readFileSync(join(distDir, 'generated-packages.json'), 'utf-8');
+    expect(existsSync(join(distDir, 'mfe', 'orders-mfe', 'mfe-manifest.json'))).toBe(true);
     rmSync(join(packagesDir, 'orders-mfe', 'dist', 'mfe-manifest.json'));
 
     const run = publish('--dist', 'dist');
 
     expect(run.status).toBe(1);
     expect(run.stderr).toContain('[orders-mfe] dist/mfe-manifest.json not found');
-    expect(existsSync(join(distDir, 'generated-packages.json'))).toBe(false);
+    expect(readFileSync(join(distDir, 'generated-packages.json'), 'utf-8')).toBe(list);
+    expect(existsSync(join(distDir, 'mfe', 'orders-mfe', 'mfe-manifest.json'))).toBe(true);
   });
 
   describe('the copy and the bare manifest', () => {
@@ -228,15 +230,23 @@ describe('packages:publish --dist on an already-built shell dist', () => {
       });
     }
 
-    it('refuses a declared dictionary that is in public/ but not in dist/, and leaves no package list', () => {
+    it('refuses a package whose build left out a declared dictionary, leaving the dist\'s list and mfe/ as they were', () => {
+      builtPackage('alpha-mfe');
       const dir = packageWithDictionary('orders-mfe');
       writeFileSync(join(dir, 'dist', DICTIONARY_FILE), '{}');
       publishToDist();
-      expect(existsSync(join(distDir, 'generated-packages.json'))).toBe(true);
+      const list = readFileSync(join(distDir, 'generated-packages.json'), 'utf-8');
+      const served = readFileSync(join(distDir, 'mfe', 'orders-mfe', 'mfe-manifest.json'), 'utf-8');
       rmSync(join(dir, 'dist', DICTIONARY_FILE));
+      // A package that sorts before the broken one: its copy must not start either.
+      writeFileSync(join(packagesDir, 'alpha-mfe', 'dist', 'assets', 'new-chunk.js'), '// rebuilt');
 
       expect(() => publishToDist()).toThrow(/\[orders-mfe\] label dictionary labels-en\.json/);
-      expect(existsSync(join(distDir, 'generated-packages.json'))).toBe(false);
+
+      expect(readFileSync(join(distDir, 'generated-packages.json'), 'utf-8')).toBe(list);
+      expect(readFileSync(join(distDir, 'mfe', 'orders-mfe', 'mfe-manifest.json'), 'utf-8')).toBe(served);
+      expect(existsSync(join(distDir, 'mfe', 'orders-mfe', DICTIONARY_FILE))).toBe(true);
+      expect(existsSync(join(distDir, 'mfe', 'alpha-mfe', 'assets', 'new-chunk.js'))).toBe(false);
     });
 
     it('writes the bare manifest after the copy, so a copy that brings a manifest of its own does not stay served', () => {
@@ -260,6 +270,18 @@ describe('packages:publish --dist on an already-built shell dist', () => {
 
     it('refuses an unknown flag, naming the accepted forms', () => {
       expect(() => parseTarget(['--distt', 'dist'], project)).toThrow(/Unknown option --distt.*--base-url <url>.*--preview-port/);
+    });
+
+    it('refuses an argument that is no flag and no flag value, naming the form with the double dash', () => {
+      expect(() => parseTarget(['dist'], project)).toThrow(
+        /Unexpected argument "dist".*npm run packages:publish -- --dist <dir>/,
+      );
+      expect(() => parseTarget(['--dist', 'dist', 'extra'], project)).toThrow(/Unexpected argument "extra"/);
+    });
+
+    it('refuses --base-url without a value, naming it', () => {
+      expect(() => parseTarget(['--base-url'], project)).toThrow(/--base-url expects/);
+      expect(() => parseTarget(['--base-url', '--preview-port', 'a=3010'], project)).toThrow(/--base-url expects/);
     });
 
     it('refuses --base-url=<url> and --preview-port=<x>', () => {
