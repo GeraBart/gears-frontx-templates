@@ -366,7 +366,7 @@ describe('demo-mfe widgets-host lifecycle', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const [address, options] = fetchMock.mock.calls[0] as [string, RequestInit];
       expect(address).toBe(new URL('/mfe/demo-mfe/mfe-manifest.json', document.baseURI).href);
-      expect(options).toEqual({ priority: 'high', cache: 'no-cache' });
+      expect(options).toEqual({ priority: 'high', cache: 'no-cache', signal: expect.any(AbortSignal) });
       await expect(first).resolves.toBe(BARE_MANIFEST);
 
       await provideManifest('entry.other');
@@ -384,6 +384,30 @@ describe('demo-mfe widgets-host lifecycle', () => {
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(a).toBe(b);
+    });
+
+    it('drops a stalled request after its time limit: the retry sends a new request and succeeds', async () => {
+      await mount(fakeBridge());
+      const { provideManifest, MANIFEST_REQUEST_TIMEOUT_MS } = await import('./lifecycle-widgets-host');
+      fetchMock.mockClear();
+      vi.useFakeTimers();
+      try {
+        fetchMock.mockImplementation(() => new Promise(() => {}));
+
+        const stalled = provideManifest('entry.fixture');
+        // Concurrent calls for one record share the one request while it runs.
+        expect(provideManifest('entry.fixture.second')).toBe(stalled);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(MANIFEST_REQUEST_TIMEOUT_MS);
+        expect(((fetchMock.mock.calls[0] as [string, RequestInit])[1]).signal?.aborted).toBe(true);
+
+        fetchMock.mockImplementation(async () => okManifest());
+        await expect(provideManifest('entry.fixture')).resolves.toBe(BARE_MANIFEST);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('rejects an unknown entry without any request', async () => {

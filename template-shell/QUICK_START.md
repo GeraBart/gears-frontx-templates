@@ -65,7 +65,9 @@ The host shell is intentionally empty. Screens come from **microfrontends**:
    dictionaries at runtime. The MFE's manifest is fetched from `manifestUrl`
    only when the entry's package has no registered manifest, on a mount or on `load_ext`. To add an MFE to an
    already-built shell, run `npm run packages:publish -- --dist <shell dist>`;
-   no shell rebuild is needed.
+   no shell rebuild is needed. The command replaces the `dist/`'s `mfe/` and
+   package list with the packages present and built in this checkout, so every
+   package the `dist/` should serve must be present and built there.
 3. `src-app/app/layout/Menu.tsx` reads the registered screen extensions and
    renders the menu - mounting the corresponding MFE remote on click.
 
@@ -292,7 +294,7 @@ npm run dev               # host only (rebuilds packages + MFEs, then vite)
 npm run build             # production build: one deployable dist/ (README, "Deploying the build")
 npm run build:packages    # build solution workspace packages
 npm run build:mfes        # build all MFE packages
-npm run packages:publish -- --dist dist   # add or update MFEs in a built shell dist, no shell rebuild
+npm run packages:publish -- --dist dist   # replace the MFEs of a built shell dist with the packages built here (all of them must be present), no shell rebuild
 npm run generate:menu-icons       # write public/generated-menu-icons.json (build, dev, dev:all run it)
 npm run preview           # preview a production build
 

@@ -3,15 +3,19 @@
  * manifest each package serves at `mfe/<package>/mfe-manifest.json`.
  *
  * Every package is read and validated first, so a refusal happens before
- * anything is written; a failed run removes the package list of an earlier run,
- * because a reader that finds an old list mounts the last good packages and
- * nothing points at the failed run.
+ * anything is written. A refused run on a shell `dist/` leaves that `dist/`
+ * exactly as it was: its package list and `mfe/` still describe the packages
+ * it served. A refused development run removes the package list of an earlier
+ * run, because a reader that finds an old list mounts the last good packages
+ * and nothing points at the failed run.
  *
  * Two targets share that path and differ only in addresses:
  *   - development (`public/`): each package is addressed at its preview
  *     server, so its manifest carries that address as `metaData.publicPath` and
  *     its label dictionaries are addressed there too;
- *   - a shell `dist/`: each package is copied into `dist/mfe/<package>/` first,
+ *   - a shell `dist/`: `mfe/` and the package list are replaced by the packages
+ *     present and built in this checkout; each package is copied into
+ *     `dist/mfe/<package>/` first,
  *     then its bare manifest is written over `mfe/<package>/mfe-manifest.json`,
  *     so the served file is the bare manifest whatever the copy brought; its
  *     `publicPath` is `mfe/<package>/` and its label dictionaries are served
@@ -152,6 +156,11 @@ export function publishPackages(options: PublishOptions): string[] {
       .map((dir) => readPackageSource(mfePackagesDir, dir, mfeManifestPath))
       .map((source) => planPackage(source, target, mfeManifestPath));
     assertManifestIdsAreUnique(planned);
+    if (target.mode === 'dist') {
+      // Every check is made here, on the packages' own `dist/` folders, before
+      // anything in the shell's `dist/` is removed or written.
+      planned.forEach(({ source }) => assertDictionariesBuilt(source));
+    }
 
     if (target.mode === 'dev') {
       writeDev(target, planned, bootFile);
@@ -159,7 +168,9 @@ export function publishPackages(options: PublishOptions): string[] {
       writeDist(target, planned, bootFile);
     }
   } catch (err) {
-    discardPackageList(bootFile);
+    // A refused run on a shell `dist/` has written nothing there, and a failed
+    // write has already removed the list (`writeDist`).
+    if (target.mode === 'dev') discardPackageList(bootFile);
     throw err;
   }
 
@@ -273,23 +284,30 @@ function writeDist(target: DistTarget, planned: PlannedPackage[], bootFile: stri
   for (const { source, manifest } of planned) {
     const packageFolder = join(mfeDir, source.packageDir);
     copyPackageDist(join(source.pkgPath, PACKAGE_DIST), packageFolder);
-    assertDictionariesCopied(source, packageFolder);
     // After the copy, so the served file is the bare manifest whatever the copy brought.
     writeJson(join(packageFolder, SERVED_MANIFEST), manifest);
   }
   writeJson(bootFile, planned.map(({ record }) => record));
 }
 
+/** Whether the copy of a package's `dist/` brings the entry named by its first path segment. */
+function isCopied(topLevel: string): boolean {
+  return !topLevel.startsWith('@mf-types') && !LEFT_OUT.has(topLevel);
+}
+
 /**
- * Every label dictionary the record addresses must be in the package's copy as
- * a regular file other than the served manifest; a dictionary the build left
- * out of `dist/` would be recorded at an address that serves nothing.
+ * Every label dictionary the record addresses must be in the package's own
+ * `dist/` as a regular file the copy brings, other than the served manifest; a
+ * dictionary the build left out of `dist/` would be recorded at an address that
+ * serves nothing. Read from the package's `dist/`, so the check needs nothing
+ * written in the shell's `dist/`.
  */
-function assertDictionariesCopied(source: PackageSource, packageFolder: string): void {
+function assertDictionariesBuilt(source: PackageSource): void {
   for (const { file } of source.labelDictionaries ?? []) {
-    const copied = join(packageFolder, file);
-    const isRegularFile = existsSync(copied) && statSync(copied).isFile();
-    if (!isRegularFile || normalize(file) === SERVED_MANIFEST) {
+    const built = join(source.pkgPath, PACKAGE_DIST, file);
+    const isRegularFile = existsSync(built) && statSync(built).isFile();
+    const copied = isCopied(normalize(file).split(sep)[0]);
+    if (!isRegularFile || !copied || normalize(file) === SERVED_MANIFEST) {
       throw new Error(
         `[${source.packageDir}] label dictionary ${file} is declared in its mfe.json but is not in its ` +
           `${PACKAGE_DIST}/ as a file of its own. Build the package so ${file} is copied from public/ into ${PACKAGE_DIST}/.`
@@ -304,7 +322,7 @@ function copyPackageDist(from: string, to: string): void {
     filter: (source) => {
       if (source === from) return true;
       const topLevel = relative(from, source).split(sep)[0];
-      return !topLevel.startsWith('@mf-types') && !LEFT_OUT.has(topLevel);
+      return isCopied(topLevel);
     },
   });
 }

@@ -370,13 +370,20 @@ export class SpecifiersDeriver {
     for (const [file, reached] of lazyClosures) nameTargets(file, reached, false);
     for (const [file, reached] of patternClosures) nameTargets(file, reached, true);
 
-    // What a list's parent chain has delivered by the time it loads.
+    // What a list's parent chain has delivered by the time it loads. A
+    // parent already on the path being walked is skipped to cut the cycle;
+    // a result that depends on such a cut holds only for that path, so it
+    // is cached only when every cut leads to the list itself.
     const delivered = new Map<string, Set<string>>();
-    const deliveredBy = (key: string, visiting: Set<string>): Set<string> => {
+    let lowestCut = Number.POSITIVE_INFINITY;
+    const deliveredBy = (key: string, visiting: Map<string, number>): Set<string> => {
       const held = delivered.get(key);
       if (held !== undefined) return held;
       if (exposeClosures.has(key)) return exposeClosures.get(key) as Set<string>;
-      visiting.add(key);
+      const depth = visiting.size;
+      visiting.set(key, depth);
+      const outerCut = lowestCut;
+      lowestCut = Number.POSITIVE_INFINITY;
       let chain: Set<string> | undefined;
       const parents = parentsOf.get(key);
       const inherit = (from: ReadonlySet<string>): void => {
@@ -387,18 +394,22 @@ export class SpecifiersDeriver {
         inherit(everyExpose ?? new Set());
       }
       for (const parent of parents ?? []) {
-        if (!visiting.has(parent)) inherit(deliveredBy(parent, visiting));
+        const onPath = visiting.get(parent);
+        if (onPath === undefined) inherit(deliveredBy(parent, visiting));
+        else lowestCut = Math.min(lowestCut, onPath);
       }
       visiting.delete(key);
       const own = lazyClosures.get(key) ?? patternClosures.get(key) ?? new Set<string>();
       const all = new Set([...(chain ?? []), ...own]);
-      delivered.set(key, all);
+      const cacheable = lowestCut >= depth;
+      if (cacheable) delivered.set(key, all);
+      lowestCut = Math.min(outerCut, cacheable ? Number.POSITIVE_INFINITY : lowestCut);
       return all;
     };
     for (const file of Object.keys(targets)) {
       let chain: Set<string> | undefined;
       for (const parent of parentsOf.get(file) ?? []) {
-        const from = deliveredBy(parent, new Set([file]));
+        const from = deliveredBy(parent, new Map([[file, 0]]));
         if (chain === undefined) chain = new Set(from);
         else for (const f of [...chain]) if (!from.has(f)) chain.delete(f);
       }

@@ -130,6 +130,50 @@ describe('LazyImportTransformer pattern imports', () => {
     expect(LazyImportTransformer.opaqueImports(code, parse, 'entry.js')).toEqual([]);
   });
 
+  const multi = (quasis: string[], code: string) => (): unknown => ({
+    type: 'Program',
+    body: [
+      {
+        type: 'ImportExpression',
+        start: code.indexOf('import'),
+        end: code.length,
+        source: {
+          type: 'TemplateLiteral',
+          start: code.indexOf('`'),
+          end: code.length - 1,
+          expressions: quasis.slice(1).map(() => ({ type: 'Identifier', name: 'n', start: 0, end: 0 })),
+          quasis: quasis.map((cooked) => ({ type: 'TemplateElement', start: 0, end: 0, value: { cooked } })),
+        },
+      },
+    ],
+  });
+  const throwing = (message: string): never => {
+    throw new Error(message);
+  };
+
+  it('fails the build, naming the importer and the pattern, for a pattern with several substitutions', () => {
+    const code = 'const p = import(`./${section}/${name}.js`);';
+    for (const opaque of ['error', 'leave'] as const) {
+      expect(() =>
+        LazyImportTransformer.transformChunk(
+          code,
+          multi(['./', '/', '.js'], code),
+          throwing,
+          'assets/entry.js',
+          undefined,
+          opaque
+        )
+      ).toThrow(/Unsupported pattern import .*\.\/\$\{section\}\/\$\{name\}\.js.* in compiled chunk 'assets\/entry\.js'/);
+    }
+  });
+
+  it('fails the build for a pattern with a path separator after its substitution', () => {
+    const code = 'const p = import(`./pages/${name}/index.js`);';
+    expect(() =>
+      LazyImportTransformer.transformChunk(code, multi(['./pages/', '/index.js'], code), throwing, 'assets/entry.js')
+    ).toThrow(/Unsupported pattern import .* in compiled chunk 'assets\/entry\.js'/);
+  });
+
   it('keeps a template with no fixed text opaque and native', () => {
     const code = 'const p = import(`${n}`);';
     const parse = template('', '', code);

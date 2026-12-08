@@ -29,6 +29,7 @@ export class LazyImportTransformer {
   private readonly replacements: { start: number; end: number }[] = [];
   private transformedCount = 0;
   private readonly nonStatic: { node: AstNode }[] = [];
+  private readonly unsupportedPatterns: { node: AstNode }[] = [];
 
   constructor(
     private readonly code: string,
@@ -78,6 +79,12 @@ export class LazyImportTransformer {
     // runtime-computed path, so the runtime resolves it through the
     // load's lists; the call is no opaque import.
     if (LazyImportTransformer.isBoundedPattern(source)) {
+      // A shape the matcher cannot derive exactly would match the wrong
+      // files and leave the real targets with no list: the build fails.
+      if (!LazyImportTransformer.isSupportedPattern(source)) {
+        this.unsupportedPatterns.push({ node: source });
+        return;
+      }
       this.replacements.push({
         start: node.start,
         end: node.start + 'import'.length,
@@ -133,6 +140,19 @@ export class LazyImportTransformer {
     return cooked(quasis[0]) !== '' || cooked(quasis[quasis.length - 1]) !== '';
   }
 
+  /**
+   * A bounded pattern the matcher reads exactly: one substitution that
+   * stands for a file name, so the text after it holds no `/`. The text
+   * before it names the directory and the start of the name.
+   */
+  private static isSupportedPattern(node: AstNode): boolean {
+    const expressions = node.expressions as unknown[];
+    const quasis = node.quasis as Array<{ value?: { cooked?: unknown } }>;
+    if (expressions.length !== 1) return false;
+    const suffix = quasis[quasis.length - 1].value?.cooked;
+    return typeof suffix !== 'string' || !suffix.includes('/');
+  }
+
   private static isStaticallyResolvable(node: AstNode): boolean {
     if (node.type === 'Literal' && typeof node.value === 'string') return true;
     if (
@@ -175,6 +195,10 @@ export class LazyImportTransformer {
     return this.nonStatic;
   }
 
+  unsupportedPatternNodes(): readonly { node: AstNode }[] {
+    return this.unsupportedPatterns;
+  }
+
   /**
    * Runs the transform on one compiled chunk: the rewritten code and the
    * transform count, or `null` when nothing changed. `parse` is the
@@ -204,6 +228,20 @@ export class LazyImportTransformer {
 
     const transformer = new LazyImportTransformer(code, leaveAlone);
     transformer.visit(ast);
+
+    const unsupported = transformer.unsupportedPatternNodes()[0];
+    if (unsupported !== undefined) {
+      error(
+        `[vite-plugin-mfe-gts] Unsupported pattern import ` +
+          `${code.slice(unsupported.node.start, unsupported.node.end)} ` +
+          `in compiled chunk '${chunkFileName}'. A pattern import MUST hold ` +
+          `exactly one substitution that stands for a file name, with no ` +
+          `'/' after it, so the lists of the files it can name are derived ` +
+          `exactly; a pattern with several substitutions or a path ` +
+          `separator after the substitution cannot be derived.`,
+        unsupported.node.start
+      );
+    }
 
     const first = transformer.nonStaticNodes()[0];
     if (opaque === 'error' && first !== undefined) {

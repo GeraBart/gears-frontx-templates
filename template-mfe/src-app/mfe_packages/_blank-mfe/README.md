@@ -35,7 +35,7 @@ Edit `package.json`:
 
 Edit `vite.config.ts`:
 - No federation `name` to change: `vitePluginMfeGts` derives it from `package.json`'s `name` (`@gears-frontx/your-mfe-name` → `yourMfeName`, camelCase)
-- Add your lifecycle modules to the `exposes` map passed to `vitePluginMfeGts({ exposes })` (or to `exposes` in `mfe.json`)
+- Add your lifecycle modules to the `exposes` map passed to `vitePluginMfeGts({ exposes })` (each key is the exposed module's name; the `exposes` build config of `mfe.json` binds it to the entries it serves)
 - Update the port in the dev server config if needed
 - Keep `@gears-frontx/routing` declared in `package.json` at its exact pin. Every bare package the MFE's code imports is emitted as shared units, whichever `package.json` section declares it; list a package in `mfe.json`'s `share.exclude` to keep it in the MFE's own chunks instead. If the MFE renders `<ExtensionRouter>` or calls `navigation()` (both from `@gears-frontx/routing-tanstack`), declare `@gears-frontx/routing-tanstack` under `dependencies` too
 
@@ -73,15 +73,15 @@ Example:
 gts.frontx.mfes.ext.extension.v1~frontx.screensets.layout.screen.v1~my_org.my_app.screens.customer_details.v1
 ```
 
-**Update the `remoteEntry` URL:**
+**Bind each entry to an exposed module** in the top-level `exposes` build config. Each key is an exposed module name (the name used in the `exposes` map of `vite.config.ts`) and its value lists the IDs of the entries that module serves:
 ```json
-"remoteEntry": "http://localhost:[YOUR_PORT]/assets/remoteEntry.js"
+"exposes": {
+  "./lifecycle": [
+    "gts.frontx.mfes.mfe.entry.v1~frontx.mfes.mfe.entry_mf.v1~[YOUR_ORG].[YOUR_APP].mfe.[YOUR_SCREEN_NAME].v1"
+  ]
+}
 ```
-
-**Update the `remoteName`:**
-```json
-"remoteName": "yourMfeName"
-```
+The entries in `entries[]` are plain GTS entities that name no module. An entry bound by no expose, or by two, fails the build, and so does an `exposes` key naming an entry that `entries[]` does not declare. The build writes `exposes[K] = { entries, module, css }` into the served manifest from this config. `mfe.json` carries no port: the port is set in the `dev` and `preview` scripts of `package.json`.
 
 **Update the route and presentation metadata:**
 ```json

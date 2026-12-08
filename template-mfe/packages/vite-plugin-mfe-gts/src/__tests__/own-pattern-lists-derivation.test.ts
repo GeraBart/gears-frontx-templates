@@ -111,6 +111,34 @@ describe('own-code pattern import lists', () => {
     expect(composed.lists['assets/pages/a-1.js'].patterns).toEqual(['assets/pages/a-1.js', 'assets/pages/b-1.js']);
   });
 
+  it('keeps what no route has delivered when the lists name each other in a cycle', () => {
+    const at = (name: string) => ({ prefix: `./${name}`, suffix: '.js' });
+    const { patterns } = compose(
+      graph([
+        chunk('assets/lifecycle-1.js', { patternCalls: [{ prefix: './pc/A', suffix: '.js' }] }),
+        chunk('assets/pc/A.js', { patternCalls: [at('B')] }),
+        chunk('assets/pc/B.js', {
+          imports: ['assets/g.js', 'assets/h.js'],
+          patternCalls: [at('C'), at('D')],
+        }),
+        chunk('assets/pc/C.js', { imports: ['assets/g.js'], patternCalls: [at('A')] }),
+        chunk('assets/pc/D.js', { imports: ['assets/f.js'], patternCalls: [at('A'), at('B')] }),
+        chunk('assets/f.js'),
+        chunk('assets/g.js'),
+        chunk('assets/h.js'),
+      ])
+    );
+    const own = Object.fromEntries(
+      Object.entries(patterns.targets).map(([key, list]) => [key, list.ownChunks])
+    );
+    expect(own).toEqual({
+      'assets/pc/A.js': [],
+      'assets/pc/B.js': ['assets/g.js', 'assets/h.js'],
+      'assets/pc/C.js': [],
+      'assets/pc/D.js': ['assets/f.js'],
+    });
+  });
+
   it('fails the build for a pattern that names no emitted file', () => {
     expect(() =>
       compose(graph([chunk('assets/lifecycle-1.js', { patternCalls: [call] }), chunk('assets/x-1.js')]))

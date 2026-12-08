@@ -39,9 +39,11 @@ opens from the menu.
 - A working, disposable MFE scaffold at `src-app/mfe_packages/_blank-mfe/`: Shadow DOM
   isolation, bridge communication (`ChildMfeBridge`), theme/language shared-property
   subscriptions, per-MFE i18n, and a Module Federation `vite.config.ts` already wired.
-- An `mfe.json` manifest describing the MFE's Module Federation `manifest`, its
-  `entries[]` (exposed modules + required shared properties), and its `extensions[]`
-  (domain + presentation metadata for the screen it contributes).
+- An `mfe.json` holding the manifest `id`, its `entries[]` (plain GTS entities:
+  an id plus required shared properties and actions, naming no module), its
+  `extensions[]` (domain + presentation metadata for the screen it contributes)
+  and a top-level `exposes` build config that binds each entry to the exposed
+  module serving it.
 - `npm run packages:publish`, which reads every MFE package's built manifest and
   writes `generated-packages.json` (one record per package, with a `manifestUrl`
   and no manifest) plus each package's bare manifest at
@@ -103,10 +105,8 @@ opens from the menu.
    `3001`, `_blank-mfe` on `3099`, the widgets fixtures on `3201`/`3202`), use the
    default slots `3010`, `3020`, and so on. Set it in both the `dev`
    (`vite --port {port}`) and `preview` (`vite preview --port {port}`) scripts of the
-   copied package's `package.json`. The same port also goes into the copied
-   `mfe.json` `manifest.remoteEntry` URL
-   (`http://localhost:<port>/assets/remoteEntry.js`; the `_blank-mfe` copy points at
-   `3099`). `dev:all` needs `--port <N>` literally in those scripts.
+   copied package's `package.json` (the `_blank-mfe` copy ships `3099`). `mfe.json`
+   carries no port. `dev:all` needs `--port <N>` literally in those scripts.
 3. **Check the federation identity**: the Module Federation name derives from
    the package name set in step 1. `vitePluginMfeGts` owns federation, so the
    copied `vite.config.ts` carries no `name`/`filename`/`shared`/`manifest`, only
@@ -141,7 +141,7 @@ opens from the menu.
 5. **Assign GTS IDs**: rewrite every placeholder ID in `mfe.json` following
    template-mfe's ID taxonomy (see the `gts-id-conventions` guideline and the
    `gts-id-patterns-reference` reference artifact in this same bundle): a manifest ID,
-   one entry ID per exposed module, and one extension ID per screen contributed to a
+   one entry ID per entry, and one extension ID per screen contributed to a
    domain (typically `gts.frontx.mfes.ext.domain.v1~frontx.screensets.layout.screen.v1`
    for a screen-domain contribution). `presentation.label` is the English menu
    label; a menu label in another language goes in a label dictionary under
@@ -159,6 +159,14 @@ opens from the menu.
    missing only from a stale bundled file (the shell's
    `generated-menu-icons.json` older than the package) renders no icon and one
    dev console warning; nothing is fetched from the network for icons.
+   Bind every entry to an exposed module in the top-level `exposes` build config
+   of `mfe.json`: each key is an exposed module name (`./lifecycle`, the same
+   name as in the `exposes` map of `vite.config.ts`) and its value is the list
+   of entry IDs that module serves. The IDs in that list are the entry IDs of
+   `entries[]`, renamed together. An entry bound by no expose, an entry bound
+   by two, or an `exposes` key naming an entry `mfe.json` does not declare
+   fails the build; the build writes `exposes[K] = { entries, module, css }`
+   into the manifest from this config.
 6. **Implement the lifecycle**: `src/lifecycle.tsx` extends `ThemeAwareReactLifecycle`
    from `@gears-frontx/react/mfe`; the MFE's own `init.ts` builds its app instance with
    `createFrontX().use(effects()).use(queryCacheShared()).use(mock()).build()` so it

@@ -231,8 +231,10 @@ entry (an unknown entry rejects with no request), starts the fetch of
 one in-flight fetch per package among concurrent entries, and keeps no copy. A
 network error, a non-2xx response or invalid JSON rejects with a message naming
 the package and the address and drops the in-flight fetch so the next mount or
-`load_ext` fetches again; the shell has no retry and no timeout (the runtime's
-per-load timeout bounds it), and no manifest id check. Release recovery keeps
+`load_ext` fetches again; the shell has no retry, and a request that has not
+settled within 25 s (under the runtime's 30 s per-load timeout) is aborted and
+dropped, so the retry sends a new request and does not join a stalled one; it
+performs no manifest id check. Release recovery keeps
 the boot file text and each handed-over manifest's text keyed by `manifestUrl`;
 after a terminal screen load failure it refetches (`no-cache`) the boot file and
 that screen's package manifest, and either differing means a new release (when

@@ -184,10 +184,10 @@ describe('the shell serves manifests on demand', () => {
 
     // No await has happened: the request is already out.
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    // No signal either: the shell adds no timeout of its own.
     expect(fetchSpy).toHaveBeenCalledWith(new URL(ALPHA_URL, bootFileAddress).href, {
       priority: 'high',
       cache: 'no-cache',
+      signal: expect.any(AbortSignal),
     });
     await pending;
   });
@@ -254,20 +254,46 @@ describe('the shell serves manifests on demand', () => {
     expect(manifestRequests()).toHaveLength(2);
   });
 
-  it('adds no timeout: a manifest that answers late is still handed over', async () => {
+  it('waits for a slow manifest within its time limit and hands it over', async () => {
     const { app, provideManifest, bootstrapMFE } = await build();
     await bootstrapMFE(app, []);
     vi.useFakeTimers();
     try {
       manifestAnswers.set(
         `/${ALPHA_URL}`,
-        () => new Promise<Response>((resolve) => setTimeout(() => resolve(new Response(JSON.stringify(bareManifest('alpha')))), 600_000)),
+        () => new Promise<Response>((resolve) => setTimeout(() => resolve(new Response(JSON.stringify(bareManifest('alpha')))), 20_000)),
       );
 
       const pending = provideManifest(entryId('alpha'));
-      await vi.advanceTimersByTimeAsync(600_000);
+      await vi.advanceTimersByTimeAsync(20_000);
 
       await expect(pending).resolves.toStrictEqual(bareManifest('alpha'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a stalled request after its time limit: the retry sends a new request and succeeds', async () => {
+    const { app, provideManifest, bootstrapMFE } = await build();
+    await bootstrapMFE(app, []);
+    const bootstrap = await import('./bootstrap');
+    vi.useFakeTimers();
+    try {
+      manifestAnswers.set(`/${ALPHA_URL}`, () => new Promise<Response>(() => undefined));
+
+      const stalled = provideManifest(entryId('alpha'));
+      const joined = provideManifest(alphaExtraEntry);
+      // Concurrent calls share the one request while it runs.
+      expect(joined).toBe(stalled);
+      expect(manifestRequests()).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(bootstrap.MANIFEST_REQUEST_TIMEOUT_MS);
+      const stalledCall = fetchSpy.mock.calls.find(([input]: [RequestInfo | URL]) => String(input).endsWith('mfe-manifest.json'));
+      expect((stalledCall?.[1] as RequestInit).signal?.aborted).toBe(true);
+
+      manifestAnswers.set(`/${ALPHA_URL}`, () => new Response(JSON.stringify(bareManifest('alpha'))));
+      await expect(provideManifest(entryId('alpha'))).resolves.toStrictEqual(bareManifest('alpha'));
+      expect(manifestRequests()).toHaveLength(2);
     } finally {
       vi.useRealTimers();
     }
