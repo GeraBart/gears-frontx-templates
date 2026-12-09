@@ -68,12 +68,6 @@ export class MfeGtsBuildState {
   /** Preliminary file name → dynamic imports left as-is (CSS-only chunks). */
   readonly chunkCssOnlyImports = new Map<string, Set<string>>();
   /**
-   * Preliminary file name → the chunk-relative pattern calls marked
-   * `@vite-ignore`, which get no fetch list. The mark is not in the emitted
-   * code once it is minified, so the render pass records them.
-   */
-  readonly chunkIgnoredPatterns = new Map<string, Array<{ prefix: string; suffix: string }>>();
-  /**
    * Stylesheet module ids whose compiled CSS is the empty string, as the
    * `EmptyCssRecorder` records them. Not cleared per output or per
    * build start: a watch rebuild replays cached transforms without
@@ -101,7 +95,6 @@ export class MfeGtsBuildState {
     this.chunkStaticImports.clear();
     this.chunkCssModules.clear();
     this.chunkCssOnlyImports.clear();
-    this.chunkIgnoredPatterns.clear();
     this.cssOnlyChunkNames.clear();
     this.capturedChunks.clear();
     this.opaqueImports.length = 0;

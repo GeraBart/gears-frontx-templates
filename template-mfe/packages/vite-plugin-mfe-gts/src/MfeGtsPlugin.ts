@@ -531,7 +531,6 @@ export class MfeGtsPlugin {
       'leave'
     );
     if (result === null) return null;
-    state.chunkIgnoredPatterns.set(chunk.fileName, result.ignoredPatterns);
     console.log(
       `[vite-plugin-mfe-gts] transformed ${result.count} dynamic ` +
         `import(s) in ${chunk.fileName}`
@@ -677,8 +676,7 @@ export class MfeGtsPlugin {
    * Records, on the captured chunk, every statically bounded pattern
    * dynamic import its own code makes that gets a fetch list (an emitted
    * `__frontx_lazy` call over a template literal whose prefix is relative to
-   * the chunk and that is not marked `@vite-ignore`, a mark the render pass
-   * recorded): the fetch lists of the files each can name are emitted from
+   * the chunk): the fetch lists of the files each can name are emitted from
    * them. Federation's own control chunks are not the
    * MFE's code.
    */
@@ -690,10 +688,7 @@ export class MfeGtsPlugin {
   ): void {
     if (FederationChunkFilter.isFederationControlChunk(output.moduleIds)) return;
     if (!output.code.includes('__frontx_lazy')) return;
-    const calls = LazyImportTransformer.withoutIgnored(
-      LazyImportTransformer.lazyPatternCalls(ctx.parse(output.code)),
-      state.chunkIgnoredPatterns.get(output.preliminaryFileName) ?? []
-    );
+    const calls = LazyImportTransformer.lazyPatternCalls(ctx.parse(output.code));
     const captured = state.capturedChunks.get(fileName);
     if (captured !== undefined && calls.length > 0) captured.patternCalls = calls;
   }

@@ -2,8 +2,8 @@
  * Real build of a scratch MFE whose own code makes pattern dynamic imports of
  * every prefix kind. Only a pattern whose fixed prefix is relative to the
  * calling chunk (`./`, `../`) gets a fetch list; an absolute URL, a
- * root-absolute or protocol-relative address, a bare specifier and a pattern
- * marked `@vite-ignore` build as lazy-import calls with none, so the build
+ * root-absolute or protocol-relative address and a bare specifier build as
+ * lazy-import calls with none, so the build
  * does not fail for a prefix no emitted chunk can match.
  */
 
@@ -40,8 +40,8 @@ beforeAll(() => {
       '      import(/* @vite-ignore */ `/plugins/${name}.js`),',
       '      import(/* @vite-ignore */ `//cdn.example.com/plugins/${name}.js`),',
       '      import(/* @vite-ignore */ `plugins/${name}.js`),',
-      // A relative pattern the author marked: no list, and its shape is not checked.
-      '      import(/* @vite-ignore */ `./pages/${name}/index.js`),',
+      // A relative pattern marked @vite-ignore still gets its list.
+      '      import(/* @vite-ignore */ `./page-${name}.js`),',
       '    ];',
       '  },',
       '  unmount() {},',
@@ -69,10 +69,13 @@ describe('pattern imports whose prefix names no emitted chunk', () => {
     for (const prefix of ['https://cdn.example.com/plugins/', '/plugins/', '//cdn.example.com/plugins/', 'plugins/']) {
       expect(lifecycleText).toContain(`__frontx_lazy(\`${prefix}\${`);
     }
-    expect(lifecycleText).toContain('__frontx_lazy(`./pages/${');
+    expect(lifecycleText).toContain('__frontx_lazy(`./page-${');
   });
 
-  it('records no pattern list for any of them', () => {
-    for (const list of Object.values(lists)) expect(list.patterns).toBeUndefined();
+  it('records no list for them, and gives the relative pattern marked @vite-ignore its own', () => {
+    const pages = Object.keys(lists).filter((k) => k.startsWith('assets/page-a'));
+    expect(pages).toHaveLength(1);
+    const lifecycle = Object.keys(lists).find((k) => k.startsWith('assets/lifecycle-'))!;
+    expect(lists[lifecycle].patterns).toEqual(pages);
   });
 });

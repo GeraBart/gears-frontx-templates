@@ -299,24 +299,11 @@ describe('which pattern imports get a fetch list', () => {
     }
   });
 
-  it('builds a pattern marked @vite-ignore as an ABI call even when its shape is not derivable', () => {
+  it('holds a chunk-relative pattern marked @vite-ignore to the derivable shape as well', () => {
     const { code, parse } = patternImport(['./pages/', '/', '.js'], '/* @vite-ignore */ ');
-    const result = LazyImportTransformer.transformChunk(code, parse, failing, 'assets/entry.js');
-    expect(result!.code).toContain('__frontx_lazy(/* @vite-ignore */ `');
-    // The mark does not survive minification, so the transform reports the call it excluded.
-    expect(result!.ignoredPatterns).toEqual([{ prefix: './pages/', suffix: '.js' }]);
-  });
-
-  it('reports no ignored call for a pattern that is not marked', () => {
-    const { code, parse } = patternImport(['./pages/', '.js']);
-    expect(LazyImportTransformer.transformChunk(code, parse, failing, 'assets/entry.js')!.ignoredPatterns).toEqual([]);
-  });
-
-  it('removes one occurrence of each ignored call from the calls a chunk makes', () => {
-    const page = { prefix: './pages/', suffix: '.js' };
-    const other = { prefix: './other/', suffix: '.js' };
-    expect(LazyImportTransformer.withoutIgnored([page, other, page], [page])).toEqual([other, page]);
-    expect(LazyImportTransformer.withoutIgnored([page], [])).toEqual([page]);
+    expect(() => LazyImportTransformer.transformChunk(code, parse, failing, 'assets/entry.js')).toThrow(
+      /Unsupported pattern import/
+    );
   });
 
   it('records a list call for a chunk-relative prefix only', () => {
