@@ -34,15 +34,6 @@
  * measured and reported with no verdicts. A full matrix measures the head
  * tree and reports; it judges nothing.
  *
- * Two guards judge a package's first load differently, because a package's
- * first load in a page fetches its manifest before its files, an accepted
- * cost: the MFE load-to-mount guard judges boot + first screen (the median
- * boot plus the median menu-click-to-mount of the same tree), and the
- * parallel-startup guards judge the startup entries whose package had loaded
- * before the session (`StartupGuardSet.mjs`), reporting the full window and
- * the first-load entries without judging them. When no startup entry is
- * guarded the full step is judged and the finding says so.
- *
  * `--runs` precedence: `--runs N` > `LOAD_GATE_RUNS` env >
  * default (30 gate / 10 full). The CLI scripts resolve this via
  * `LoadMatrixRunner.resolveRuns` and pass the resolved value to
@@ -431,109 +422,30 @@ export class LoadMatrixRunner {
 
   /**
    * The medians a planned step's measurement file records for a tree: shell
-   * boot, the session (boot plus the session's extension loads; on the
-   * parallel-startup cell the loads are the guarded startup step, see
-   * `StartupGuardSet`) and the MFE load-to-mount (the file's boot comes back
-   * as `boot`, the menu click to mount as `mfe`; the guard judges their sum).
-   * Each is `undefined` when the file cannot be read or carries no usable
-   * number. The parallel-startup cell's `startup` is the file's report-only
-   * startup summary, `undefined` when it records none.
+   * boot, the session (boot plus the session's extension loads) and the MFE
+   * load-to-mount. Each is `undefined` when the file cannot be read or
+   * carries no usable number.
    *
    * @param {string} label
    * @param {PlannedStep} p
-   * @returns {{ boot?: number, session?: number, mfe?: number, startup?: object }}
+   * @returns {{ boot?: number, session?: number, mfe?: number }}
    * @private
    */
   #medians(label, p) {
     const positive = (v) => (Number.isFinite(v) && v > 0 ? v : undefined);
     try {
       const m = JSON.parse(this.#readFile(path.join(this.#treeResultsDir(label), this.#resultFile(p))));
-      if (p.kind === 'mfe-load-to-mount') {
-        return { boot: positive(Number(m.medianBoot)), mfe: positive(Number(m.medianMfe)) };
-      }
+      if (p.kind === 'mfe-load-to-mount') return { mfe: positive(Number(m.medianMfe)) };
       const boot = positive(Number(m.medianBoot));
       const loads = Array.isArray(m.sessionMedians) ? m.sessionMedians.map(Number) : [];
       const session =
         boot !== undefined && loads.length > 0 && loads.every(Number.isFinite)
           ? boot + loads.reduce((a, b) => a + b, 0)
           : undefined;
-      const startup = m.startupSummary !== null && typeof m.startupSummary === 'object' ? m.startupSummary : undefined;
-      return { boot, session, startup };
+      return { boot, session };
     } catch {
       return {};
     }
-  }
-
-  /**
-   * A tree's startup summary, checked to be well formed: the counts are
-   * non-negative integers adding up, the guarded ids match the guarded count,
-   * the fallback flag is a boolean true exactly when nothing is guarded, and
-   * both steps are positive finite numbers. Anything else fails closed.
-   *
-   * @param {string} label
-   * @param {any} st
-   * @returns {{ totalEntries: number, guardedEntries: number, firstLoadEntries: number, guardedEntryIds: string[], fallbackToFullStep: boolean, medianGuardedStepMs: number, medianFullStepMs: number }}
-   * @private
-   */
-  static #validStartupSummary(label, st) {
-    if (st === undefined || st === null || typeof st !== 'object') {
-      throw new Error(`${label}: no startup summary recorded; the guard fails closed`);
-    }
-    const count = (v) => Number.isInteger(v) && v >= 0;
-    const step = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
-    const ids = st.guardedEntryIds;
-    const ok =
-      count(st.totalEntries) &&
-      count(st.guardedEntries) &&
-      count(st.firstLoadEntries) &&
-      st.guardedEntries + st.firstLoadEntries === st.totalEntries &&
-      Array.isArray(ids) &&
-      ids.every((id) => typeof id === 'string' && id !== '') &&
-      ids.length === st.guardedEntries &&
-      typeof st.fallbackToFullStep === 'boolean' &&
-      st.fallbackToFullStep === (st.guardedEntries === 0) &&
-      step(st.medianGuardedStepMs) &&
-      step(st.medianFullStepMs);
-    if (!ok) throw new Error(`${label}: the startup summary is malformed (${JSON.stringify(st)}); the guard fails closed`);
-    return st;
-  }
-
-  /**
-   * What the parallel-startup guards judged in each tree, for the finding:
-   * the guarded entries and step, the full window and the first-load entries
-   * (both report only), and the fallback when no entry was guarded. Fails
-   * closed (throws) when a summary is missing or malformed, or when the two
-   * trees did not guard the same entries or differ in the full-step fallback.
-   *
-   * @param {{ startup?: any }} head
-   * @param {{ startup?: any }} base
-   * @returns {string}
-   * @private
-   */
-  static #startupDetail(head, base) {
-    const h = LoadMatrixRunner.#validStartupSummary('head', head.startup);
-    const b = LoadMatrixRunner.#validStartupSummary('merge base', base.startup);
-    const same = h.guardedEntryIds.length === b.guardedEntryIds.length && h.guardedEntryIds.every((id, i) => id === b.guardedEntryIds[i]);
-    if (!same) {
-      throw new Error(
-        `the head guarded [${h.guardedEntryIds.join(', ')}] and the merge base guarded [${b.guardedEntryIds.join(', ')}], ` +
-          'so the two steps do not measure the same entries; the guard fails closed',
-      );
-    }
-    if (h.fallbackToFullStep !== b.fallbackToFullStep) {
-      throw new Error(
-        `the head ${h.fallbackToFullStep ? 'judges' : 'does not judge'} the full step and the merge base ` +
-          `${b.fallbackToFullStep ? 'does' : 'does not'}; the guard fails closed`,
-      );
-    }
-    const one = (label, st) => {
-      const judged =
-        st.fallbackToFullStep === true
-          ? `no startup entry's package had loaded before the session, so the full step ${st.medianFullStepMs}ms is judged`
-          : `guarded ${st.guardedEntries}/${st.totalEntries} entries, guarded step ${st.medianGuardedStepMs}ms`;
-      return `${label}: ${judged}; full window ${st.medianFullStepMs}ms and ${st.firstLoadEntries} first-load entries are report only`;
-    };
-    return `${one('head', h)}; ${one('merge base', b)}`;
   }
 
   /** @returns {LoadGuards} the guards at the noise margin. */
@@ -547,14 +459,8 @@ export class LoadMatrixRunner {
    *  - on the HTTP/2 + gzip, Fast 4G + 4x CPU, cold cells: the shell boot,
    *    the session (boot plus the session's extension loads), and on the
    *    parallel-startup cell shell + startup extensions (navigation until
-   *    the guarded startup entries have loaded: the entries whose package
-   *    had loaded before the session);
-   *  - MFE load-to-mount, judged as boot + first screen (both medians of the
-   *    same tree; the finding reports the sum and both parts).
-   * On the parallel-startup cell the session's loads are the guarded startup
-   * step (`StartupGuardSet`); each finding names the guarded entries, the
-   * report-only full window and first-load entries, and the fallback to the
-   * full step when no entry is guarded.
+   *    the five startup extensions have loaded);
+   *  - MFE load-to-mount.
    * A measurement that is missing in either tree is a failed verdict (the
    * guard fails closed).
    *
@@ -573,17 +479,7 @@ export class LoadMatrixRunner {
       const judgments = [];
       const common = { profile: cell.profile, protocol: cell.protocol, compression: cell.compression };
       if (p.kind === 'mfe-load-to-mount') {
-        judgments.push([
-          'MFE load-to-mount',
-          () =>
-            guards.judgeMfeLoadToMount({
-              ...common,
-              headBootMs: head.boot,
-              headMfeMs: head.mfe,
-              baseBootMs: base.boot,
-              baseMfeMs: base.mfe,
-            }),
-        ]);
+        judgments.push(['MFE load-to-mount', () => guards.judgeMfeLoadToMount({ ...common, headMs: head.mfe, baseMs: base.mfe })]);
       } else if (cell.protocol === 'http1' && cell.cacheState === 'cold') {
         judgments.push([
           `HTTP/1.1 ${cell.profile} shell boot`,
@@ -595,18 +491,15 @@ export class LoadMatrixRunner {
         cell.compression === 'gzip' &&
         cell.cacheState === 'cold'
       ) {
-        const parallel = cell.session === 'shell+5-parallel-startup';
-        const detail = () => (parallel ? LoadMatrixRunner.#startupDetail(head, base) : undefined);
         judgments.push(['shell boot', () => guards.judgeBoot({ ...common, headMs: head.boot, baseMs: base.boot })]);
         judgments.push([
           `session ${cell.session}`,
-          () =>
-            guards.judgeSession({ ...common, sessionKind: cell.session, headMs: head.session, baseMs: base.session, detail: detail() }),
+          () => guards.judgeSession({ ...common, sessionKind: cell.session, headMs: head.session, baseMs: base.session }),
         ]);
-        if (parallel) {
+        if (cell.session === 'shell+5-parallel-startup') {
           judgments.push([
             'shell + startup extensions',
-            () => guards.judgeStartupExtensions({ ...common, headMs: head.session, baseMs: base.session, detail: detail() }),
+            () => guards.judgeStartupExtensions({ ...common, headMs: head.session, baseMs: base.session }),
           ]);
         }
       }
@@ -622,7 +515,7 @@ export class LoadMatrixRunner {
             ratio: Math.round(v.ratio * 1000) / 1000,
             finding:
               v.finding ??
-              `${LoadGuards.describeComparison({ guard, headMs: v.headMs, baseMs: v.baseMs, detail: v.detail })} (ratio ${v.ratio.toFixed(3)}, allowed ${v.allowed}ms)`,
+              `${guard}: head ${v.headMs}ms vs merge base ${v.baseMs}ms (ratio ${v.ratio.toFixed(3)}, allowed ${v.allowed}ms)`,
           });
         } catch (error) {
           verdicts.push({
@@ -694,15 +587,12 @@ export class LoadMatrixRunner {
     const lines = [];
     for (const { cell: c, kind } of planned) {
       if (kind === 'mfe-load-to-mount') {
-        lines.push(`- fast-4g HTTP/1.1 cold: MFE load-to-mount (boot + first screen)`);
+        lines.push(`- fast-4g HTTP/1.1 cold: MFE load-to-mount`);
       } else if (c.protocol === 'http1') {
         lines.push(`- ${c.profile} HTTP/1.1 cold: shell boot`);
       } else if (c.protocol === 'h2' && c.profile === 'fast-4g' && c.compression === 'gzip' && c.cacheState === 'cold') {
         const guards = ['shell boot', `session ${c.session}`];
-        if (c.session === 'shell+5-parallel-startup') {
-          guards[1] = `session ${c.session} (startup entries of already loaded packages; the full step when none is guarded)`;
-          guards.push('shell + startup extensions (same entries)');
-        }
+        if (c.session === 'shell+5-parallel-startup') guards.push('shell + startup extensions');
         lines.push(`- fast-4g HTTP/2 gzip cold ${c.session}: ${guards.join(', ')}`);
       }
     }
