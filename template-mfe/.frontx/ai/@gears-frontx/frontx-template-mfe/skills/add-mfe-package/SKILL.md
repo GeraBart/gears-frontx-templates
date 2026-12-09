@@ -47,7 +47,7 @@ opens from the menu.
 - `npm run packages:publish`, which reads every MFE package's built manifest and
   writes `generated-packages.json` (one record per package, with a `manifestUrl`
   and no manifest) plus each package's bare manifest at
-  `mfe/<package>/mfe-manifest.json` — `generated-packages.json` is the file every
+  `mfe/<package>/mfe-manifest.<hash>.json` — `generated-packages.json` is the file every
   FrontX app instance (host or nested) reads at runtime to discover MFEs, and an
   MFE's manifest is fetched only when the entry's package has no registered manifest, on a mount or on `load_ext`.
 - `npm run dev:all` (`scripts/dev-all.ts`), which auto-discovers any package under

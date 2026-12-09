@@ -132,7 +132,7 @@ each step names the concrete command or file template-mfe ships.
    ```
    Without `--dist` this is the dev mode: it writes `public/generated-packages.json`
    (one record per MFE package, with a `manifestUrl` and no manifest) and each
-   package's bare manifest to `public/mfe/<package>/mfe-manifest.json`, with
+   package's bare manifest to `public/mfe/<package>/mfe-manifest.<hash>.json`, with
    `publicPath` the MFE's preview address; `dev` and `dev:all` run it after the MFE
    builds, so restart them to pick up a rebuilt MFE. To add the MFE to an
    already-built shell, run `npm run packages:publish -- --dist <shell dist>`

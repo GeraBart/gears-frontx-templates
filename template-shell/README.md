@@ -191,7 +191,7 @@ dist/
 └── mfe/<package>/                # one folder per screen package
     ├── remoteEntry.js
     ├── mf-manifest.json
-    ├── mfe-manifest.json         # the package's bare manifest, publicPath mfe/<package>/
+    ├── mfe-manifest.<hash>.json  # the package's bare manifest, named by the hash of its bytes, publicPath mfe/<package>/
     ├── assets/                   # hashed names
     ├── labels/                   # optional per-language menu labels
     └── shared/                   # the screen's shared units, content hash in the name
@@ -215,8 +215,10 @@ none.
 file: one record per MFE package, with `domains`, `entries`, `extensions`,
 `schemas`, `labelDictionaries` (`[{ language, url }]`) and `manifestUrl`, and no
 manifest. `manifestUrl` is explicit in each record: in dev and in production
-`mfe/<package>/mfe-manifest.json`, relative to the boot file; the shell has no
-address in code and derives no path by convention. The file served there is the
+`mfe/<package>/mfe-manifest.<hash>.json`, relative to the boot file, the hash
+being the content hash of the manifest's bytes; the shell has no address in code
+and derives no path by convention. A manifest is never replaced in place: a tab
+fetches the manifest of the package list it booted with. The file served there is the
 bare manifest (`id`, `metaData` with `publicPath` and `sharedBase`, `exposes`,
 `units`, `lists`; no wrapper keys), written with the corrected
 `metaData.publicPath`: in `dist/` it is `mfe/<package>/`; in the dev `public/` it
@@ -251,11 +253,12 @@ It replaces `mfe/` and the package list with the MFE packages present and built
 in this checkout, so every package the `dist/` should serve must be present and
 built there: a package absent from the checkout is removed from the `dist/`. It
 copies each package under `mfe/<package>/`, writes each
-package's corrected bare manifest to `mfe/<package>/mfe-manifest.json` and writes
+package's corrected bare manifest to `mfe/<package>/mfe-manifest.<hash>.json`
+(every manifest before the package list that names it) and writes
 `generated-packages.json` into that `dist/`. The shell build calls the same
 command. Without `--dist` it is the dev mode: it writes
-`public/generated-packages.json` and `public/mfe/<package>/mfe-manifest.json`
-(`publicPath` = the preview address), and `dev` and `dev:all` run it after the MFE
+`public/generated-packages.json` and `public/mfe/<package>/mfe-manifest.<hash>.json`
+(`publicPath` = the preview address; a run removes the manifests an earlier run left in `public/mfe/`), and `dev` and `dev:all` run it after the MFE
 builds; restart them to pick up a rebuilt MFE. Menu icons come from the separate
 `generate:menu-icons` script, not from `packages:publish`.
 
@@ -281,7 +284,7 @@ declares and computes none, so an unknown path there must return 404, never
 | Files | `Cache-Control` |
 |-------|-----------------|
 | `assets/*` and `mfe/*/assets/*`, and the files under `shared/` and `mfe/*/shared/` whose name ends in a content hash (`<name>.<64 hex characters>.js`) | `public, max-age=31536000, immutable` |
-| everything else: `index.html`, `generated-packages.json`, `mfe/*/mfe-manifest.json`, `mfe/*/remoteEntry.js`, `mfe/*/mf-manifest.json`, a file under `shared/` or `mfe/*/shared/` without a hash in its name, files copied from a `public/` folder | `no-cache` (revalidate on every request) |
+| everything else: `index.html`, `generated-packages.json`, `mfe/*/mfe-manifest.<hash>.json`, `mfe/*/remoteEntry.js`, `mfe/*/mf-manifest.json`, a file under `shared/` or `mfe/*/shared/` without a hash in its name, files copied from a `public/` folder | `no-cache` (revalidate on every request) |
 
 A file without a hash in its name changes content under the same name on every
 release, so a long cache on it would keep serving the previous release. Keep
@@ -294,7 +297,11 @@ path cached as hashed.
 mirror it with deletion. After a release, a tab opened before it, or a stored
 page or screen list, asks for files that are gone, and the visitor sees
 "This screen could not be loaded" or an empty page. Publish lays each new
-release over the published folder instead of replacing it.
+release over the published folder instead of replacing it. That includes each
+package's manifest: it is named by the hash of its bytes, so the manifest of an
+earlier release stays next to the new one and a tab that booted on the earlier
+release's package list still fetches the manifest that list names; prune removes
+it with the rest of that release's files.
 
 **The two commands.** Run the first publish with `--dry-run` to see what it
 would write without writing anything:
@@ -315,7 +322,7 @@ nothing: the earlier releases' files stay reachable, and the files are written
 in an order that keeps a reader from seeing a pointer before its target - the
 hashed files first, then the other fixed-name files, then every
 `mf-manifest.json` (each names its own `remoteEntry.js`), then every
-`mfe-manifest.json`, then the package list, and the page (`index.html`) last. `publish:prune` is a separate
+`mfe-manifest.<hash>.json`, then the package list, and the page (`index.html`) last. `publish:prune` is a separate
 step: it deletes, by age, the files that
 belong only to releases superseded at least 14 days ago by default
 (`--keep-days` changes the window), and only when a file's bytes are still the

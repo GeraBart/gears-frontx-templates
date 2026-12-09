@@ -110,8 +110,8 @@ export const TOP_FILES = {
   'DESIGN.md': '# Example App design\n',
   'DESIGN-RULES.md': '# Design rules\n\nPage state resets on reload.\n',
   'public/generated-packages.json': JSON.stringify([
-    { manifestUrl: 'mfe/example-home/mfe-manifest.json', extensions: [{ id: screen('example', 'home', 'Home', '/home', 10).id }] },
-    { manifestUrl: 'mfe/example-docs/mfe-manifest.json', extensions: [{ id: screen('example', 'docs', 'Docs', '/docs', 20).id }] },
+    { manifestUrl: 'mfe/example-home/mfe-manifest.1a2b3c4d.json', extensions: [{ id: screen('example', 'home', 'Home', '/home', 10).id }] },
+    { manifestUrl: 'mfe/example-docs/mfe-manifest.5e6f7a8b.json', extensions: [{ id: screen('example', 'docs', 'Docs', '/docs', 20).id }] },
   ], null, 2),
   'src-app/app/layout/Layout.tsx': "import { Header } from './Header';\nexport const Layout = () => (<div><Header /><main /></div>);\n",
   'src-app/app/layout/Header.tsx': `import { AppLogoIcon } from '@/app/icons/AppLogoIcon';

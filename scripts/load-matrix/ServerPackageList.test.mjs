@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { buildBareManifest, buildPackageList } from '../../e2e/server.mjs';
 
@@ -24,7 +25,8 @@ describe('the e2e server package list', () => {
   it('records each label dictionary as an absolute address and names the manifest by manifestUrl', () => {
     const [record] = JSON.parse(buildPackageList([fixture]));
     expect(record.labelDictionaries).toEqual([{ language: 'en', url: `${ORIGIN}/i18n/en.json` }]);
-    expect(record.manifestUrl).toBe('mfe/sample-mfe/mfe-manifest.json');
+    const hash = createHash('sha256').update(buildBareManifest(fixture)).digest('hex').slice(0, 8);
+    expect(record.manifestUrl).toBe(`mfe/sample-mfe/mfe-manifest.${hash}.json`);
     expect(record).not.toHaveProperty('manifest');
     expect(record.entries).toEqual([{ id: 'entry' }]);
     expect(record.extensions).toEqual([{ id: 'ext', domain: 'dom' }]);

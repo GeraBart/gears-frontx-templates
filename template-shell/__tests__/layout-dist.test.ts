@@ -161,13 +161,19 @@ describe('publishing to a shell dist', () => {
     expect([...laidOut].sort()).toEqual(['billing-mfe', 'orders-mfe']);
     for (const name of laidOut) {
       const copied = join(project, 'dist', 'mfe', name);
-      expect(readdirSync(copied).sort()).toEqual(['assets', 'mf-manifest.json', 'mfe-manifest.json', 'remoteEntry.js', 'shared']);
+      expect(readdirSync(copied).sort()).toEqual([
+        'assets',
+        'mf-manifest.json',
+        expect.stringMatching(/^mfe-manifest\.[0-9a-f]{8}\.json$/),
+        'remoteEntry.js',
+        'shared',
+      ]);
       expect(readFileSync(join(copied, 'assets', 'lifecycle-abc123.js'), 'utf-8')).toBe(`// ${name} lifecycle`);
       expect(existsSync(join(copied, 'shared', 'react.js'))).toBe(true);
     }
   });
 
-  it('writes one record per package with manifestUrl mfe/<package>/mfe-manifest.json and no manifest or manifest id', () => {
+  it('writes one record per package with manifestUrl mfe/<package>/mfe-manifest.<hash>.json and no manifest or manifest id', () => {
     builtPackage('orders-mfe', 3010);
     builtPackage('billing-mfe', 3011);
 
@@ -175,8 +181,8 @@ describe('publishing to a shell dist', () => {
 
     const records = readRecords('dist');
     expect(records.map((record) => record.manifestUrl).sort()).toEqual([
-      'mfe/billing-mfe/mfe-manifest.json',
-      'mfe/orders-mfe/mfe-manifest.json',
+      expect.stringMatching(/^mfe\/billing-mfe\/mfe-manifest\.[0-9a-f]{8}\.json$/),
+      expect.stringMatching(/^mfe\/orders-mfe\/mfe-manifest\.[0-9a-f]{8}\.json$/),
     ]);
     for (const record of records) {
       expect(Object.keys(record).sort()).toEqual(['entries', 'extensions', 'manifestUrl']);
@@ -208,7 +214,8 @@ describe('publishing to a shell dist', () => {
 
     publishToDist();
 
-    const served = JSON.parse(readFileSync(join(project, 'dist', 'mfe', 'orders-mfe', 'mfe-manifest.json'), 'utf-8')) as Record<string, unknown>;
+    const [record] = readRecords('dist');
+    const served = JSON.parse(readFileSync(join(project, 'dist', record.manifestUrl), 'utf-8')) as Record<string, unknown>;
     for (const wrapper of ['manifest', 'entries', 'extensions', 'domains']) {
       expect(wrapper in served, wrapper).toBe(false);
     }
@@ -245,6 +252,23 @@ describe('publishing to a shell dist', () => {
 
     const [record] = readRecords('public');
     expect(readServed('public', record).metaData.publicPath).toBe('http://localhost:3010/');
+  });
+
+  it('leaves one manifest per package in public/ when a development run is repeated after a change', () => {
+    builtPackage('orders-mfe', 3010);
+    publishToPublic();
+    const [first] = readRecords('public');
+
+    const enrichedPath = join(packagesDir, 'orders-mfe', 'dist', 'mfe-manifest.json');
+    const enriched = JSON.parse(readFileSync(enrichedPath, 'utf-8')) as { manifest: { id: string } };
+    enriched.manifest.id = manifestIdFor('orders-mfe').replace(/\.v1$/, '.v2');
+    writeFileSync(enrichedPath, JSON.stringify(enriched));
+    publishToPublic();
+
+    const [second] = readRecords('public');
+    expect(second.manifestUrl).not.toBe(first.manifestUrl);
+    const served = readdirSync(join(project, 'public', 'mfe', 'orders-mfe'));
+    expect(served).toEqual([second.manifestUrl.split('/').pop()]);
   });
 
   it('replaces a layout an earlier build left behind', () => {

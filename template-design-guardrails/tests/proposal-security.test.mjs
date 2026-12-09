@@ -502,7 +502,7 @@ describe('survey-app.mjs walks the project safely', { timeout: SURVEY_TIMEOUT },
   it('counts only a text id of the list of registered screens', () => {
     const root = writeTopApp(tempDir());
     edit(root, 'src-app/mfe_packages/drafts-mfe/mfe.json', (t) => { const data = JSON.parse(t); data.extensions[0].id = 5; return JSON.stringify(data); });
-    edit(root, 'public/generated-packages.json', (t) => JSON.stringify([...JSON.parse(t), { manifestUrl: 'mfe/extra/mfe-manifest.json', extensions: [{ id: 5 }] }]));
+    edit(root, 'public/generated-packages.json', (t) => JSON.stringify([...JSON.parse(t), { manifestUrl: 'mfe/extra/mfe-manifest.9c0d1e2f.json', extensions: [{ id: 5 }] }]));
     const result = survey.survey(root);
     expect(result.screens.map((x) => x.route)).not.toContain('/drafts');
     expect(result.notShown).toContainEqual(expect.objectContaining({ route: '/drafts', reason: 'not in public/generated-packages.json' }));

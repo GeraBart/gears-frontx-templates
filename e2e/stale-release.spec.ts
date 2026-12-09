@@ -34,10 +34,11 @@ import { serverLogSettled, startStaleReleaseServer } from './staleReleaseServer.
  * tiny server of staleReleaseServer.mjs under two header modes.
  *
  * A release is a shell dist holding the package list `generated-packages.json`
- * and, per package, its bare manifest at `mfe/<package>/mfe-manifest.json`. A
- * tab registers the entities of the list it fetched at boot and is handed a
- * package's manifest when one of its screens first mounts; a release that
- * changes only code leaves the list byte-identical and changes the manifests.
+ * and, per package, its bare manifest at `mfe/<package>/mfe-manifest.<hash>.json`,
+ * named by the hash of its bytes. A tab registers the entities of the list it
+ * fetched at boot and is handed a package's manifest, at the address that list
+ * gives, when one of its screens first mounts; a release that changes code
+ * changes the manifests, and with them their addresses in the list.
  */
 
 /** The card the shell shows instead of a screen that did not load. */
@@ -70,6 +71,13 @@ function staleRelease() {
   return cachedRelease;
 }
 
+/** The derivation whose renamed screen belongs to a package other than the boot screen's; also run once. */
+let cachedOtherPackageRelease: ReturnType<typeof prepareStaleRelease> | undefined;
+function otherPackageRelease() {
+  cachedOtherPackageRelease ??= prepareStaleRelease({ otherPackage: true });
+  return cachedOtherPackageRelease;
+}
+
 let stand: Stand | undefined;
 
 // The cases boot the shell up to three times and wait out two 11 s reload
@@ -92,6 +100,8 @@ test.afterAll(async () => {
   // partial copy and has nothing to clean.
   const release = await cachedRelease?.catch(() => undefined);
   release?.cleanup();
+  const otherPackage = await cachedOtherPackageRelease?.catch(() => undefined);
+  otherPackage?.cleanup();
 });
 
 /** Console errors, page errors and the document requests the page made. */
@@ -418,48 +428,46 @@ test('T10 an address with the reserved parameter mounts the screen it names and 
   expect(new URL(page.url()).searchParams.has(RESERVED_RELOAD_PARAM)).toBe(false);
 });
 
-// A release that changes code and nothing the package list holds: the list is
-// byte-identical in A and B, and only the manifests (which name the chunks)
-// differ. The tab registered the screen's package from A's manifest; the
-// screen's chunk is gone from the replaced folder, so the load fails, and the
-// recovery finds B through the manifest alone.
-test('T11 a code-only release B (byte-identical package list) is detected from the manifest (replace, strict)', async ({
+// A package a tab opens for the first time after a release was published over
+// the one the tab booted on. The package list names each manifest by the hash
+// of its bytes, so the tab asks for the manifest of the list it booted with
+// (A's files are kept by the publish step) and never receives B's manifest
+// against the entries and schemas it registered from A.
+test('T11 a package first opened after B is published over A is served the manifest A\'s list names (over, strict)', async ({
   page,
 }) => {
-  const release = await staleRelease();
-  const listA = readFileSync(join(release.releaseA, 'generated-packages.json'));
-  const listB = readFileSync(join(release.releaseB, 'generated-packages.json'));
-  // The derived release B is code-only by construction: its list must equal A's.
-  if (release.derived) expect(listA.equals(listB)).toBe(true);
-  test.skip(!listA.equals(listB), 'a real release B whose package list differs is not a code-only release');
-  test.skip(
-    release.screen.manifestUrl !== release.bootScreen.manifestUrl,
-    "the screen's package is not the boot screen's package",
-  );
-  const manifestA = readFileSync(join(release.releaseA, release.screen.manifestUrl));
-  const manifestB = readFileSync(join(release.releaseB, release.screen.manifestUrl));
-  expect(manifestB.equals(manifestA)).toBe(false);
+  const release = await otherPackageRelease();
+  const manifestUrlOf = (releaseDir: string) => {
+    const records = JSON.parse(readFileSync(join(releaseDir, 'generated-packages.json'), 'utf-8')) as Array<{
+      manifestUrl: string;
+      extensions: Array<{ id: string }>;
+    }>;
+    return records.find((record) => record.extensions.some((e) => e.id === release.screen.extensionId))?.manifestUrl;
+  };
+  const manifestUrlA = manifestUrlOf(release.releaseA);
+  const manifestUrlB = manifestUrlOf(release.releaseB);
+  expect(manifestUrlA).toBe(release.screen.manifestUrl);
+  expect(manifestUrlB).toBeDefined();
+  test.skip(manifestUrlA === manifestUrlB, 'a real release B that left this package unchanged');
+  // The release changed the package's manifest, so the list names it at another address.
+  expect(readFileSync(join(release.releaseB, manifestUrlB!)).equals(readFileSync(join(release.releaseA, manifestUrlA!)))).toBe(false);
 
   stand = await startStand({ releaseA: release.releaseA, releaseB: release.releaseB, port: PORT.codeOnly });
-  const { documents } = watchPage(page);
+  const { consoleErrors } = watchPage(page);
   await bootShell(page, stand.origin);
   await waitForMountedScreen(page, release.bootScreen.extensionId);
 
-  stand.publishReplace();
-  expect(readFileSync(join(stand.published, 'generated-packages.json')).equals(listA)).toBe(true);
+  stand.publishOver();
 
   const mark = stand.server.mark();
-  const documentsBefore = documents.length;
   await mountScreen(page, release.screen.extensionId);
-  await waitForMountedScreen(page, release.screen.extensionId, 15_000);
-  expect(new URL(page.url()).searchParams.get('screen')).toBe(release.screen.token);
-  expect(documents.length - documentsBefore).toBe(1);
-  await expect(page.getByText(FAILURE_CARD_TEXT)).toHaveCount(0);
+  await waitForMountedScreen(page, release.screen.extensionId);
 
-  // The check refetched the package list and the failed screen's manifest.
   const asked = stand.server.log().slice(mark).map((entry) => entry.path);
-  expect(asked).toContain('/generated-packages.json');
-  expect(asked).toContain(`/${release.screen.manifestUrl}`);
+  expect(asked).toContain(`/${manifestUrlA}`);
+  expect(asked).not.toContain(`/${manifestUrlB}`);
+  expect(notFoundSince(stand, mark)).toEqual([]);
+  expect(consoleErrors).toEqual([]);
 });
 
 // A package published into a built shell dist, without a shell rebuild: the

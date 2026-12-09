@@ -11,6 +11,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -96,6 +97,16 @@ interface PackageListRecord {
   manifestUrl: string;
 }
 
+/** A served manifest's address: `mfe/<package>/mfe-manifest.<8 hex of its content hash>.json`. */
+const SERVED_ADDRESS = (packageDir: string): RegExp => new RegExp(`^mfe/${packageDir}/mfe-manifest\\.[0-9a-f]{8}\\.json$`);
+
+/** The address the list gives a package's manifest, read from its record. */
+function manifestUrlOf(packageDir: string): string {
+  const record = readRecords().find(({ manifestUrl }) => manifestUrl.startsWith(`mfe/${packageDir}/`));
+  if (record === undefined) throw new Error(`no record of ${packageDir}`);
+  return record.manifestUrl;
+}
+
 function readRecords(): PackageListRecord[] {
   return JSON.parse(readFileSync(join(distDir, 'generated-packages.json'), 'utf-8')) as PackageListRecord[];
 }
@@ -119,7 +130,7 @@ describe('packages:publish --dist on an already-built shell dist', () => {
   it('adds a package built after the shell, with its record and bare manifest, without a shell build', () => {
     builtPackage('orders-mfe');
     expect(publish('--dist', 'dist').status).toBe(0);
-    expect(readRecords().map((record) => record.manifestUrl)).toEqual(['mfe/orders-mfe/mfe-manifest.json']);
+    expect(readRecords().map((record) => record.manifestUrl)).toEqual([expect.stringMatching(SERVED_ADDRESS('orders-mfe'))]);
 
     // The package built later: only it is new, and the command is all that runs.
     builtPackage('billing-mfe');
@@ -129,8 +140,8 @@ describe('packages:publish --dist on an already-built shell dist', () => {
     expect(run.status).toBe(0);
     const records = readRecords();
     expect(records.map((record) => record.manifestUrl).sort()).toEqual([
-      'mfe/billing-mfe/mfe-manifest.json',
-      'mfe/orders-mfe/mfe-manifest.json',
+      expect.stringMatching(SERVED_ADDRESS('billing-mfe')),
+      expect.stringMatching(SERVED_ADDRESS('orders-mfe')),
     ]);
     const billing = records.find((record) => record.manifestUrl.includes('billing-mfe'))!;
     expect(billing.entries.map(({ id }) => id)).toEqual([`${ENTRY_TYPE}~fixture.billing_mfe.mfe.home.v1`]);
@@ -185,7 +196,8 @@ describe('packages:publish --dist on an already-built shell dist', () => {
     builtPackage('orders-mfe');
     publish('--dist', 'dist');
     const list = readFileSync(join(distDir, 'generated-packages.json'), 'utf-8');
-    expect(existsSync(join(distDir, 'mfe', 'orders-mfe', 'mfe-manifest.json'))).toBe(true);
+    const servedAddress = manifestUrlOf('orders-mfe');
+    expect(existsSync(join(distDir, servedAddress))).toBe(true);
     rmSync(join(packagesDir, 'orders-mfe', 'dist', 'mfe-manifest.json'));
 
     const run = publish('--dist', 'dist');
@@ -193,7 +205,26 @@ describe('packages:publish --dist on an already-built shell dist', () => {
     expect(run.status).toBe(1);
     expect(run.stderr).toContain('[orders-mfe] dist/mfe-manifest.json not found');
     expect(readFileSync(join(distDir, 'generated-packages.json'), 'utf-8')).toBe(list);
-    expect(existsSync(join(distDir, 'mfe', 'orders-mfe', 'mfe-manifest.json'))).toBe(true);
+    expect(existsSync(join(distDir, servedAddress))).toBe(true);
+  });
+
+  it('names a served manifest by the hash of its exact bytes, so the same build gives the same name and a changed manifest another', () => {
+    builtPackage('orders-mfe');
+    publish('--dist', 'dist');
+    const first = manifestUrlOf('orders-mfe');
+    const bytes = readFileSync(join(distDir, first));
+    expect(first).toBe(`mfe/orders-mfe/mfe-manifest.${createHash('sha256').update(bytes).digest('hex').slice(0, 8)}.json`);
+
+    publish('--dist', 'dist');
+    expect(manifestUrlOf('orders-mfe')).toBe(first);
+
+    const enrichedPath = join(packagesDir, 'orders-mfe', 'dist', 'mfe-manifest.json');
+    const enriched = JSON.parse(readFileSync(enrichedPath, 'utf-8')) as { manifest: { id: string } };
+    enriched.manifest.id = `${MANIFEST_TYPE}~fixture.orders_mfe.mfe.manifest.v2`;
+    writeFileSync(enrichedPath, JSON.stringify(enriched));
+    publish('--dist', 'dist');
+    expect(manifestUrlOf('orders-mfe')).not.toBe(first);
+    expect(existsSync(join(distDir, manifestUrlOf('orders-mfe')))).toBe(true);
   });
 
   describe('the copy and the bare manifest', () => {
@@ -236,7 +267,8 @@ describe('packages:publish --dist on an already-built shell dist', () => {
       writeFileSync(join(dir, 'dist', DICTIONARY_FILE), '{}');
       publishToDist();
       const list = readFileSync(join(distDir, 'generated-packages.json'), 'utf-8');
-      const served = readFileSync(join(distDir, 'mfe', 'orders-mfe', 'mfe-manifest.json'), 'utf-8');
+      const servedAddress = manifestUrlOf('orders-mfe');
+      const served = readFileSync(join(distDir, servedAddress), 'utf-8');
       rmSync(join(dir, 'dist', DICTIONARY_FILE));
       // A package that sorts before the broken one: its copy must not start either.
       writeFileSync(join(packagesDir, 'alpha-mfe', 'dist', 'assets', 'new-chunk.js'), '// rebuilt');
@@ -244,7 +276,7 @@ describe('packages:publish --dist on an already-built shell dist', () => {
       expect(() => publishToDist()).toThrow(/\[orders-mfe\] label dictionary labels-en\.json/);
 
       expect(readFileSync(join(distDir, 'generated-packages.json'), 'utf-8')).toBe(list);
-      expect(readFileSync(join(distDir, 'mfe', 'orders-mfe', 'mfe-manifest.json'), 'utf-8')).toBe(served);
+      expect(readFileSync(join(distDir, servedAddress), 'utf-8')).toBe(served);
       expect(existsSync(join(distDir, 'mfe', 'orders-mfe', DICTIONARY_FILE))).toBe(true);
       expect(existsSync(join(distDir, 'mfe', 'alpha-mfe', 'assets', 'new-chunk.js'))).toBe(false);
     });
@@ -258,7 +290,7 @@ describe('packages:publish --dist on an already-built shell dist', () => {
 
       publishToDist();
 
-      const served = JSON.parse(readFileSync(join(distDir, 'mfe', 'orders-mfe', 'mfe-manifest.json'), 'utf-8')) as Record<string, unknown>;
+      const served = JSON.parse(readFileSync(join(distDir, manifestUrlOf('orders-mfe')), 'utf-8')) as Record<string, unknown>;
       expect(Object.keys(served).sort()).toEqual(['exposes', 'id', 'lists', 'metaData', 'units']);
     });
   });

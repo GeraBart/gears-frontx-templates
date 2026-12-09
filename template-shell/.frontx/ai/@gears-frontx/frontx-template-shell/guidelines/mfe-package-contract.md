@@ -118,7 +118,8 @@ three, on one shared predicate per rule rather than a copy each.
   out `index.html`, `mf-stats.json`, every top-level `@mf-types` entry and
   `mfe-manifest.json`; writes the package's corrected bare manifest (the
   `mfe-manifest.json` content with `metaData.publicPath` = `mfe/<name>/`) to
-  `dist/mfe/<name>/mfe-manifest.json`; and writes `dist/generated-packages.json`.
+  `dist/mfe/<name>/mfe-manifest.<hash>.json`, named by the content hash of its
+  bytes; and writes `dist/generated-packages.json`, after every manifest.
   Everything else a package build writes (`remoteEntry.js`, `mf-manifest.json`,
   `assets/`, `shared/`, its `public/` files) is deployed.
   `packages:publish` refuses a manifest id that two packages declare, naming both,
@@ -126,8 +127,10 @@ three, on one shared predicate per rule rather than a copy each.
 - `generated-packages.json` holds one record per MFE package: `domains`,
   `entries`, `extensions`, `schemas`, `labelDictionaries` (`[{ language, url }]`)
   and `manifestUrl`, and no manifest. `manifestUrl` is explicit: in dev and prod
-  `mfe/<name>/mfe-manifest.json`, relative to the boot file; the shell has no
-  address in code and derives no path by convention. The file served there is the
+  `mfe/<name>/mfe-manifest.<hash>.json`, relative to the boot file; the shell has no
+  address in code and derives no path by convention. A manifest is never replaced
+  in place, so a tab fetches the manifest of the package list it booted with. The
+  file served there is the
   bare manifest object (`id`, `metaData{publicPath, sharedBase}`, `exposes`,
   `units`, `lists`; no wrapper keys).
 
@@ -291,7 +294,7 @@ font (system-ui) there, and zeroes margin and padding on every element.
   shell-only seed (no `template-mfe` applied) must stay green.
 - `npm run packages:publish` without `--dist` is the dev mode (run by `dev` and
   `dev:all` after the MFE builds): it writes `public/generated-packages.json` and
-  each package's bare manifest to `public/mfe/<name>/mfe-manifest.json` with
+  each package's bare manifest to `public/mfe/<name>/mfe-manifest.<hash>.json` with
   `metaData.publicPath` = that MFE's preview-server address (code still loads
   from the preview server). With `--dist` the same command writes the production
   layout described above. `generated-packages.json` is the file every FrontX app

@@ -24,10 +24,11 @@
  * the one it knows:
  *
  *   `/generated-packages.json`            the package list of the tree under
+
  *     test: one record per package, no manifest, `manifestUrl` =
- *     `mfe/<package>/mfe-manifest.json`, and `labelDictionaries`
+ *     `mfe/<package>/mfe-manifest.<hash>.json` (the hash of the manifest's bytes), and `labelDictionaries`
  *     as `[{ language, url }]` with the absolute address on the fixture origin
- *   `/mfe/<package>/mfe-manifest.json`    the package's bare manifest
+ *   `/mfe/<package>/mfe-manifest.<hash>.json`  the package's bare manifest
  *     (`id`, `metaData`, `exposes`, `units`, `lists`), never wrapped
  *   `/generated-mfe-manifests.json`       the merge base's aggregate: each
  *     package's manifest inline, for the base tree the load gates measure
@@ -242,14 +243,18 @@ function buildAggregate(fixtures) {
   return JSON.stringify(packages);
 }
 
-/** The package's folder name: the segment of `mfe/<package>/mfe-manifest.json`. */
+/** The package's folder name: the segment of `mfe/<package>/mfe-manifest.<hash>.json`. */
 function packageNameOf(dist) {
   return basename(join(dist, '..'));
 }
 
-/** The address a package's bare manifest is served at, relative to the boot file. */
-function manifestUrlOf(packageName) {
-  return `mfe/${packageName}/mfe-manifest.json`;
+/**
+ * The address a package's bare manifest is served at, relative to the boot
+ * file: named by the hash of the exact bytes served, as `packages:publish` names it.
+ */
+function manifestUrlOf(fixture) {
+  const hash = createHash('sha256').update(buildBareManifest(fixture)).digest('hex').slice(0, 8);
+  return `mfe/${packageNameOf(fixture.dist)}/mfe-manifest.${hash}.json`;
 }
 
 /**
@@ -260,7 +265,7 @@ function manifestUrlOf(packageName) {
  * served (the file resolved against the fixture's own public path).
  */
 export function buildPackageList(fixtures) {
-  const records = fixtures.map(({ dist, manifest, port }) => ({
+  const records = fixtures.map((fixture) => ({ manifest: fixture.manifest, port: fixture.port, fixture })).map(({ fixture, manifest, port }) => ({
     ...(manifest.domains !== undefined && { domains: manifest.domains }),
     entries: manifest.entries ?? [],
     extensions: manifest.extensions ?? [],
@@ -271,7 +276,7 @@ export function buildPackageList(fixtures) {
         url: new URL(file, `${fixtureOrigin(port)}/`).href,
       })),
     }),
-    manifestUrl: manifestUrlOf(packageNameOf(dist)),
+    manifestUrl: manifestUrlOf(fixture),
   }));
   return JSON.stringify(records);
 }
@@ -497,7 +502,7 @@ export function startServers() {
     packageList === undefined
       ? []
       : fixtures.map((f) => [
-          `/${manifestUrlOf(packageNameOf(f.dist))}`,
+          `/${manifestUrlOf(f)}`,
           precompress(`manifest:${f.dist}`, Buffer.from(buildBareManifest(f), 'utf-8')),
         ]),
   );

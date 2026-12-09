@@ -155,7 +155,13 @@ describe('the dev package list with a moved preview', () => {
     const moved = generate(new Map([['orders-mfe', 51234]]));
 
     expect(publicPaths()).toEqual(['http://localhost:3010/', 'http://localhost:51234/']);
-    expect(moved.replaceAll('http://localhost:51234/', 'http://localhost:3011/')).toBe(plain);
+    // The moved package's manifest has other bytes, so its content-named address
+    // differs; the hash of an unmoved package's manifest stays.
+    const addressed = (output: string): string[] => output.match(/mfe-manifest\.[0-9a-f]{8}\.json/g) ?? [];
+    expect(addressed(moved)[0]).toBe(addressed(plain)[0]);
+    expect(addressed(moved)[1]).not.toBe(addressed(plain)[1]);
+    const unhashed = (output: string): string => output.replace(/mfe-manifest\.[0-9a-f]{8}\.json/g, 'mfe-manifest.<hash>.json');
+    expect(unhashed(moved.replaceAll('http://localhost:51234/', 'http://localhost:3011/'))).toBe(unhashed(plain));
   });
 
   it('keeps the host of the address and replaces only the port', () => {
