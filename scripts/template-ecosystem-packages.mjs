@@ -74,9 +74,7 @@
  * directly, on top of the same `packages/*` walk, to enumerate the package
  * ROOTS its CI gate governs - narrowed further there to the non-`private`
  * ones, since a template's own scope-qualified fixture apps are pinned
- * consumers rather than publishable sources); and the install-time pin
- * rewriter `pin-template-ecosystem-to-local.mjs`, which substitutes a local
- * directory for a pin the registry cannot serve.
+ * consumers rather than publishable sources).
  *
  * The ecosystem repo's companion rewriter, `pin-unpublished-ecosystem-to-
  * local-pack.mjs` (substituting a local `npm pack` tarball instead of a

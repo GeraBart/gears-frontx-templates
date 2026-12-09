@@ -90,7 +90,7 @@ cd template-shell && npm run dev
 
 **Forgetting to relink is silent**: the template builds, type-checks, and tests green against the published pins on its own, so a missing relink produces no error - it just means the ecosystem edits you're testing aren't the code being run. If a template-side result contradicts a change you just made in the sibling checkout, suspect the link first.
 
-`FRONTX_ECOSYSTEM_DIR` defaults to the `../gears-frontx` sibling shown above if unset, for both `dev:template:link` and `scripts/pin-template-ecosystem-to-local.mjs`. `policy:template-pin-drift` makes the opposite choice on purpose: it only switches to sibling mode when `FRONTX_ECOSYSTEM_DIR` is explicitly set, so a plain `npm run policy:template-pin-drift` on a machine that happens to have an unrelated `../gears-frontx` checkout still runs the registry check CI runs, rather than silently trusting whatever is sitting next to this repo.
+`FRONTX_ECOSYSTEM_DIR` defaults to the `../gears-frontx` sibling shown above if unset, for `dev:template:link`. `policy:template-pin-drift` makes the opposite choice on purpose: it only switches to sibling mode when `FRONTX_ECOSYSTEM_DIR` is explicitly set, so a plain `npm run policy:template-pin-drift` on a machine that happens to have an unrelated `../gears-frontx` checkout still runs the registry check CI runs, rather than silently trusting whatever is sitting next to this repo.
 
 ## CI
 

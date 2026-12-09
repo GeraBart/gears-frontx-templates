@@ -50,7 +50,7 @@ cd template-shell && npm run dev
 
 `dev:template:link` ([`scripts/link-template-ecosystem.mjs`](scripts/link-template-ecosystem.mjs)) reads the template's own manifests to find out which registry-pinned packages to replace, in template-shell, template-mfe and template-dashboard, so a newly pinned package needs no change to the script. It never touches `package.json` or `package-lock.json` - only the installed directories under `node_modules`. Each package is copied rather than symlinked so it resolves `react` from the template's own tree, and a copy is a snapshot: re-run after rebuilding `packages/*`. What a copied package resolves through is its `dist/`, which is why the script refuses an unbuilt package.
 
-`FRONTX_ECOSYSTEM_DIR` controls where the ecosystem checkout is found, for `dev:template:link` and `scripts/pin-template-ecosystem-to-local.mjs`: set it explicitly, or rely on the default `../gears-frontx` sibling shown above.
+`FRONTX_ECOSYSTEM_DIR` controls where the ecosystem checkout is found, for `dev:template:link`: set it explicitly, or rely on the default `../gears-frontx` sibling shown above.
 
 > **Forgetting to relink is silent.** The template builds, type-checks, and tests green against the published pins on its own. Nothing warns you. Relink after every ecosystem change, and when a template-side result contradicts a change you just made in the sibling checkout, suspect the link first.
 
@@ -59,7 +59,7 @@ To go back to the pinned registry versions, run `npm ci` inside the template. Th
 Two ways to lose the links without meaning to:
 
 - **any `npm install` inside the template** (say, while adding a dependency) reifies the tree from the lockfile and silently puts the registry tarballs back. Relink afterwards.
-- an ecosystem rebuild that removes `packages/*/dist` (`npm run clean:artifacts` in the `gears-frontx` checkout) leaves the links pointing at nothing. Rebuilding restores them; the link script refuses to run at all if the build is missing.
+- an ecosystem rebuild that removes `packages/*/dist` (`npm run clean:artifacts` in the `gears-frontx` checkout) leaves the copies with the build they were made from: a copy is a snapshot, so the template keeps running the old build until `dev:template:link` is run again after the rebuild, and the link script refuses to run at all if the build is missing.
 
 ### How Template Drift CI installs
 

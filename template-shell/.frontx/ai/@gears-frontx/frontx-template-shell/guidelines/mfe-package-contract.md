@@ -63,9 +63,14 @@ three, on one shared predicate per rule rather than a copy each.
    `packages:publish` checks for — a
    directory without it is invisible to the package list even if it has a
    valid `package.json`. Declares `manifest` (this package's own MF manifest
-   ID), `entries[]` (exposed modules + required/optional shared properties +
-   actions), and `extensions[]` (domain + presentation metadata per screen or
-   widget the package contributes), plus the optional `templateExample` flag
+   ID), `entries[]` (plain GTS entities: an id plus required shared properties
+   and actions, naming no manifest, module or asset), `extensions[]` (domain +
+   presentation metadata per screen or widget the package contributes) and the
+   required top-level `exposes` build config, which binds each entry to the
+   exposed module that serves it: each key is an exposed module name (the same
+   name as in the `exposes` map of `vite.config.ts`) and its value lists the
+   ids of the `entries[]` that module serves (an entry bound by no expose, or
+   by two, fails the build), plus the optional `templateExample` flag
    described above. Optional `labelDictionaries[]` entries name a supported language code (`gts.frontx.i18n.lang.code.v1~`, each at most once) and a JSON file relative to the MFE's served root (each item is `{ language, file }`, author input). Put those files in `public/labels/`. Each is an instance of `gts.frontx.i18n.dict.screen_labels.v1~`: `type` set to that id, `language` equal to the manifest entry's, and `labels` as `{ extension, label }` items naming only this package's own screen extensions, each once, with a non-empty label (the `template-mfe` `navigation-contribution` guideline shows one). `packages:publish` fails on a missing or non-conforming file and writes each dictionary into the package's record in `generated-packages.json` as `{ language, url }`, `url` the explicit address where the file is served (production `mfe/<package>/<file>` relative to the boot file, dev the absolute preview-server address). The shell resolves `url` against the boot file URL and loads only the current language's dictionary; a dictionary is never resolved from an MFE's location, manifest or `publicPath`. A dictionary that cannot be loaded at runtime is ignored and the menu shows `presentation.label`. See the `gts-id-conventions` guideline in the `template-mfe`
    AI bundle for the ID taxonomy these fields use.
 3. **`vite.config.ts`** that runs the framework plugin plus
@@ -104,8 +109,7 @@ three, on one shared predicate per rule rather than a copy each.
   and `css` its stylesheets), `units` (every shared unit once)
   and `lists` (the fetch list of each exposed module, naming units by content
   hash). Entries are pure GTS entities: they name no manifest, module or
-  asset. The authored `remoteEntry` of `mfe.json` is an input
-  only and is never served.
+  asset.
   `packages:publish` reads **this** file, not
   `mf-manifest.json` directly, and throws if it is missing or was not built by
   a `vitePluginMfeGts()`-configured pipeline.
