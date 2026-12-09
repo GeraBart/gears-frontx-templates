@@ -136,8 +136,7 @@ export interface CapturedChunk {
    * makes that get a fetch list, as emitted lazy-import calls: each fixed
    * prefix and suffix of its template literal. The prefix is relative to the
    * chunk (it starts with `./` or `../`), the base the runtime resolves the
-   * computed path against; a pattern with another prefix, or marked
-   * `@vite-ignore`, is not recorded.
+   * computed path against; a pattern with another prefix is not recorded.
    */
   patternCalls?: Array<{ prefix: string; suffix: string }>;
   /**
