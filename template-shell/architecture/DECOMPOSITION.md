@@ -39,7 +39,7 @@ The template-shell architecture holds the behaviour of the unit producer package
   - The unit table and the fetch lists, keyed per target, with the union for a target two parents reach.
   - The alias unit for an unhashed cycle location.
   - The opaque-import report.
-  - The records the build writes into the boot file `generated-packages.json` with `manifestUrl` and each label dictionary's `url`, the bare served manifest with `publicPath` per mode, and `packages:publish --dist` over a built dist.
+  - The records the build writes into the boot file `generated-packages.json` with `manifestUrl` and each label dictionary's `url`, the bare served manifest, named by the content hash of its bytes and written before the boot file, with `publicPath` per mode, and `packages:publish --dist` over a built dist.
 
 - **Out of scope**:
   - The format contract and the runtime that reads the output (FrontX).

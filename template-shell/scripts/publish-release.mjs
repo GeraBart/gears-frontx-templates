@@ -25,7 +25,8 @@
  * (`assets/*`, `shared/**`, `mfe/<name>/assets/*`, `mfe/<name>/shared/**`) and
  * fixed-name files that point at them (`index.html`,
  * `generated-packages.json`, `mfe/<name>/remoteEntry.js`,
- * `mfe/<name>/mfe-manifest.json` and others).
+ * `mfe/<name>/mfe-manifest.<hash>.json`, named by the hash of its bytes, and
+ * others).
  * Replacing the published folder deletes the earlier releases' hashed files,
  * so a tab opened before the release, or a stored `index.html` or manifest
  * list, asks for files that are gone. Laying the new release over the folder
@@ -38,8 +39,8 @@
  * then every other file of the release
  * (the fixed-name pointers `mfe/<name>/remoteEntry.js` and friends among
  * them), then every `mfe/<name>/mf-manifest.json` (each names its own
- * `remoteEntry.js`) and every `mfe/<name>/mfe-manifest.json` (the bare manifest
- * the package list addresses), then `generated-packages.json`, then
+ * `remoteEntry.js`) and every `mfe/<name>/mfe-manifest.<hash>.json` (the bare
+ * manifest the package list addresses), then `generated-packages.json`, then
  * `index.html` last. Each file is written to a temporary name in its
  * final folder and renamed into place, so a partial write is never served;
  * a file already present with the same bytes is not rewritten, so its mtime
@@ -108,6 +109,9 @@ export const INDEX_FILE = 'index.html';
 
 /** The fixed-name package list the shell fetches, written just before the page. */
 export const PACKAGE_LIST_FILE = 'generated-packages.json';
+
+/** The name of a package's served manifest: `mfe-manifest.<hash>.json`, the hash being that of its bytes. */
+const SERVED_MANIFEST_NAME = /^mfe-manifest\.[0-9a-f]+\.json$/;
 
 /** How long a superseded release keeps its files when `--keep-days` is not given. */
 export const DEFAULT_KEEP_DAYS = 14;
@@ -417,7 +421,7 @@ function runPublish(run) {
   // rule misses, and a fixed-name file the app ships there alike), then every
   // other file of the release (the remaining fixed-name pointers among them),
   // then every `mf-manifest.json` (each names its own `remoteEntry.js`, which
-  // is a fixed-name file of the rank before) and every `mfe-manifest.json`
+  // is a fixed-name file of the rank before) and every `mfe-manifest.<hash>.json`
   // (the bare manifest a record of the package list addresses; within the rank
   // the paths sort), then the package list, then the page last. The refusal of a
   // changing hashed name stays on the name rule alone, so a fixed-name file
@@ -425,7 +429,7 @@ function runPublish(run) {
   const writeRank = (rel) => {
     if (rel === INDEX_FILE) return 4;
     if (rel === PACKAGE_LIST_FILE) return 3;
-    if (basename(rel) === 'mf-manifest.json' || basename(rel) === 'mfe-manifest.json') return 2;
+    if (basename(rel) === 'mf-manifest.json' || SERVED_MANIFEST_NAME.test(basename(rel))) return 2;
     return isHashedName(rel) || inHashedFolderPath(rel) ? 0 : 1;
   };
   pending.sort((a, b) => writeRank(a.rel) - writeRank(b.rel) || (a.rel < b.rel ? -1 : 1));
@@ -450,7 +454,7 @@ function runPublish(run) {
     ownDirs.add(to);
     const createdDirs = new Set();
     // The order is the contract: the hashed files first, then every other
-    // file, then every `mf-manifest.json` and `mfe-manifest.json`, then the package list, then
+    // file, then every `mf-manifest.json` and `mfe-manifest.<hash>.json`, then the package list, then
     // the page, so a reader never sees a pointer before its target.
     for (const file of pending) writeIntoPlace(fs, from, to, file, ownDirs, createdDirs);
     writeState(fs, statePath, { kind: STATE_KIND, version: STATE_VERSION, releases: nextRecords });

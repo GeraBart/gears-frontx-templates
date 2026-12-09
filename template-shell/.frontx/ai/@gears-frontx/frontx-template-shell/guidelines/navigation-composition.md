@@ -124,7 +124,7 @@ src-app/mfe_packages/<pkg>/mfe.json        # hand-written; source of truth
                                            #   with Module Federation's mf-manifest.json
   → generated-packages.json                # npm run packages:publish: one record per package,
                                            #   with manifestUrl and no manifest
-  → mfe/<pkg>/mfe-manifest.json            # packages:publish: the bare manifest, served at manifestUrl
+  → mfe/<pkg>/mfe-manifest.<hash>.json     # packages:publish: the bare manifest, named by its content hash, served at manifestUrl
   → fetch('generated-packages.json')       # runtime: bootstrap.ts, relative to the page
   → GTS registration (see order below)
   → Menu.tsx reads the registry
@@ -155,7 +155,7 @@ MFE package record:
 ```
 
 A record carries no manifest. `manifestUrl` is explicit: in dev and prod
-`mfe/<package>/mfe-manifest.json`, relative to the boot file; the shell has no
+`mfe/<package>/mfe-manifest.<hash>.json`, relative to the boot file; the shell has no
 address in code and derives no path by convention. The file served there is the
 bare manifest (`id`, `metaData{publicPath, sharedBase}`, `exposes`, `units`,
 `lists`; no wrapper keys), written by `packages:publish` with the corrected

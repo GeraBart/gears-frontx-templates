@@ -451,7 +451,7 @@ describe('publishPackages - package list and bare manifest (development)', () =>
 
     const [record] = readPackageList();
     expect(Object.keys(record).sort()).toEqual(['entries', 'extensions', 'manifestUrl']);
-    expect(record.manifestUrl).toBe(`mfe/${PACKAGE_NAME}/mfe-manifest.json`);
+    expect(record.manifestUrl).toMatch(new RegExp(`^mfe/${PACKAGE_NAME}/mfe-manifest\\.[0-9a-f]{8}\\.json$`));
     const served = readServedManifest();
     expect(Object.keys(served).sort()).toEqual(['exposes', 'id', 'lists', 'metaData', 'units']);
     expect(served.id).toBe(VALID_MANIFEST_ID);

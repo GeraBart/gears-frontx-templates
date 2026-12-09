@@ -4,7 +4,8 @@
  * Package publish command (`npm run packages:publish`).
  *
  * Writes the package list the shell reads, `generated-packages.json`, and each
- * package's bare manifest at `mfe/<package>/mfe-manifest.json`. A record of the
+ * package's bare manifest at `mfe/<package>/mfe-manifest.<hash>.json`, named by
+ * the content hash of its bytes. A record of the
  * list carries a package's `domains`, `entries`, `extensions`, `schemas`,
  * `labelDictionaries` (`{ language, url }`) and `manifestUrl`; the manifest is
  * served at that address and fetched when one of the package's entries is first
@@ -21,7 +22,7 @@
  *       a built shell by running it again. `npm run build` runs it.
  *   npm run packages:publish [-- --base-url <url>] [--preview-port <package>=<port> ...]
  *       Development mode: writes `public/generated-packages.json` and
- *       `public/mfe/<package>/mfe-manifest.json` with `publicPath` the
+ *       `public/mfe/<package>/mfe-manifest.<hash>.json` with `publicPath` the
  *       package's preview address. `dev` and `dev:all` run it once per start,
  *       after the MFE builds.
  *
@@ -50,10 +51,12 @@ export {
   BOOT_FILE,
   ENRICHED_MANIFEST_FILE,
   MFE_DIR,
-  SERVED_MANIFEST,
+  MANIFEST_HASH_LENGTH,
   distPublicPath,
+  manifestTextOf,
   manifestUrlFor,
   publishPackages,
+  servedManifestFile,
   type DevTarget,
   type DistTarget,
   type PublishOptions,

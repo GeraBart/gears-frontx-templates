@@ -535,13 +535,13 @@ describe('publishRelease', () => {
   });
 
   it('writes each package\'s bare manifest after the files it addresses and before the package list', () => {
-    // `mfe/<name>/mfe-manifest.json` is a fixed-name file the package list
+    // `mfe/<name>/mfe-manifest.<hash>.json` is the file the package list
     // addresses by `manifestUrl`: it goes after every hashed file and pointer
     // of its package, and the list that names it goes after it.
     writeTree(join(root, 'dist'), {
       [INDEX_FILE]: '<!doctype html><title>order</title>',
       [PACKAGE_LIST_FILE]: '[]',
-      'mfe/x/mfe-manifest.json': '{ "id": "x" }',
+      'mfe/x/mfe-manifest.1a2b3c4d.json': '{ "id": "x" }',
       'mfe/x/remoteEntry.js': 'remote',
       'mfe/x/assets/lifecycle-aw4bhpiR.js': 'lifecycle',
     });
@@ -549,28 +549,29 @@ describe('publishRelease', () => {
     publishRelease({ from: join(root, 'dist'), to: site, now: T1, fs });
 
     const at = (rel: string) => order.indexOf(rel);
-    expect(at('mfe/x/mfe-manifest.json'), 'bare manifest written').toBeGreaterThanOrEqual(0);
-    expect(at('mfe/x/assets/lifecycle-aw4bhpiR.js')).toBeLessThan(at('mfe/x/mfe-manifest.json'));
-    expect(at('mfe/x/remoteEntry.js')).toBeLessThan(at('mfe/x/mfe-manifest.json'));
-    expect(at(PACKAGE_LIST_FILE), 'bare manifest before the package list').toBeGreaterThan(at('mfe/x/mfe-manifest.json'));
+    expect(at('mfe/x/mfe-manifest.1a2b3c4d.json'), 'bare manifest written').toBeGreaterThanOrEqual(0);
+    expect(at('mfe/x/assets/lifecycle-aw4bhpiR.js')).toBeLessThan(at('mfe/x/mfe-manifest.1a2b3c4d.json'));
+    expect(at('mfe/x/remoteEntry.js')).toBeLessThan(at('mfe/x/mfe-manifest.1a2b3c4d.json'));
+    expect(at(PACKAGE_LIST_FILE), 'bare manifest before the package list').toBeGreaterThan(at('mfe/x/mfe-manifest.1a2b3c4d.json'));
   });
 
-  it('replaces a bare manifest and the package list at their fixed names across releases', () => {
+  it('keeps the bare manifest of an earlier release next to the next release\'s, and replaces the package list', () => {
     writeTree(join(root, 'dist-a'), {
       [INDEX_FILE]: '<!doctype html><title>A</title>',
       [PACKAGE_LIST_FILE]: '[{ "release": "A" }]',
-      'mfe/x/mfe-manifest.json': '{ "release": "A" }',
+      'mfe/x/mfe-manifest.aaaaaaaa.json': '{ "release": "A" }',
     });
     writeTree(join(root, 'dist-b'), {
       [INDEX_FILE]: '<!doctype html><title>B</title>',
       [PACKAGE_LIST_FILE]: '[{ "release": "B" }]',
-      'mfe/x/mfe-manifest.json': '{ "release": "B" }',
+      'mfe/x/mfe-manifest.bbbbbbbb.json': '{ "release": "B" }',
     });
     publish({ from: join(root, 'dist-a'), now: T1 });
 
     expect(() => publish({ from: join(root, 'dist-b'), now: T2 })).not.toThrow();
 
-    expect(read('mfe/x/mfe-manifest.json')).toContain('"B"');
+    expect(read('mfe/x/mfe-manifest.aaaaaaaa.json')).toContain('"A"');
+    expect(read('mfe/x/mfe-manifest.bbbbbbbb.json')).toContain('"B"');
     expect(read(PACKAGE_LIST_FILE)).toContain('"B"');
   });
 
@@ -937,7 +938,7 @@ describe('isHashedName', () => {
       ['mfe/x/assets/lifecycle-aw4bhpiR.js', true],
       ['mfe/x/remoteEntry.js', false],
       ['generated-packages.json', false],
-      ['mfe/x/mfe-manifest.json', false],
+      ['mfe/x/mfe-manifest.1a2b3c4d.json', false],
       ['index.html', false],
       ['vite.svg', false],
       ['mfe/x/labels/en.json', false],

@@ -10,12 +10,12 @@
  * text file that named an old base name is rewritten, every content-hashed
  * file whose bytes the rewrite changed is renamed too, and the pass repeats
  * until no hashed file keeps changed bytes under an old name. Fixed-name
- * files (`index.html`, the package list `generated-packages.json`, each
- * package's bare manifest `mfe/<package>/mfe-manifest.json`,
+ * files (`index.html`, the package list `generated-packages.json`,
  * `.vite/manifest.json`, the screen packages' fixed files) are only rewritten,
- * never renamed. The package list names no chunk, so it stays byte-identical
- * between A and B: the release change reaches a visitor only through the
- * manifests, which name the renamed chunks.
+ * never renamed. A package's bare manifest `mfe/<package>/mfe-manifest.<hash>.json`
+ * is named by the hash of its bytes: the manifest that names a renamed chunk
+ * is renamed too, and the package list, which names the manifest, differs
+ * between A and B by that address alone.
  *
  * Names of the form `<name>.<64 hex>.js` are NOT verified against their
  * content at load time (the shell and the MFE runtime admit fetched unit text
@@ -67,6 +67,16 @@ export function defaultReleaseA(): string {
 const TEXT_EXTENSIONS = new Set(['.html', '.js', '.mjs', '.json', '.css']);
 
 const isTextFile = (rel: string) => TEXT_EXTENSIONS.has(extname(rel));
+
+/**
+ * A package's served manifest, `mfe/<package>/mfe-manifest.<8 hex>.json`: named
+ * by the hash of its bytes, so a rewrite that changes its bytes renames it, and
+ * the package list that names it changes with it.
+ */
+const isServedManifest = (rel: string) => /^mfe-manifest\.[0-9a-f]{8}\.json$/.test(basename(rel));
+
+/** A file whose name carries the hash of its bytes: the name rule of the publish script, or a served manifest. */
+const isContentNamed = (rel: string) => isHashedName(rel) || isServedManifest(rel);
 
 /** Every file of a folder, as POSIX-style relative paths. */
 function walk(root: string, prefix = ''): string[] {
@@ -288,9 +298,11 @@ export function danglingReferences(releaseA: string, releaseDir: string, renamed
  * as it is; otherwise B is derived from A in a temp folder. Returns both
  * folders, the picks and the list of files the derivation renamed, plus the
  * `cleanup` function that removes the derived folder once every test is done
- * (a real `STALE_RELEASE_B` is never touched).
+ * (a real `STALE_RELEASE_B` is never touched). With `otherPackage` the picked
+ * screen is the first one served by a package other than the boot screen's, so
+ * that package's manifest is first asked for after the boot.
  */
-export async function prepareStaleRelease(): Promise<{
+export async function prepareStaleRelease(options: { otherPackage?: boolean } = {}): Promise<{
   releaseA: string;
   releaseB: string;
   derived: boolean;
@@ -320,6 +332,11 @@ export async function prepareStaleRelease(): Promise<{
   // shell mounts at boot, which the brief leaves alone. With a real release B
   // the first whose lifecycle chunk the release actually changed is taken.
   let screen = screens[1];
+  if (options.otherPackage) {
+    const other = screens.find((candidate) => candidate.manifestUrl !== bootScreen.manifestUrl);
+    if (!other) throw new Error('the built package list lists no screen outside the boot screen\'s package');
+    screen = other;
+  }
 
   const envB = process.env.STALE_RELEASE_B;
   let releaseB = envB ? realpathSync(resolve(envB)) : '';
@@ -348,6 +365,7 @@ export async function prepareStaleRelease(): Promise<{
       const changed = screenPicks(releaseB).find(
         (candidate) =>
           candidate.extensionId !== bootScreen.extensionId &&
+          (!options.otherPackage || candidate.manifestUrl !== bootScreen.manifestUrl) &&
           screenA.get(candidate.extensionId) !== undefined &&
           screenA.get(candidate.extensionId) !== basename(candidate.chunkRel),
       );
@@ -366,7 +384,9 @@ export async function prepareStaleRelease(): Promise<{
         for (const rel of queue) {
           const abs = join(releaseB, rel);
           let bytes = readFileSync(abs);
-          if (!probed.has(rel)) {
+          // A served manifest is JSON: it is only queued because the rewrite
+          // changed its bytes, and a statement appended to it would break it.
+          if (!probed.has(rel) && !isServedManifest(rel)) {
             bytes = Buffer.concat([bytes, Buffer.from(PROBE_STATEMENT)]);
             probed.add(rel);
           }
@@ -391,7 +411,7 @@ export async function prepareStaleRelease(): Promise<{
         }
         queue = [];
         for (const rel of walk(releaseB)) {
-          if (!isHashedName(rel)) continue;
+          if (!isContentNamed(rel)) continue;
           const absA = join(releaseA, rel);
           const absB = join(releaseB, rel);
           if (!existsSync(absA) || !existsSync(absB)) continue;

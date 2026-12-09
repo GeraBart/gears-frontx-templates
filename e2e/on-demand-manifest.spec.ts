@@ -60,7 +60,10 @@ interface PackageRecord {
   [key: string]: unknown;
 }
 
-/** The package name a record's `manifestUrl` (`mfe/<package>/mfe-manifest.json`) names. */
+/** The package name a record's `manifestUrl` (`mfe/<package>/mfe-manifest.<hash>.json`) names. */
+/** The path of a served manifest: `.../mfe-manifest.<hash>.json`, named by the hash of its bytes. */
+const SERVED_MANIFEST = /\/mfe-manifest\.[0-9a-f]{8}\.json$/;
+
 const packageOf = (manifestUrl: string): string => manifestUrl.split('/')[1];
 
 /** What one page puts on the wire, in order, as it happens. */
@@ -76,7 +79,7 @@ function watch(page: Page) {
     all.push(request.url());
     if (request.url() === BOOT_FILE) {
       bootFetches.push(request.url());
-    } else if (url.pathname.endsWith('/mfe-manifest.json') && request.url().startsWith(SHELL)) {
+    } else if (SERVED_MANIFEST.test(url.pathname) && request.url().startsWith(SHELL)) {
       manifests.push(url.pathname);
       order.push(request.url());
     } else if (!request.url().startsWith(SHELL)) {
@@ -136,7 +139,7 @@ test('1 the boot fetch carries no manifests and names each package by its manife
   expect(Array.isArray(records) && records.length > 0).toBe(true);
   for (const record of records) {
     expect(Object.keys(record)).not.toContain('manifest');
-    expect(record.manifestUrl).toBe(`mfe/${packageOf(record.manifestUrl)}/mfe-manifest.json`);
+    expect(record.manifestUrl).toMatch(new RegExp(`^mfe/${packageOf(record.manifestUrl)}/mfe-manifest\\.[0-9a-f]{8}\\.json$`));
   }
 });
 
@@ -247,7 +250,7 @@ test('6 a mount after load_ext requests nothing more', async ({ page }) => {
   // module and remote entry are not requested again; the only requests the
   // screen adds are its locale files and stylesheets (an explicit allow-list).
   const afterMount = wire.all.slice(allBefore);
-  expect(afterMount.filter((url) => new URL(url).pathname.endsWith('/mfe-manifest.json'))).toEqual([]);
+  expect(afterMount.filter((url) => SERVED_MANIFEST.test(new URL(url).pathname))).toEqual([]);
   const allowed = [
     /\/assets\/[a-z]{2}(?:-[A-Za-z]+)?-[\w-]{8}\.js$/, // a locale chunk: `assets/<language>-<hash>.js`
     /\.css$/, // a stylesheet
@@ -261,7 +264,12 @@ test('6 a mount after load_ext requests nothing more', async ({ page }) => {
 test('7 a nested widget host fetches only the manifests of the widgets it mounts', async ({ page }) => {
   const wire = watch(page);
   const records = await boot(page);
-  const widgetManifests = ['widgets-fixture-a', 'widgets-fixture-b'].map((name) => `/mfe/${name}/mfe-manifest.json`);
+  // Each widget package's manifest address is the one its record gives.
+  const widgetManifests = ['widgets-fixture-a', 'widgets-fixture-b'].map((name) => {
+    const record = records.find((r) => packageOf(r.manifestUrl) === name);
+    if (record === undefined) throw new Error(`no record of ${name}`);
+    return `/${record.manifestUrl}`;
+  });
   for (const path of widgetManifests) expect(wire.manifests).not.toContain(path);
 
   await waitForMountedScreen(page, HELLO_WORLD_EXTENSION_ID, 60_000);

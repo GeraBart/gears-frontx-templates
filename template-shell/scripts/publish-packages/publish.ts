@@ -1,6 +1,7 @@
 /**
  * The publish step: the package list `generated-packages.json` and the bare
- * manifest each package serves at `mfe/<package>/mfe-manifest.json`.
+ * manifest each package serves at `mfe/<package>/mfe-manifest.<hash>.json`,
+ * named by the content hash of its bytes.
  *
  * Every package is read and validated first, so a refusal happens before
  * anything is written. A refused run on a shell `dist/` leaves that `dist/`
@@ -16,15 +17,21 @@
  *   - a shell `dist/`: `mfe/` and the package list are replaced by the packages
  *     present and built in this checkout; each package is copied into
  *     `dist/mfe/<package>/` first,
- *     then its bare manifest is written over `mfe/<package>/mfe-manifest.json`,
- *     so the served file is the bare manifest whatever the copy brought; its
- *     `publicPath` is `mfe/<package>/` and its label dictionaries are served
- *     from the copy at `mfe/<package>/<file>`.
+ *     then its bare manifest is written beside the copy as
+ *     `mfe/<package>/mfe-manifest.<hash>.json`, so the served file is the bare
+ *     manifest whatever the copy brought; its `publicPath` is `mfe/<package>/`
+ *     and its label dictionaries are served from the copy at
+ *     `mfe/<package>/<file>`.
  *
  * A record carries `manifestUrl`, relative to the package list, and never a
- * manifest; the shell derives no address by convention.
+ * manifest; the shell derives no address by convention. The name carries the
+ * hash of the manifest's bytes, so a manifest is never replaced in place: a
+ * tab that booted with a package list fetches the manifest that list names.
+ * Every manifest is written before the package list, so the list never names a
+ * file that is not there.
  */
 
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, sep } from 'node:path';
 
@@ -38,8 +45,8 @@ export const BOOT_FILE = 'generated-packages.json';
 /** The folder holding one sub-folder per package, next to the package list. */
 export const MFE_DIR = 'mfe';
 
-/** The file name of the bare manifest a package serves inside its folder `mfe/<package>/`. */
-export const SERVED_MANIFEST = 'mfe-manifest.json';
+/** The length of the content hash in the name of a served manifest, as in the name of an own chunk. */
+export const MANIFEST_HASH_LENGTH = 8;
 
 /** The file name of a package's own enriched manifest, written by its build into its `dist/`. */
 export const ENRICHED_MANIFEST_FILE = 'mfe-manifest.json';
@@ -56,7 +63,7 @@ export const PACKAGE_DIST = 'dist';
  */
 const LEFT_OUT = new Set(['index.html', 'mf-stats.json', ENRICHED_MANIFEST_FILE]);
 
-/** Development: write `public/generated-packages.json` and `public/mfe/<package>/mfe-manifest.json`. */
+/** Development: write `public/generated-packages.json` and `public/mfe/<package>/mfe-manifest.<hash>.json`. */
 export interface DevTarget {
   mode: 'dev';
   publicDir: string;
@@ -89,11 +96,26 @@ interface PlannedPackage {
   source: PackageSource;
   record: PackageRecord;
   manifest: BareManifest;
+  /** The exact bytes of the served manifest. */
+  manifestText: string;
+  /** The file name of the served manifest inside its folder `mfe/<package>/`. */
+  manifestFile: string;
 }
 
-/** `mfe/<package>/mfe-manifest.json`, relative to the package list, in every target. */
-export function manifestUrlFor(packageDir: string): string {
-  return `${MFE_DIR}/${packageDir}/${SERVED_MANIFEST}`;
+/** The bytes a bare manifest is written as. */
+export function manifestTextOf(manifest: BareManifest): string {
+  return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+/** The file a served manifest is named: `mfe-manifest.<hash>.json`, the hash being that of its exact bytes. */
+export function servedManifestFile(manifestText: string): string {
+  const hash = createHash('sha256').update(manifestText).digest('hex').slice(0, MANIFEST_HASH_LENGTH);
+  return `mfe-manifest.${hash}.json`;
+}
+
+/** `mfe/<package>/<manifest file>`, relative to the package list, in every target. */
+export function manifestUrlFor(packageDir: string, manifestFile: string): string {
+  return `${MFE_DIR}/${packageDir}/${manifestFile}`;
 }
 
 /** The `publicPath` a package gets in a shell `dist/`: its folder, relative to the package list. */
@@ -159,7 +181,7 @@ export function publishPackages(options: PublishOptions): string[] {
     if (target.mode === 'dist') {
       // Every check is made here, on the packages' own `dist/` folders, before
       // anything in the shell's `dist/` is removed or written.
-      planned.forEach(({ source }) => assertDictionariesBuilt(source));
+      planned.forEach((plan) => assertDictionariesBuilt(plan.source, plan.manifestFile));
     }
 
     if (target.mode === 'dev') {
@@ -207,15 +229,19 @@ function planPackage(source: PackageSource, target: PublishOptions['target'], mf
     ({ language, file }) => ({ language, url: dictionaryUrl(target, packageDir, publicPath, file) }),
   );
 
+  const manifest = buildManifest(enriched.manifest, publicPath);
+  const manifestText = manifestTextOf(manifest);
+  const manifestFile = servedManifestFile(manifestText);
+
   const record: PackageRecord = {
     ...(enriched.domains !== undefined && { domains: enriched.domains }),
     entries: buildEntries(enriched.entries),
     extensions: enriched.extensions,
     ...(enriched.schemas !== undefined && { schemas: enriched.schemas }),
     ...(labelDictionaries !== undefined && { labelDictionaries }),
-    manifestUrl: manifestUrlFor(packageDir),
+    manifestUrl: manifestUrlFor(packageDir, manifestFile),
   };
-  return { source, record, manifest: buildManifest(enriched.manifest, publicPath) };
+  return { source, record, manifest, manifestText, manifestFile };
 }
 
 /**
@@ -258,19 +284,26 @@ function assertManifestIdsAreUnique(planned: PlannedPackage[]): void {
   }
 }
 
-function writeJson(file: string, value: unknown): void {
+function writeText(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf-8');
+  writeFileSync(file, text, 'utf-8');
+}
+
+function writeJson(file: string, value: unknown): void {
+  writeText(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 function writeDev(target: DevTarget, planned: PlannedPackage[], bootFile: string): void {
   // Before anything is removed: a hard stop part-way must not leave an old
-  // list pointing at removed manifests.
+  // list pointing at removed manifests. Removing `public/mfe/` also removes the
+  // manifests an earlier run named, so `public/` never accumulates them; the
+  // history of a release lives in `publish:release`, never here.
   discardPackageList(bootFile);
   const mfeDir = join(target.publicDir, MFE_DIR);
   rmSync(mfeDir, { recursive: true, force: true });
-  for (const { source, manifest } of planned) {
-    writeJson(join(mfeDir, source.packageDir, SERVED_MANIFEST), manifest);
+  // Every manifest before the package list that names it.
+  for (const { source, manifestText, manifestFile } of planned) {
+    writeText(join(mfeDir, source.packageDir, manifestFile), manifestText);
   }
   writeJson(bootFile, planned.map(({ record }) => record));
 }
@@ -281,11 +314,12 @@ function writeDist(target: DistTarget, planned: PlannedPackage[], bootFile: stri
   discardPackageList(bootFile);
   const mfeDir = join(target.distDir, MFE_DIR);
   rmSync(mfeDir, { recursive: true, force: true });
-  for (const { source, manifest } of planned) {
+  // Every manifest before the package list that names it.
+  for (const { source, manifestText, manifestFile } of planned) {
     const packageFolder = join(mfeDir, source.packageDir);
     copyPackageDist(join(source.pkgPath, PACKAGE_DIST), packageFolder);
     // After the copy, so the served file is the bare manifest whatever the copy brought.
-    writeJson(join(packageFolder, SERVED_MANIFEST), manifest);
+    writeText(join(packageFolder, manifestFile), manifestText);
   }
   writeJson(bootFile, planned.map(({ record }) => record));
 }
@@ -302,12 +336,12 @@ function isCopied(topLevel: string): boolean {
  * serves nothing. Read from the package's `dist/`, so the check needs nothing
  * written in the shell's `dist/`.
  */
-function assertDictionariesBuilt(source: PackageSource): void {
+function assertDictionariesBuilt(source: PackageSource, manifestFile: string): void {
   for (const { file } of source.labelDictionaries ?? []) {
     const built = join(source.pkgPath, PACKAGE_DIST, file);
     const isRegularFile = existsSync(built) && statSync(built).isFile();
     const copied = isCopied(normalize(file).split(sep)[0]);
-    if (!isRegularFile || !copied || normalize(file) === SERVED_MANIFEST) {
+    if (!isRegularFile || !copied || normalize(file) === manifestFile) {
       throw new Error(
         `[${source.packageDir}] label dictionary ${file} is declared in its mfe.json but is not in its ` +
           `${PACKAGE_DIST}/ as a file of its own. Build the package so ${file} is copied from public/ into ${PACKAGE_DIST}/.`
