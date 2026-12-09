@@ -10,7 +10,7 @@ import { waitForMountedScreen } from './mountedScreen';
  * Compatibility: a microfrontend built by an older producer is rejected, and
  * only that microfrontend fails to load.
  *
- * `template-shell/__tests__/fixtures/old-producer-blank-mfe` is a real older build: its manifest holds
+ * `template-shell/__repo-tests__/fixtures/old-producer-blank-mfe` is a real older build: its manifest holds
  * `shared[]` and the older-producer fields and no `exposes`, `units` or
  * `lists`. It is served from its own origin next to the current shell. The
  * shell registers entities eagerly and asks `provideManifest` for the manifest
@@ -22,7 +22,7 @@ import { waitForMountedScreen } from './mountedScreen';
  * microfrontend of the package list loads.
  *
  * The generator's refusal of a build without `exposes` is covered by
- * `template-shell/__tests__/mfe-manifest-older-producer.test.ts`.
+ * `template-shell/__repo-tests__/mfe-manifest-older-producer.test.ts`.
  *
  * Runs on HTTP/1.1 only: the fixture origin is plain HTTP.
  */
@@ -35,7 +35,7 @@ const FIXTURE = resolve(
   import.meta.dirname,
   '..',
   'template-shell',
-  '__tests__',
+  '__repo-tests__',
   'fixtures',
   'old-producer-blank-mfe',
 );

@@ -49,7 +49,7 @@ export default [
       '**/dist/**',
       '**/.__mf__temp/**',
       '**/coverage/**',
-      '__tests__/fixtures/**',
+      '__repo-tests__/fixtures/**',
       'node_modules/**',
       '*.config.*',
       '**/*.config.*',
