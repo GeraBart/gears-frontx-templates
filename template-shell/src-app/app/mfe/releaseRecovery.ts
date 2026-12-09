@@ -15,8 +15,11 @@
  * fetched text to), and the manifest of the failed screen's package when the
  * page obtained one (`rememberReleaseManifest`, which `provideManifest` hands
  * each manifest's text to, keyed by the record's `manifestUrl`). Either one
- * differing from the text this page holds means a new release: a package
- * republished under the same boot file changes its manifest alone. A screen
+ * differing from the text this page holds means a new release. A manifest is
+ * named by the hash of its bytes, so a republished package changes its
+ * `manifestUrl` and with it the boot file, which the boot file comparison
+ * detects; the manifest comparison covers a manifest served under an address
+ * that does not carry a content hash. A screen
  * whose manifest was never obtained (its fetch failed) compares the boot file
  * only. Until the check answers, the container renders no card at all, so the
  * visit never sees one the answer replaces; the wait is bounded by the

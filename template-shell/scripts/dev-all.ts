@@ -195,7 +195,7 @@ async function main() {
 
   // Step 2: Generate the menu icons (public/generated-menu-icons.json), then
   // publish the packages (reads each dist/mfe-manifest.json, writes
-  // public/generated-packages.json and public/mfe/<package>/mfe-manifest.json).
+  // public/generated-packages.json and public/mfe/<package>/mfe-manifest.<hash>.json).
   // The publish runs once per start, after the MFE builds, and no file watcher
   // re-runs it: a rebuilt MFE is picked up by restarting dev:all. That child is
   // also where the skipped-examples notice is printed, once per run.
