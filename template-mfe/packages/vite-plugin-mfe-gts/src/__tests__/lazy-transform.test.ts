@@ -242,3 +242,121 @@ describe('a pattern import is a lazy call with no list of its own', () => {
     expect(LazyImportTransformer.lazyCallSpecifiers([call(literal), call(pattern)])).toEqual(['./lazy-abc.js']);
   });
 });
+
+describe('which pattern imports get a fetch list', () => {
+  /** One `import(<template>)` over a template literal whose substitutions sit between the given quasis. */
+  const patternImport = (quasis: string[], comment = '') => {
+    const text = quasis.map((q, i) => (i === 0 ? q : `\${n${i}}${q}`)).join('');
+    const code = `const p = import(${comment}\`${text}\`);`;
+    const sourceStart = code.indexOf('`');
+    const callStart = code.indexOf('import');
+    const parse = (): unknown => ({
+      type: 'Program',
+      body: [
+        {
+          type: 'ImportExpression',
+          start: callStart,
+          end: code.length,
+          source: {
+            type: 'TemplateLiteral',
+            start: sourceStart,
+            end: code.length - 1,
+            expressions: quasis.slice(1).map(() => ({ type: 'Identifier', name: 'n', start: 0, end: 0 })),
+            quasis: quasis.map((cooked) => ({ type: 'TemplateElement', start: 0, end: 0, value: { cooked } })),
+          },
+        },
+      ],
+    });
+    return { code, parse };
+  };
+  const failing = (message: string): never => {
+    throw new Error(message);
+  };
+
+  // Prefixes that name no file of the build. The shape below (two
+  // substitutions) is one a chunk-relative prefix would be refused for.
+  const NOT_CHUNK_RELATIVE: Array<[string, string]> = [
+    ['an absolute URL', 'https://cdn.example.com/plugins/'],
+    ['a root-absolute address', '/plugins/'],
+    ['a protocol-relative address', '//cdn.example.com/plugins/'],
+    ['a bare specifier', 'plugins/'],
+  ];
+
+  for (const [kind, prefix] of NOT_CHUNK_RELATIVE) {
+    it(`builds a pattern with ${kind} as its prefix as an ABI call, with no shape check`, () => {
+      const { code, parse } = patternImport([prefix, '/', '.js']);
+      const result = LazyImportTransformer.transformChunk(code, parse, failing, 'assets/entry.js');
+      expect(result!.code).toContain('__frontx_lazy(`');
+    });
+  }
+
+  it('holds a chunk-relative pattern to the derivable shape', () => {
+    for (const prefix of ['./pages/', '../pages/']) {
+      const { code, parse } = patternImport([prefix, '/', '.js']);
+      expect(() => LazyImportTransformer.transformChunk(code, parse, failing, 'assets/entry.js')).toThrow(
+        /Unsupported pattern import/
+      );
+    }
+  });
+
+  it('builds a pattern marked @vite-ignore as an ABI call even when its shape is not derivable', () => {
+    const { code, parse } = patternImport(['./pages/', '/', '.js'], '/* @vite-ignore */ ');
+    const result = LazyImportTransformer.transformChunk(code, parse, failing, 'assets/entry.js');
+    expect(result!.code).toContain('__frontx_lazy(/* @vite-ignore */ `');
+    // The mark does not survive minification, so the transform reports the call it excluded.
+    expect(result!.ignoredPatterns).toEqual([{ prefix: './pages/', suffix: '.js' }]);
+  });
+
+  it('reports no ignored call for a pattern that is not marked', () => {
+    const { code, parse } = patternImport(['./pages/', '.js']);
+    expect(LazyImportTransformer.transformChunk(code, parse, failing, 'assets/entry.js')!.ignoredPatterns).toEqual([]);
+  });
+
+  it('removes one occurrence of each ignored call from the calls a chunk makes', () => {
+    const page = { prefix: './pages/', suffix: '.js' };
+    const other = { prefix: './other/', suffix: '.js' };
+    expect(LazyImportTransformer.withoutIgnored([page, other, page], [page])).toEqual([other, page]);
+    expect(LazyImportTransformer.withoutIgnored([page], [])).toEqual([page]);
+  });
+
+  it('records a list call for a chunk-relative prefix only', () => {
+    const emitted = (quasis: string[]) => {
+      const text = quasis.map((q, i) => (i === 0 ? q : `\${n}${q}`)).join('');
+      const code = `__frontx_lazy(\`${text}\`)`;
+      return {
+        code,
+        node: {
+          type: 'CallExpression',
+          start: 0,
+          end: code.length,
+          callee: { type: 'Identifier', name: '__frontx_lazy', start: 0, end: 13 },
+          arguments: [
+            {
+              type: 'TemplateLiteral',
+              start: code.indexOf('`'),
+              end: code.length - 1,
+              expressions: quasis.slice(1).map(() => ({ type: 'Identifier', name: 'n', start: 0, end: 0 })),
+              quasis: quasis.map((cooked) => ({ type: 'TemplateElement', start: 0, end: 0, value: { cooked } })),
+            },
+          ],
+        },
+      };
+    };
+    const callsOf = (...parts: Array<ReturnType<typeof emitted>>) =>
+      parts.flatMap((part) => LazyImportTransformer.lazyPatternCalls(part.node));
+
+    expect(callsOf(emitted(['./pages/', '.js']), emitted(['../pages/', '.js']))).toEqual([
+      { prefix: './pages/', suffix: '.js' },
+      { prefix: '../pages/', suffix: '.js' },
+    ]);
+    expect(
+      callsOf(
+        emitted(['https://cdn.example.com/plugins/', '.js']),
+        emitted(['/plugins/', '.js']),
+        emitted(['//cdn.example.com/plugins/', '.js']),
+        emitted(['plugins/', '.js']),
+        emitted(['', '.js'])
+      )
+    ).toEqual([]);
+  });
+});

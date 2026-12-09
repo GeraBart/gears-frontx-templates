@@ -10,6 +10,14 @@
  * pattern call passing its runtime-computed path; a fully opaque
  * `import(expr)` fails the build, or stays native where the caller asks
  * for `opaque: 'leave'` and reads it through `opaqueImports`.
+ *
+ * Only a pattern whose fixed prefix is relative to the calling chunk (it
+ * starts with `./` or `../`) gets a fetch list, and only such a pattern is
+ * checked for a shape the lists can be derived from. A pattern with any other
+ * prefix (an absolute URL, a root-absolute or protocol-relative address, a
+ * bare specifier) names no file of the build, and one marked `@vite-ignore`
+ * is excluded by its author: both reach the ABI and the runtime resolves
+ * them without a list.
  */
 
 /** ESTree node shape as produced by Rollup's `this.parse()`. */
@@ -30,6 +38,7 @@ export class LazyImportTransformer {
   private transformedCount = 0;
   private readonly nonStatic: { node: AstNode }[] = [];
   private readonly unsupportedPatterns: { node: AstNode }[] = [];
+  private readonly ignoredPatterns: Array<{ prefix: string; suffix: string }> = [];
 
   constructor(
     private readonly code: string,
@@ -80,10 +89,21 @@ export class LazyImportTransformer {
     // load's lists; the call is no opaque import.
     if (LazyImportTransformer.isBoundedPattern(source)) {
       // A shape the matcher cannot derive exactly would match the wrong
-      // files and leave the real targets with no list: the build fails.
-      if (!LazyImportTransformer.isSupportedPattern(source)) {
-        this.unsupportedPatterns.push({ node: source });
-        return;
+      // files and leave the real targets with no list: the build fails. Only
+      // a pattern that gets a list is held to a derivable shape.
+      const prefix = LazyImportTransformer.patternPrefix(source);
+      if (LazyImportTransformer.isChunkRelativePrefix(prefix)) {
+        if (LazyImportTransformer.isIgnored(this.code, node, source)) {
+          // The mark is gone from the emitted chunk once it is minified, so
+          // the transform reports the calls it excluded.
+          this.ignoredPatterns.push({
+            prefix,
+            suffix: LazyImportTransformer.patternSuffix(source),
+          });
+        } else if (!LazyImportTransformer.isSupportedPattern(source)) {
+          this.unsupportedPatterns.push({ node: source });
+          return;
+        }
       }
       this.replacements.push({
         start: node.start,
@@ -94,10 +114,38 @@ export class LazyImportTransformer {
     }
     // `@vite-ignore` between `import(` and the argument marks an
     // intentionally non-static dynamic import — leave it untouched.
-    if (this.code.slice(node.start, source.start).includes('@vite-ignore')) {
+    if (LazyImportTransformer.isIgnored(this.code, node, source)) {
       return;
     }
     this.nonStatic.push({ node: source });
+  }
+
+  /** Whether `@vite-ignore` stands between the call's `(` and its argument. */
+  private static isIgnored(code: string, call: AstNode, argument: AstNode): boolean {
+    return code.slice(call.start, argument.start).includes('@vite-ignore');
+  }
+
+  /** The fixed text after the last substitution of a bounded pattern. */
+  private static patternSuffix(node: AstNode): string {
+    const quasis = node.quasis as Array<{ value?: { cooked?: unknown } }>;
+    const cooked = quasis[quasis.length - 1].value?.cooked;
+    return typeof cooked === 'string' ? cooked : '';
+  }
+
+  /** The fixed text before the first substitution of a bounded pattern. */
+  private static patternPrefix(node: AstNode): string {
+    const quasis = node.quasis as Array<{ value?: { cooked?: unknown } }>;
+    const cooked = quasis[0].value?.cooked;
+    return typeof cooked === 'string' ? cooked : '';
+  }
+
+  /**
+   * Whether a pattern's fixed prefix is relative to the calling chunk: it
+   * starts with `./` or `../`, so it names files of the build and its fetch
+   * lists are derived. Any other prefix does not.
+   */
+  static isChunkRelativePrefix(prefix: string): boolean {
+    return prefix.startsWith('./') || prefix.startsWith('../');
   }
 
   /** The specifier of a string literal or a single-quasi template. */
@@ -195,6 +243,11 @@ export class LazyImportTransformer {
     return this.nonStatic;
   }
 
+  /** The chunk-relative pattern calls marked `@vite-ignore`, which get no fetch list. */
+  ignoredPatternCalls(): readonly { prefix: string; suffix: string }[] {
+    return this.ignoredPatterns;
+  }
+
   unsupportedPatternNodes(): readonly { node: AstNode }[] {
     return this.unsupportedPatterns;
   }
@@ -214,7 +267,7 @@ export class LazyImportTransformer {
     chunkFileName: string,
     leaveAlone?: (specifier: string) => boolean,
     opaque: 'error' | 'leave' = 'error'
-  ): { code: string; count: number } | null {
+  ): { code: string; count: number; ignoredPatterns: Array<{ prefix: string; suffix: string }> } | null {
     // Fast skip: no `import` followed by a parenthesis or a comment.
     if (!/\bimport\s*(?:\(|\/[*/])/.test(code)) return null;
 
@@ -256,7 +309,11 @@ export class LazyImportTransformer {
     }
 
     if (transformer.count() === 0) return null;
-    return { code: transformer.apply(code), count: transformer.count() };
+    return {
+      code: transformer.apply(code),
+      count: transformer.count(),
+      ignoredPatterns: [...transformer.ignoredPatternCalls()],
+    };
   }
 
   /**
@@ -328,8 +385,11 @@ export class LazyImportTransformer {
 
   /**
    * The fixed prefix and suffix of every `__frontx_lazy(...)` call whose
-   * argument is a statically bounded template literal, in a parsed chunk:
-   * the pattern calls of the chunk's own code as emitted.
+   * argument is a statically bounded template literal with a prefix relative
+   * to the chunk, in a parsed chunk: the pattern calls of the chunk's own code
+   * as emitted that can get a fetch list. A call with any other prefix gets
+   * none; the calls marked `@vite-ignore` are not visible in the emitted code
+   * and are removed with {@link LazyImportTransformer.withoutIgnored}.
    */
   static lazyPatternCalls(
     node: unknown,
@@ -348,7 +408,8 @@ export class LazyImportTransformer {
         callee?.type === 'Identifier' &&
         callee.name === '__frontx_lazy' &&
         arg !== undefined &&
-        LazyImportTransformer.isBoundedPattern(arg)
+        LazyImportTransformer.isBoundedPattern(arg) &&
+        LazyImportTransformer.isChunkRelativePrefix(LazyImportTransformer.patternPrefix(arg))
       ) {
         const quasis = arg.quasis as Array<{ value?: { cooked?: unknown } }>;
         const cooked = (quasi: { value?: { cooked?: unknown } }): string =>
@@ -372,6 +433,22 @@ export class LazyImportTransformer {
       LazyImportTransformer.lazyPatternCalls(astNode[key], found);
     }
     return found;
+  }
+
+  /**
+   * `calls` without one occurrence of each ignored call: the calls of a chunk
+   * that the author marked `@vite-ignore` get no fetch list.
+   */
+  static withoutIgnored(
+    calls: ReadonlyArray<{ prefix: string; suffix: string }>,
+    ignored: ReadonlyArray<{ prefix: string; suffix: string }>
+  ): Array<{ prefix: string; suffix: string }> {
+    const remaining = [...calls];
+    for (const skip of ignored) {
+      const at = remaining.findIndex((c) => c.prefix === skip.prefix && c.suffix === skip.suffix);
+      if (at >= 0) remaining.splice(at, 1);
+    }
+    return remaining;
   }
 
   /** The string a constant lazy-call argument evaluates to. */
