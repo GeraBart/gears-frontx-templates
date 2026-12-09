@@ -20,7 +20,7 @@ import { dispatchStartupLoads } from './startupDispatch';
  * record, only when one of its entries first mounts or is loaded (`load_ext`).
  *
  * What is observable on the wire: the boot file (records, no manifest), the bare
- * manifest files `mfe/<package>/mfe-manifest.json` on the shell origin, and each
+ * manifest files `mfe/<package>/mfe-manifest.<hash>.json` on the shell origin, and each
  * microfrontend's own origin. Cases:
  *
  *   1. the boot fetch carries no manifests
@@ -60,10 +60,10 @@ interface PackageRecord {
   [key: string]: unknown;
 }
 
-/** The package name a record's `manifestUrl` (`mfe/<package>/mfe-manifest.<hash>.json`) names. */
 /** The path of a served manifest: `.../mfe-manifest.<hash>.json`, named by the hash of its bytes. */
 const SERVED_MANIFEST = /\/mfe-manifest\.[0-9a-f]{8}\.json$/;
 
+/** The package name a record's `manifestUrl` (`mfe/<package>/mfe-manifest.<hash>.json`) names. */
 const packageOf = (manifestUrl: string): string => manifestUrl.split('/')[1];
 
 /** What one page puts on the wire, in order, as it happens. */

@@ -134,7 +134,7 @@ The build plugin:
 - **MUST** write only `units` and `lists` for shared code, both always present, and `exposes[K] = { entries, module, css }` from the `exposes` build config of `mfe.json`;
 - **MUST** name every own chunk a target reaches statically in its `ownChunks`;
 - **MUST** emit the `__frontx_lazy` call for every literal and every statically bounded pattern dynamic import in the microfrontend's own code;
-- **MUST** give every own chunk file a pattern dynamic import in the own code can name a list keyed by its location relative to `metaData.publicPath`, named in the `patterns` array of the list whose closure makes the call, and fail the build for a pattern that names no emitted chunk file, for a pattern whose prefix is relative to the calling chunk (`./` or `../`), marked `@vite-ignore` or not; give no list to any other pattern;
+- **MUST** give every own chunk file a pattern dynamic import in the own code can name a list keyed by its location relative to `metaData.publicPath`, named in the `patterns` array of the list whose closure makes the call, and fail the build only for a pattern whose prefix is relative to the calling chunk (`./` or `../`, marked `@vite-ignore` or not) that names no emitted chunk file or whose shape the lists cannot be derived from; give no list to any other pattern;
 - **MUST** fail the build when an own chunk imports a name the unit answering the shared specifier does not export;
 - **MUST** give every specifier the chunks import after the barrel fallback a list, and write no unit for a rewrite they no longer import;
 - **MUST** verify its output in its own tests.
