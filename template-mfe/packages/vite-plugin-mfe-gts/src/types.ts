@@ -133,9 +133,11 @@ export interface CapturedChunk {
   cssModules: string[];
   /**
    * The statically bounded pattern dynamic imports the chunk's own code
-   * makes, as emitted lazy-import calls: each fixed prefix and suffix of
-   * its template literal. The prefix is relative to the chunk, the base
-   * the runtime resolves the computed path against.
+   * makes that get a fetch list, as emitted lazy-import calls: each fixed
+   * prefix and suffix of its template literal. The prefix is relative to the
+   * chunk (it starts with `./` or `../`), the base the runtime resolves the
+   * computed path against; a pattern with another prefix, or marked
+   * `@vite-ignore`, is not recorded.
    */
   patternCalls?: Array<{ prefix: string; suffix: string }>;
   /**

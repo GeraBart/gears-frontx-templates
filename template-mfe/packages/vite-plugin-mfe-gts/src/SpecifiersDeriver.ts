@@ -265,7 +265,9 @@ export class SpecifiersDeriver {
    * chunk or another pattern file. `callers` names, per exposed module
    * or lazy chunk, the pattern lists its closure's calls reach; each
    * target's `patterns` names the ones its own closure's calls reach.
-   * A pattern naming no file fails the build.
+   * A pattern naming no file fails the build. Only the patterns with a prefix
+   * relative to the chunk and not marked `@vite-ignore` are recorded in
+   * `patternCalls`, so only they are matched.
    */
   static ownPatternLists(params: {
     exposes: ReadonlyArray<{

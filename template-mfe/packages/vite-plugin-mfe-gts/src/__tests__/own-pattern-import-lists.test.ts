@@ -1,6 +1,6 @@
 /**
  * Real build of a scratch MFE whose own code makes a statically bounded
- * pattern dynamic import (``import(`./pages/${name}.js`)``) over two page
+ * pattern dynamic import (``import(`./pages/${name}`)``) over two page
  * files that both import a helper Rollup splits into a chunk of its own.
  */
 
@@ -26,7 +26,7 @@ beforeAll(() => {
   run = scratchMfe({ name: 'own-pattern', exposes: { './lifecycle': './src/lifecycle.js' } });
   put(path.join(run.dir, 'package.json'), JSON.stringify({ name: 'mfe', version: '0.0.0' }));
   // The pages are emitted into `assets/pages/`, where the call's path
-  // `./pages/${name}.js` resolves against the calling chunk.
+  // `./pages/${name}` resolves against the calling chunk.
   const config = fs
     .readFileSync(path.join(run.dir, 'vite.config.mjs'), 'utf-8')
     .replace(
@@ -44,10 +44,12 @@ beforeAll(() => {
   put(path.join(run.dir, 'vite.config.mjs'), config);
   put(
     path.join(run.dir, 'src', 'lifecycle.js'),
-    // The pages are bundled through a literal registry; the pattern call
-    // is left to the runtime by `@vite-ignore`.
+    // The pages are bundled through a literal registry. The pattern has no
+    // file extension, so Vite leaves the call to the runtime (it would turn a
+    // pattern with one into a glob import); a pattern marked `@vite-ignore`
+    // gets no fetch list.
     "export const known = { a: () => import('./pages/page-a.js'), b: () => import('./pages/page-b.js') };\n" +
-      'export default { mount(name) { return import(/* @vite-ignore */ `./pages/${name}.js`); }, unmount() {} };\n'
+      'export default { mount(name) { return import(`./pages/${name}`); }, unmount() {} };\n'
   );
   put(path.join(run.dir, 'src', 'helper.js'), "export const help = () => 'helper'.repeat(3);\n");
   put(path.join(run.dir, 'src', 'pages', 'page-a.js'), "import { help } from '../helper.js';\nexport default () => 'a' + help();\n");
