@@ -6,7 +6,7 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    include: ['__tests__/**/*.test.ts', 'src/**/__tests__/**/*.test.ts'],
+    include: ['__tests__/**/*.test.ts', '__repo-tests__/**/*.test.ts', 'src/**/__tests__/**/*.test.ts'],
     // The shared constant rather than a local literal, for the reason its own
     // docstring gives. This lane is hand-written because it is the only one that
     // is not a package or an app, so it has to opt in by hand; the suites here

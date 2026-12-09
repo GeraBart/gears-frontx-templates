@@ -12,7 +12,7 @@
     "declarationMap": false,
     "sourceMap": false
   },
-  "include": ["src/**/*", "__tests__/**/*"],
+  "include": ["src/**/*", "__tests__/**/*", "__repo-tests__/**/*"],
   // `exclude` filters `include`, so the base config's `**/__tests__/**` and
   // `**/*.test.ts` entries are inherited and cancel the `__tests__` include
   // above — this config type-checked no test at all. Restated here without
