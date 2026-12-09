@@ -16,12 +16,7 @@
  * by the same steps (`scripts/load-matrix/TreeBuild.mjs`), and every cell is
  * measured on the base and then on the tree under test, in this one run on
  * this machine. A guard fails when head exceeds the base by more than the
- * noise margin (exit 1). A package's first load in a page fetches its
- * manifest before its files, an accepted cost: the MFE load-to-mount guard
- * judges boot + first screen, and the parallel-startup guards judge the
- * startup entries whose package had already loaded before the session
- * (`scripts/load-matrix/StartupGuardSet.mjs`), reporting the full window
- * without judging it. A base that cannot be built or resolved fails the
+ * noise margin (exit 1). A base that cannot be built or resolved fails the
  * run with a message naming the owner override.
  *
  * CLI: `node scripts/load-gate-cells.mjs [--runs N] [--dry-run] [--report-only]
