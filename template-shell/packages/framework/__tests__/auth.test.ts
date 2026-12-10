@@ -1695,8 +1695,8 @@ describe('auth plugin', () => {
   // 11b. A scheme inside the path (an absolute path on a service with a baseURL)
   // -------------------------------------------------------------------------
   describe('a scheme inside the path', () => {
-    // What `@gears-frontx/api` shows plugins for `get('https://evil.example/x')`: the service's
-    // `baseURL` joined with the path, every `//` collapsed, `://` put back for the first scheme.
+    // The URLs `@gears-frontx/api` older than 0.3.4 shows plugins for `get('https://evil.example/x')`:
+    // the service's `baseURL` joined with the path, every `//` collapsed, `://` put back for the first scheme.
     const ABSOLUTE_PATH_URLS = [
       ["a relative baseURL ('/api')", '/apihttps://evil.example/x'],
       ["a relative baseURL ending in / ('/api/')", '/api/https://evil.example/x'],
