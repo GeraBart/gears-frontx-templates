@@ -198,11 +198,12 @@ export type AuthTransportBinder = (args: {
  * Write each origin the way `URL.origin` gives it: scheme, host and port, with no path or
  * trailing slash, such as `'https://api.example.com'`.
  *
- * The check reads the URL plugins get, the service's `baseURL` joined with the path, but
- * axios skips the `baseURL` for an absolute or `//` path. An absolute path keeps its scheme in
- * the joined URL, and a URL with `http:` or `https:` in its path gets no credentials. A `//`
- * path does not show in the join, so until constructorfabric/gears-frontx#770 is fixed, pass
- * only relative paths to a service with a `baseURL`.
+ * The check reads the URL plugins get. With `@gears-frontx/api` 0.3.4 or later that is the URL
+ * axios sends, absolute and `//` paths included. With an older `@gears-frontx/api` it is the
+ * service's `baseURL` joined with the path, while axios skips the `baseURL` for an absolute or
+ * `//` path: an absolute path keeps its scheme in the joined URL and gets no credentials, but a
+ * `//` path does not show in the join, so on those versions pass only relative paths to a
+ * service with a `baseURL`.
  */
 export type Hai3ApiAuthTransportConfig = {
   /** Other origins where a cookie session's requests go with `withCredentials` and the CSRF header. */
@@ -567,8 +568,10 @@ function getRuntimeOrigin(): string | null {
 
 /**
  * An `http:` or `https:` scheme inside a URL's path, such as the `https:/` in
- * `/apihttps://evil.example/x`. One slash is enough: the join that builds the URL plugins see
- * collapses every `//` and puts back `://` only for the first scheme in the URL.
+ * `/apihttps://evil.example/x`. This check exists for `@gears-frontx/api` older than 0.3.4,
+ * whose join hides the destination: it collapses every `//` and puts back `://` only for the
+ * first scheme, and one slash is enough to match. From 0.3.4 plugins see the real URL, and the
+ * origin check alone decides.
  *
  * Only these two count, because they are the only schemes axios sends to another host;
  * `file:`, `blob:` and `data:` never leave the machine. Any other `word:/` segment, such as
@@ -584,12 +587,12 @@ const HTTP_SCHEME_IN_PATH = /https?:\//i;
  * `\` as `/` and drop tabs and newlines, so `/\evil.example/x` goes to `evil.example`, just
  * like `//evil.example/x`.
  *
- * A URL with `http:` or `https:` inside its path gets no credentials. `@gears-frontx/api`
- * shows plugins the service's `baseURL` joined with the path, but axios sends an absolute path
- * as it is, so `get('https://evil.example/x')` on a service with `baseURL: '/api'` reaches
- * this check as `/apihttps://evil.example/x` and goes to `evil.example`. The query is not read,
- * so `?next=https://...` keeps its credentials. A `//` path loses its slashes in the join and
- * cannot be told apart until constructorfabric/gears-frontx#770 is fixed.
+ * A URL with `http:` or `https:` inside its path gets no credentials (see `HTTP_SCHEME_IN_PATH`).
+ * On `@gears-frontx/api` older than 0.3.4 the join hides the destination: `get('https://evil.example/x')`
+ * on a service with `baseURL: '/api'` reaches this check as `/apihttps://evil.example/x`, which
+ * goes to `evil.example`. From 0.3.4 plugins see the real URL, `https://evil.example/x`, and the
+ * origin check alone decides. The query is not read, so `?next=https://...` keeps its
+ * credentials. Any other `word:/` segment keeps its credentials too.
  */
 function shouldIncludeCredentials(url: string, allowedOrigins: readonly string[] | undefined): boolean {
   const ownOrigin = getRuntimeOrigin() ?? NO_RUNTIME_ORIGIN;
