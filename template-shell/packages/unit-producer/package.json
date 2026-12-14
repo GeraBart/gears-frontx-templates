@@ -1,6 +1,6 @@
 {
   "name": "@gears-frontx/unit-producer",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "description": "Shared-dependency unit producer for FrontX — bundler-parity (pinned Rollup + terser), emitting content-addressed units and fetch lists typed against @gears-frontx/mfes ./unit-format",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -39,7 +39,7 @@
   "devDependencies": {
     "@emotion/react": "11.14.0",
     "@emotion/styled": "11.14.1",
-    "@gears-frontx/mfes": "0.8.1",
+    "@gears-frontx/mfes": "0.9.0",
     "@hookform/resolvers": "7.0.1",
     "@mui/material": "9.5.0",
     "@reduxjs/toolkit": "2.13.0",
@@ -63,7 +63,7 @@
     "zod": "4.6.7"
   },
   "peerDependencies": {
-    "@gears-frontx/mfes": "0.8.1"
+    "@gears-frontx/mfes": "0.9.0"
   },
   "publishConfig": {
     "access": "public"
