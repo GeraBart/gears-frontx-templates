@@ -46,8 +46,7 @@ export interface FullPresetConfig {
  * @example
  * ```typescript
  * import { createFrontX, full } from '@gears-frontx/framework';
- * import { microfrontends, MfeHandlerMF } from '@gears-frontx/framework/mfe';
- * import { TransientRetryErrorsHandlingStrategy } from '@gears-frontx/mfes';
+ * import { microfrontends, MfeHandlerMF, TransientRetryErrorsHandlingStrategy } from '@gears-frontx/framework/mfe';
  *
  * // `myTypeSystem` implements the TypeSystemPlugin contract; `MY_ENTRY_TYPE`
  * // and `MY_MANIFEST_TYPE` are the host's own MFE entry and manifest type IDs;

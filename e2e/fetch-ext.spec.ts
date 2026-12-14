@@ -4,6 +4,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { HELLO_WORLD_EXTENSION_ID } from './extensionIds.mjs';
 import { SHELL_PORT } from './ports.mjs';
 import { waitForMountedScreen } from './mountedScreen';
+import { settle, type TrackedRequest } from './settle';
 
 /**
  * fetch_ext on init: an extension that declares the fetch_ext action on its
@@ -15,7 +16,9 @@ import { waitForMountedScreen } from './mountedScreen';
  * entry of the blank fixture (untouched until then), with an `init` hook whose
  * chain is one fetch_ext action. What is observable: the requests to the
  * fixture's origin, and the modules the browser parses from blob URLs (how the
- * runtime evaluates a unit).
+ * runtime evaluates a unit). Each snapshot of those requests is taken after
+ * `settle()`, which waits until every tracked request has ended and no new one
+ * appears, so a late request cannot cross a snapshot boundary.
  */
 
 const scheme = process.env.E2E_PROTOCOL === 'h2' ? 'https' : 'http';
@@ -112,23 +115,35 @@ test('an extension that declares fetch_ext on init: files at registration, nothi
   cdp.on('Debugger.scriptParsed', (e: { url?: string }) => {
     if (typeof e.url === 'string' && e.url.startsWith('blob:')) evaluated.push(e.url);
   });
-  const requests: string[] = [];
+  /** Requests to the fixture's origin; `end` is set once one finishes or fails. */
+  const tracked: (TrackedRequest & { url: string })[] = [];
+  const byRequest = new Map<unknown, TrackedRequest>();
   page.on('request', (request) => {
-    if (request.url().startsWith(BLANK_ORIGIN)) requests.push(request.url());
+    if (!request.url().startsWith(BLANK_ORIGIN)) return;
+    const record = { url: request.url(), end: undefined as number | undefined };
+    byRequest.set(request, record);
+    tracked.push(record);
   });
+  const end = (request: unknown) => {
+    const record = byRequest.get(request);
+    if (record) record.end = Date.now();
+  };
+  page.on('requestfinished', end);
+  page.on('requestfailed', end);
+  const urls = () => tracked.map((r) => r.url);
 
   await boot(page);
-  expect(requests).toEqual([]);
+  expect(urls()).toEqual([]);
 
   const evaluatedBefore = evaluated.length;
   await registerFetchingExtension(page);
 
   // Registration: the extension's files are requested.
-  await expect.poll(() => requests.filter((url) => LIFECYCLE_CHUNK.test(new URL(url).pathname)).length, {
+  await expect.poll(() => urls().filter((url) => LIFECYCLE_CHUNK.test(new URL(url).pathname)).length, {
     timeout: 60_000,
   }).toBeGreaterThan(0);
-  await page.waitForLoadState('networkidle');
-  const requestedAtRegistration = [...requests];
+  await settle(tracked, page);
+  const requestedAtRegistration = urls();
   expect(requestedAtRegistration.length).toBeGreaterThan(0);
 
   // Nothing is evaluated and nothing is mounted before the mount.
@@ -138,10 +153,10 @@ test('an extension that declares fetch_ext on init: files at registration, nothi
   // The mount: the extension evaluates now, and its entry files are not requested again.
   await mountFetchedExtension(page);
   await waitForMountedScreen(page, FETCHED_EXTENSION_ID, 60_000);
-  await page.waitForLoadState('networkidle');
+  await settle(tracked, page);
 
   expect(evaluated.length).toBeGreaterThan(evaluatedBefore);
-  const addedByMount = requests.slice(requestedAtRegistration.length);
+  const addedByMount = urls().slice(requestedAtRegistration.length);
   const repeated = addedByMount.filter((url) => requestedAtRegistration.includes(url));
   expect(repeated).toEqual([]);
   expect(addedByMount.filter((url) => LIFECYCLE_CHUNK.test(new URL(url).pathname))).toEqual([]);
