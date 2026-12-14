@@ -83,8 +83,7 @@ export interface MicrofrontendsConfig {
  * @example
  * ```typescript
  * import { createFrontX } from '@gears-frontx/framework';
- * import { microfrontends, MfeHandlerMF } from '@gears-frontx/framework/mfe';
- * import { TransientRetryErrorsHandlingStrategy } from '@gears-frontx/mfes';
+ * import { microfrontends, MfeHandlerMF, TransientRetryErrorsHandlingStrategy } from '@gears-frontx/framework/mfe';
  *
  * // `myTypeSystem` implements the TypeSystemPlugin contract; `MY_ENTRY_TYPE`,
  * // `MY_MANIFEST_TYPE` and `sidebarDomain` are the host's own entry type ID,
